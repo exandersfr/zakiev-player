@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none';" />
+  <title>Zakiev Bridge</title>
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --surface: #13151b;
+      --elevated: #1b1e26;
+      --border: #272b35;
+      --text: #f3f3ee;
+      --muted: #9aa2b1;
+      --dim: #6c7382;
+      --accent: #ff3b1d;
+      --accent-soft: rgba(255, 59, 29, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      min-height: 100vh;
+      overflow-x: hidden;
+      user-select: none;
+    }
+    button, input { font-family: inherit; }
+    .app {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 22px 28px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .version-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--elevated);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s, border-color 0.14s, transform 0.08s;
+    }
+    .btn:hover { background: #232732; border-color: #3a4050; }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: #e83216; border-color: #e83216; }
+    .btn-green {
+      background: var(--green-soft);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+    .btn-green:hover { background: rgba(34, 197, 94, 0.24); }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.24); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+    .update-banner {
+      display: none;
+      background: var(--accent-soft);
+      border: 1px solid rgba(255, 59, 29, 0.45);
+      border-radius: 14px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    .update-banner.visible { display: flex; }
+    .update-progress-wrap {
+      width: 100%;
+      margin-top: 8px;
+      display: none;
+    }
+    .update-progress-wrap.visible { display: block; }
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.18s ease;
+    }
+
+    .connect-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: 1.3fr 1fr auto;
+      gap: 16px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 780px) {
+      .connect-card { grid-template-columns: 1fr; }
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+    .led-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.7);
+      flex-shrink: 0;
+    }
+    .lan-urls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .lan-chip {
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 7px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: #d7dde8;
+      user-select: text;
+    }
+    .pin-box {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .pin-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      font-weight: 700;
+    }
+    .pin-value {
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 4px;
+      color: var(--text);
+      margin-top: 2px;
+      user-select: text;
+    }
+    .stats-col {
+      display: flex;
+      gap: 10px;
+    }
+    .stat-pill {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 14px;
+      text-align: center;
+      min-width: 78px;
+    }
+    .stat-num { font-size: 18px; font-weight: 800; }
+    .stat-lbl { font-size: 11px; color: var(--muted); }
+    .stat-num.online { color: var(--green); }
+    .stat-num.offline { color: var(--amber); }
+
+    .drop-hint {
+      border: 1.5px dashed #323846;
+      border-radius: 14px;
+      padding: 13px 16px;
+      margin-bottom: 16px;
+      background: rgba(19, 21, 27, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .drop-hint strong { color: var(--text); }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 200px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+    .chip {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .catalog-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 46px 20px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    .empty-state h3 { color: var(--text); font-size: 16px; margin-bottom: 6px; }
+
+    .media-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .media-card.offline { opacity: 0.72; border-color: rgba(245, 158, 11, 0.35); }
+    .poster {
+      width: 58px;
+      height: 84px;
+      border-radius: 9px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dim);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .poster img { width: 100%; height: 100%; object-fit: cover; }
+    .media-info { flex: 1; min-width: 0; }
+    .media-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .media-title {
+      font-weight: 700;
+      font-size: 14.5px;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .badge-online { background: var(--green-soft); color: #86efac; }
+    .badge-offline { background: var(--amber-soft); color: #fde68a; }
+    .badge-ext { background: var(--elevated); color: var(--muted); border: 1px solid var(--border); }
+    .badge-rating { background: rgba(250, 204, 21, 0.14); color: #fde047; }
+    .media-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .media-path {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: var(--dim);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: text;
+    }
+    .media-actions {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Footer at very bottom of scroll */
+    .footer {
+      margin-top: 34px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      color: var(--dim);
+      font-size: 12.5px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .footer-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--text);
+      font-size: inherit;
+      font-weight: 700;
+      text-decoration: underline;
+      cursor: pointer;
+      padding: 0;
+    }
+    .link-btn.accent { color: var(--accent); }
+    .link-btn.muted { color: var(--muted); font-weight: 500; font-size: 11.5px; text-decoration: none; }
+    .link-btn.muted:hover { color: var(--text); text-decoration: underline; }
+
+    /* Drag & Drop native overlay */
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 12, 15, 0.88);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 900;
+      pointer-events: none;
+    }
+    .drop-overlay.visible { display: flex; }
+    .drop-overlay-box {
+      border: 2px dashed var(--green);
+      background: rgba(34, 197, 94, 0.09);
+      border-radius: 24px;
+      padding: 46px 64px;
+      text-align: center;
+      max-width: 520px;
+    }
+    .drop-overlay-box h2 { font-size: 22px; color: #fff; margin-bottom: 8px; }
+    .drop-overlay-box p { color: #cbd5e1; font-size: 14px; }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 500;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      max-height: 86vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 22px;
+    }
+    .modal h3 { font-size: 17px; margin-bottom: 12px; }
+    .field { margin-bottom: 12px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .field input {
+      width: 100%;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+    .field-hint { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    .tmdb-results {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+      max-height: 290px;
+      overflow-y: auto;
+    }
+    .tmdb-item {
+      display: flex;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 10px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      align-items: center;
+    }
+    .tmdb-item:hover { border-color: var(--accent); }
+    .tmdb-item img { width: 40px; height: 58px; object-fit: cover; border-radius: 6px; background: #0f1116; }
+
+    .legal-block {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .legal-block h4 { color: var(--text); font-size: 13px; margin-bottom: 4px; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #1f2430;
+      border: 1px solid #394052;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.2s, transform 0.2s;
+      pointer-events: none;
+      z-index: 950;
+      max-width: 400px;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <linearGradient id="ch" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#1b1d23"/>
+              <stop offset="100%" stop-color="#0b0c0f"/>
+            </linearGradient>
+          </defs>
+          <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ch)" stroke="#2c303a" stroke-width="10"/>
+          <circle cx="408" cy="104" r="28" fill="#22c55e" fill-opacity="0.28"/>
+          <circle cx="408" cy="104" r="15" fill="#22c55e"/>
+          <polygon points="338,148 394,148 174,364 118,364" fill="#ff3b1d"/>
+          <rect x="118" y="132" width="276" height="54" rx="11" fill="#f3f3ee"/>
+          <rect x="118" y="326" width="276" height="54" rx="11" fill="#f3f3ee"/>
+        </svg>
+        <div>
+          <div class="brand-title">
+            <span id="brandServerName">Zakiev Bridge</span>
+            <span class="version-pill" id="versionPill">v1.3.0</span>
+          </div>
+          <div class="brand-sub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="btnPickFiles">+ Fichiers</button>
+        <button class="btn" id="btnPickFolder">+ Dossier</button>
+        <button class="btn" id="btnRescan">Actualiser</button>
+        <button class="btn" id="btnSettings">Paramètres</button>
+        <button class="btn" id="btnAbout">À propos</button>
+      </div>
+    </header>
+
+    <section class="update-banner" id="updateBanner">
+      <div>
+        <strong id="updateTitle">Mise à jour disponible</strong>
+        <div id="updateSubtitle" style="font-size:12px;color:#d6dce8;">Vérifiée par SHA-256 — installation silencieuse sans fenêtre CMD.</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn btn-primary btn-sm" id="btnInstallUpdate">Installer maintenant</button>
+        <button class="btn btn-sm" id="btnReleasePage">Voir sur GitHub</button>
+      </div>
+      <div class="update-progress-wrap" id="updateProgressWrap">
+        <div style="font-size:12px;margin-bottom:5px;color:#f3f3ee;" id="updateProgressLabel">Préparation...</div>
+        <div class="progress-track"><div class="progress-fill" id="updateProgressFill"></div></div>
+      </div>
+    </section>
+
+    <section class="connect-card">
+      <div>
+        <div class="status-row">
+          <span class="led-dot"></span>
+          <span>Serveur LAN actif — prêt pour Zakiev Player</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);">
+          Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
+        </div>
+        <div class="lan-urls" id="lanUrls"></div>
+      </div>
+
+      <div class="pin-box">
+        <div>
+          <div class="pin-label">Code PIN d'accès</div>
+          <div class="pin-value" id="pinDisplay">••••••</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" id="btnTogglePin" title="Afficher ou masquer">Afficher</button>
+          <button class="btn btn-sm" id="btnCopyPin" title="Copier le PIN">Copier</button>
+          <button class="btn btn-sm" id="btnRegenPin" title="Générer un nouveau PIN">Nouveau</button>
+        </div>
+      </div>
+
+      <div class="stats-col">
+        <div class="stat-pill">
+          <div class="stat-num online" id="statOnline">0</div>
+          <div class="stat-lbl">En ligne</div>
+        </div>
+        <div class="stat-pill">
+          <div class="stat-num offline" id="statOffline">0</div>
+          <div class="stat-lbl">Hors ligne</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="drop-hint">
+      <div><strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.</div>
+      <button class="btn btn-sm btn-green" id="btnRefreshTmdb">Compléter les infos TMDB manquantes</button>
+    </section>
+
+    <section class="toolbar">
+      <input class="search-input" id="searchInput" type="search" placeholder="Rechercher un film, une série, un dossier..." />
+      <button class="chip active" data-filter="all">Tous</button>
+      <button class="chip" data-filter="online">En ligne</button>
+      <button class="chip" data-filter="offline">Hors ligne</button>
+      <button class="chip" data-filter="notmdb">Sans TMDB</button>
+    </section>
+
+    <main class="catalog-list" id="catalogList"></main>
+
+    <footer class="footer">
+      <div class="footer-links">
+        <span>Un projet</span>
+        <button class="link-btn" data-open-url="https://zakiev.fr">Zakiev</button>
+        <span>• par</span>
+        <button class="link-btn accent" data-open-url="https://exanders.com">Exanders.com</button>
+      </div>
+      <div>
+        <button class="link-btn muted" id="footerAboutBtn">Zakiev Bridge • À propos &amp; mentions légales</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Native Drag-and-Drop Overlay -->
+  <div class="drop-overlay" id="dropOverlay">
+    <div class="drop-overlay-box">
+      <h2>Dépose tes films ou dossiers ici</h2>
+      <p>Importation instantanée sans copie sur le disque + métadonnées TMDB automatiques.</p>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <h3>Paramètres — Zakiev Bridge</h3>
+      <div class="field">
+        <label for="cfgServerName">Nom affiché sur le réseau Wi-Fi</label>
+        <input id="cfgServerName" type="text" maxlength="48" placeholder="Zakiev Bridge" />
+      </div>
+      <div class="field">
+        <label for="cfgPin">Nouveau code PIN (laisser vide pour conserver l'actuel)</label>
+        <input id="cfgPin" type="password" maxlength="32" placeholder="Minimum 4 caractères" autocomplete="off" />
+        <div class="field-hint">Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.</div>
+      </div>
+      <div class="field">
+        <label for="cfgTmdb">Clé API TMDB personnelle (optionnelle)</label>
+        <input id="cfgTmdb" type="password" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />
+        <div class="field-hint" id="cfgTmdbHint">Chiffrée au repos via Windows DPAPI.</div>
+      </div>
+      <div class="field">
+        <label>Mises à jour GitHub (source officielle verrouillée)</label>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span class="lan-chip" id="cfgOfficialRepo">exandersfr/zakiev-player</span>
+          <button class="btn btn-sm" id="btnCheckUpdateModal">Vérifier maintenant</button>
+        </div>
+        <div class="field-hint" id="cfgUpdateStatus">Zéro token requis • Vérification SHA-256 avant remplacement silencieux.</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btnCloseSettings">Annuler</button>
+        <button class="btn btn-primary" id="btnSaveSettings">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TMDB Manual Match Modal -->
+  <div class="modal-backdrop" id="tmdbModal">
+    <div class="modal">
+      <h3>Associer une fiche TMDB</h3>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;" id="tmdbTargetName"></div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input class="search-input" id="tmdbSearchInput" type="text" placeholder="Titre du film ou de la série..." />
+        <button class="btn btn-primary btn-sm" id="btnTmdbSearch">Chercher</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input class="search-input" id="tmdbSeasonInput" type="number" min="1" placeholder="Saison (optionnel)" style="min-width:0;" />
+        <input class="search-input" id="tmdbEpisodeInput" type="number" min="1" placeholder="Épisode (optionnel)" style="min-width:0;" />
+      </div>
+      <div class="tmdb-results" id="tmdbResults"></div>
+      <div class="modal-footer">
+        <button class="btn" id="btnCloseTmdb">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- About & Licenses Modal -->
+  <div class="modal-backdrop" id="aboutModal">
+    <div class="modal">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+        <svg style="width:38px;height:38px;" viewBox="0 0 512 512" aria-hidden="true">
+          <rect x="16" y="16" width="480" height="480" rx="112" fill="#13151b" stroke="#2c303a" stroke-width="10"/>
+          <circle cx="408" cy="104" r="15" fill="#22c55e"/>
+          <polygon points="338,148 394,148 174,364 118,364" fill="#ff3b1d"/>
+          <rect x="118" y="132" width="276" height="54" rx="11" fill="#f3f3ee"/>
+          <rect x="118" y="326" width="276" height="54" rx="11" fill="#f3f3ee"/>
+        </svg>
+        <div>
+          <h3 style="margin:0;">Zakiev Bridge</h3>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 1.3.0</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:10px;font-size:13.5px;">
+        Un projet
+        <button class="link-btn" data-open-url="https://zakiev.fr">Zakiev</button>
+        • par
+        <button class="link-btn accent" data-open-url="https://exanders.com">Exanders.com</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+        Dépôt officiel :
+        <button class="link-btn muted" data-open-url="https://github.com/exandersfr/zakiev-player">github.com/exandersfr/zakiev-player</button>
+      </div>
+
+      <div class="legal-block">
+        <h4>Clause d'usage</h4>
+        Zakiev Bridge est une passerelle locale personnelle destinée à indexer et diffuser vos propres fichiers vidéo sur votre réseau local (LAN) vers Zakiev Player. Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.
+      </div>
+
+      <div class="legal-block">
+        <h4>Attribution TMDB</h4>
+        Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.
+        <button class="link-btn muted" data-open-url="https://www.themoviedb.org/">themoviedb.org</button>
+      </div>
+
+      <div class="legal-block">
+        <h4>Licences open-source</h4>
+        • Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />
+        • Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />
+        • Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />
+        • Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />
+        • Argon2, HMAC, SHA-2, Subtle, Windows-Sys — MIT / Apache-2.0
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="btnCloseAbout">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+package fr.zakiev.player.util
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+object TimeFormatter {
+    fun formatDuration(ms: Long): String {
+        val safeMs = ms.coerceAtLeast(0L)
+        val totalSeconds = safeMs / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    fun formatDelta(deltaMs: Long): String {
+        val sign = if (deltaMs >= 0L) "+" else "-"
+        return "$sign${formatDuration(abs(deltaMs))}"
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0L) return "0 Mo"
+        val kb = 1024.0
+        val mb = kb * 1024.0
+        val gb = mb * 1024.0
+        return when {
+            bytes >= gb -> String.format(Locale.FRANCE, "%.2f Go", bytes / gb)
+            bytes >= mb -> String.format(Locale.FRANCE, "%.0f Mo", bytes / mb)
+            else -> String.format(Locale.FRANCE, "%.0f Ko", bytes / kb)
+        }
+    }
+
+    /**
+     * Computes a safe width/height pair within Android's PiP aspect ratio bounds [0.42, 2.38].
+     */
+    fun clampPipAspectRatio(width: Int, height: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 16 to 9
+        val ratio = width.toDouble() / height.toDouble()
+        val minRatio = 0.42
+        val maxRatio = 2.38
+        val clamped = ratio.coerceIn(minRatio, maxRatio)
+        val normalizedHeight = 1000
+        val normalizedWidth = (clamped * normalizedHeight).roundToInt().coerceAtLeast(420)
+        return normalizedWidth to normalizedHeight
+    }
+}

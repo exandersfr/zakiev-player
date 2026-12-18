@@ -1,0 +1,94 @@
+package fr.zakiev.player.util
+
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import java.io.File
+
+data class ResolvedMediaMeta(
+    val uri: Uri,
+    val title: String,
+    val filePath: String?,
+    val mediaKey: String,
+)
+
+object UriMetaResolver {
+    fun resolve(
+        context: Context,
+        uri: Uri,
+        explicitTitle: String? = null,
+        explicitPath: String? = null,
+    ): ResolvedMediaMeta {
+        val resolvedPath = explicitPath?.takeIf { it.isNotBlank() } ?: resolveFilePath(context, uri)
+        val rawName = explicitTitle?.takeIf { it.isNotBlank() }
+            ?: queryDisplayName(context, uri)
+            ?: resolvedPath?.let { File(it).name }
+            ?: uri.lastPathSegment
+            ?: "Vidéo locale"
+        val cleanTitle = stripExtension(rawName)
+        val key = resolvedPath?.takeIf { it.isNotBlank() } ?: uri.toString()
+        return ResolvedMediaMeta(
+            uri = uri,
+            title = cleanTitle,
+            filePath = resolvedPath,
+            mediaKey = key,
+        )
+    }
+
+    fun stripExtension(name: String): String {
+        val trimmed = name.substringAfterLast('/').substringAfterLast('\\')
+        val dotIndex = trimmed.lastIndexOf('.')
+        return if (dotIndex > 0 && trimmed.length - dotIndex <= 6) {
+            trimmed.substring(0, dotIndex)
+        } else {
+            trimmed
+        }
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).name }
+        }
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveFilePath(context: Context, uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.path
+        }
+        if (uri.scheme != "content") return null
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+}

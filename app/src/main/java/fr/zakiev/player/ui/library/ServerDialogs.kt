@@ -1,0 +1,966 @@
+package fr.zakiev.player.ui.library
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.UsbOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WifiFind
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import fr.zakiev.player.BuildConfig
+import fr.zakiev.player.data.AppUpdateInfo
+import fr.zakiev.player.data.RemoteImageCache
+import fr.zakiev.player.data.ResumePolicy
+import fr.zakiev.player.model.DiscoveredServer
+import fr.zakiev.player.model.PlaybackRecord
+import fr.zakiev.player.model.RemoteMediaItem
+import fr.zakiev.player.model.ServerConnectionConfig
+import fr.zakiev.player.ui.components.RemoteBitmapImage
+import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.util.TimeFormatter
+
+/**
+ * Icon 3A (Hi-Fi Monolithe Noir) miniature badge rendered cleanly in Canvas.
+ */
+@Composable
+fun ZakievBrandBadge(
+    isBridge: Boolean = false,
+    size: Dp = 34.dp,
+    modifier: Modifier = Modifier,
+) {
+    val ledColor = if (isBridge) ZakievColors.BridgeGreen else ZakievColors.Accent
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val corner = CornerRadius(w * 0.24f, h * 0.24f)
+
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                listOf(Color(0xFF1B1D23), Color(0xFF121418), Color(0xFF0B0C0F))
+            ),
+            cornerRadius = corner,
+        )
+        drawRoundRect(
+            color = Color(0xFF2C303A),
+            cornerRadius = corner,
+            style = Stroke(width = w * 0.035f),
+        )
+
+        // Status LED top-right
+        val ledCenter = Offset(w * 0.79f, h * 0.21f)
+        drawCircle(color = ledColor.copy(alpha = 0.28f), radius = w * 0.11f, center = ledCenter)
+        drawCircle(color = ledColor, radius = w * 0.055f, center = ledCenter)
+
+        // Vermilion diagonal
+        val diagPath = Path().apply {
+            moveTo(w * 0.65f, h * 0.29f)
+            lineTo(w * 0.77f, h * 0.29f)
+            lineTo(w * 0.35f, h * 0.71f)
+            lineTo(w * 0.23f, h * 0.71f)
+            close()
+        }
+        drawPath(path = diagPath, color = ZakievColors.Accent)
+
+        // Off-white horizontal Z bars
+        val barCorner = CornerRadius(w * 0.03f, h * 0.03f)
+        drawRoundRect(
+            color = Color(0xFFF3F3EE),
+            topLeft = Offset(w * 0.23f, h * 0.255f),
+            size = Size(w * 0.54f, h * 0.11f),
+            cornerRadius = barCorner,
+        )
+        drawRoundRect(
+            color = Color(0xFFF3F3EE),
+            topLeft = Offset(w * 0.23f, h * 0.635f),
+            size = Size(w * 0.54f, h * 0.11f),
+            cornerRadius = barCorner,
+        )
+    }
+}
+
+/**
+ * Clickable project credit placed both at the very bottom of scrolling lists and inside About.
+ * Exact requested wording: "Un projet Zakiev • par Exanders.com"
+ */
+@Composable
+fun ProjectAttributionFooter(
+    onOpenUrl: (String) -> Unit,
+    onOpenAbout: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        HorizontalDivider(color = ZakievColors.Divider.copy(alpha = 0.7f))
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "Un projet ",
+                color = ZakievColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = "Zakiev",
+                color = ZakievColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
+            )
+            Text(
+                text = " • par ",
+                color = ZakievColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = "Exanders.com",
+                color = ZakievColors.Accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { onOpenUrl("https://exanders.com") },
+            )
+        }
+        if (onOpenAbout != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Zakiev Player v${BuildConfig.VERSION_NAME} • À propos & licences",
+                color = ZakievColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAbout)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun ServerConnectionDialog(
+    config: ServerConnectionConfig,
+    releasesUrl: String,
+    isConnecting: Boolean,
+    isDiscovering: Boolean,
+    discoveredServers: List<DiscoveredServer>,
+    errorMessage: String?,
+    onDiscover: () -> Unit,
+    onConnect: (url: String, pin: String) -> Unit,
+    onDisconnect: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var urlInput by remember(config.baseUrl) { mutableStateOf(config.baseUrl) }
+    var pinInput by remember { mutableStateOf("") }
+    var showPin by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onDiscover()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ZakievColors.Surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ZakievBrandBadge(isBridge = true, size = 28.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Zakiev Bridge (PC)", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Lance Zakiev Bridge sur ton PC Windows (même Wi-Fi ou Tailscale), puis saisis le code PIN affiché dans sa fenêtre.",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                )
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { onOpenUrl(releasesUrl) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        tint = ZakievColors.BridgeGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onDiscover,
+                    enabled = !isDiscovering,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isDiscovering) {
+                        CircularProgressIndicator(
+                            color = ZakievColors.Accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Recherche sur le Wi-Fi...", color = Color.White, fontSize = 12.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiFind,
+                            contentDescription = null,
+                            tint = ZakievColors.Accent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Rechercher mon PC en Wi-Fi", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+
+                if (discoveredServers.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "PC détectés (touche pour pré-remplir l'IP) :",
+                        color = ZakievColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    discoveredServers.forEach { server ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ZakievColors.SurfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (urlInput == server.baseUrl) ZakievColors.BridgeGreen else ZakievColors.Divider,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable {
+                                    // Security: pre-fill URL only, never silently auto-connect on 1 tap
+                                    urlInput = server.baseUrl
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = server.serverName,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = server.baseUrl,
+                                    color = ZakievColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            if (server.requiresPin) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "PIN requis",
+                                    tint = ZakievColors.BridgeGreen,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("Adresse IP locale (ou HTTPS)") },
+                    placeholder = { Text("192.168.1.42:8765") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ZakievColors.Accent,
+                        unfocusedBorderColor = ZakievColors.Divider,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { pinInput = it },
+                    label = { Text(if (config.hasPin) "Code PIN (laisser vide si inchangé ou resaisir)" else "Code PIN (affiché dans Zakiev Bridge)") },
+                    singleLine = true,
+                    visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        autoCorrectEnabled = false,
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { showPin = !showPin }) {
+                            Icon(
+                                imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Afficher / masquer",
+                                tint = ZakievColors.TextSecondary,
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ZakievColors.Accent,
+                        unfocusedBorderColor = ZakievColors.Divider,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage,
+                        color = Color(0xFFFF6B78),
+                        fontSize = 12.sp,
+                    )
+                }
+
+                if (config.isConfigured) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = onDisconnect) {
+                        Text("Déconnecter Zakiev Bridge", color = Color(0xFFFF6B78), fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConnect(urlInput, pinInput) },
+                enabled = urlInput.isNotBlank() && !isConnecting,
+                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                } else {
+                    Text("Connecter")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fermer", color = ZakievColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+fun AppSettingsDialog(
+    customTmdbKey: String,
+    hasBuiltInTmdbKey: Boolean,
+    cachedTmdbCount: Int,
+    officialGithubRepo: String,
+    updateInfo: AppUpdateInfo?,
+    isCheckingUpdate: Boolean,
+    updateDownloadProgress: Float?,
+    updateDownloadError: String?,
+    onDismiss: () -> Unit,
+    onSaveCustomTmdbKey: (tmdbKey: String) -> Unit,
+    onClearTmdbCache: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    var keyInput by remember(customTmdbKey) { mutableStateOf(customTmdbKey) }
+    var showKey by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ZakievColors.Surface,
+        title = { Text("Paramètres", color = Color.White) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Métadonnées TMDB ($cachedTmdbCount fiches en cache)",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (hasBuiltInTmdbKey) {
+                        "Clé TMDB officielle intégrée active. Laisse vide ou saisis ta propre clé personnelle (chiffrée dans Android Keystore)."
+                    } else {
+                        "Saisis ta clé API TMDB v3 personnelle (chiffrée dans Android Keystore)."
+                    },
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = keyInput,
+                    onValueChange = { keyInput = it },
+                    label = { Text("Clé API TMDB personnelle (optionnelle)") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Afficher / masquer",
+                                tint = ZakievColors.TextSecondary,
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ZakievColors.Accent,
+                        unfocusedBorderColor = ZakievColors.Divider,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onClearTmdbCache,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Vider le cache TMDB", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = "Mises à jour GitHub (v${BuildConfig.VERSION_NAME})",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Source officielle vérifiée : $officialGithubRepo (SHA-256 + signature APK, aucun token).",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onCheckUpdate,
+                    enabled = !isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = ZakievColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isCheckingUpdate) "Vérification..." else "Vérifier les mises à jour",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                if (updateInfo != null) {
+                    Spacer(Modifier.height(6.dp))
+                    val statusText = when {
+                        updateInfo.hasUpdate -> "Nouvelle version ${updateInfo.latestVersion} disponible !"
+                        !updateInfo.error.isNullOrBlank() -> updateInfo.error
+                        else -> "Zakiev Player est à jour (v${updateInfo.currentVersion})."
+                    }
+                    Text(
+                        text = statusText,
+                        color = if (updateInfo.hasUpdate) Color(0xFF4ADE80) else ZakievColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    if (updateInfo.hasUpdate && updateInfo.apkDownloadUrl != null) {
+                        Spacer(Modifier.height(6.dp))
+                        if (updateDownloadProgress != null) {
+                            LinearProgressIndicator(
+                                progress = { updateDownloadProgress },
+                                color = ZakievColors.Accent,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Button(
+                                onClick = onInstallUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Télécharger et installer ${updateInfo.latestVersion}")
+                            }
+                        }
+                    }
+                }
+
+                if (!updateDownloadError.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = updateDownloadError,
+                        color = Color(0xFFFF6B78),
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onOpenAbout,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = ZakievColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("À propos & licences", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text("Un projet ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                    Text(
+                        text = "Zakiev",
+                        color = ZakievColors.TextPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
+                    )
+                    Text(" • par ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                    Text(
+                        text = "Exanders.com",
+                        color = ZakievColors.Accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://exanders.com") },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSaveCustomTmdbKey(keyInput) },
+                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+            ) {
+                Text("Enregistrer")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fermer", color = ZakievColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+fun AboutAndLicensesDialog(
+    officialGithubRepo: String,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ZakievColors.Surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ZakievBrandBadge(isBridge = false, size = 32.dp)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("Zakiev Player", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Version ${BuildConfig.VERSION_NAME}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Un projet ", color = ZakievColors.TextSecondary, fontSize = 13.sp)
+                    Text(
+                        text = "Zakiev",
+                        color = ZakievColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
+                    )
+                    Text(" • par ", color = ZakievColors.TextSecondary, fontSize = 13.sp)
+                    Text(
+                        text = "Exanders.com",
+                        color = ZakievColors.Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://exanders.com") },
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Dépôt officiel : github.com/$officialGithubRepo",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.sp,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier.clickable { onOpenUrl("https://github.com/$officialGithubRepo") },
+                )
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(10.dp))
+
+                Text("Clause d'usage", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "Zakiev Player est un lecteur vidéo local et réseau personnel (LAN). Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Text("Attribution TMDB", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Text("Licences open-source", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "• Zakiev Player & Zakiev Bridge — Licence MIT\n" +
+                        "• LibVLC (VideoLAN) — GNU LGPL v2.1 ou ultérieure (lié dynamiquement)\n" +
+                        "• AndroidX, Jetpack Compose & Material 3 — Apache License 2.0\n" +
+                        "• Kotlin & Kotlinx Coroutines — Apache License 2.0",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fermer", color = ZakievColors.Accent)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun RemoteVideoDetailsModalSheet(
+    item: RemoteMediaItem,
+    localRecord: PlaybackRecord?,
+    remoteImageCache: RemoteImageCache,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val metadata = item.tmdb
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ZakievColors.Surface,
+        contentColor = ZakievColors.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black),
+            ) {
+                RemoteBitmapImage(
+                    url = metadata?.preferredLandscapeImageUrl,
+                    remoteImageCache = remoteImageCache,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB13151B)))
+                        )
+                )
+                if (!item.isAvailable) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xE6D97706))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UsbOff,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Hors ligne (${item.driveLabel ?: "disque externe"})",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                metadata?.formattedRating?.let { rating ->
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xCC000000))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFFC107),
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "$rating / 10",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = metadata?.title ?: item.title,
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (metadata?.isEpisode == true) {
+                val epHeader = listOfNotNull(metadata.episodeCode, metadata.episodeTitle).joinToString(" — ")
+                if (epHeader.isNotBlank()) {
+                    Text(
+                        text = epHeader,
+                        color = ZakievColors.Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+
+            val subline = buildList {
+                metadata?.year?.let { add(it) }
+                add(item.folderName)
+                add(item.extension)
+                if (item.sizeBytes > 0L) add(TimeFormatter.formatFileSize(item.sizeBytes))
+                if (item.subtitles.isNotEmpty()) add("${item.subtitles.size} sous-titre(s)")
+            }.joinToString(" • ")
+            Text(
+                text = subline,
+                color = ZakievColors.TextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+
+            if (!metadata?.genres.isNullOrEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    metadata!!.genres.forEach { genre ->
+                        Surface(
+                            color = ZakievColors.SurfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = genre,
+                                color = ZakievColors.TextPrimary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            if (item.isAvailable) {
+                val resumePos = localRecord?.takeIf { ResumePolicy.shouldResume(it.positionMs, it.durationMs) }?.positionMs
+                    ?: item.progressPositionMs.takeIf { ResumePolicy.shouldResume(it, item.progressDurationMs) }
+                val playLabel = if (resumePos != null && resumePos > 0L) {
+                    "Reprendre à ${TimeFormatter.formatDuration(resumePos)}"
+                } else {
+                    "Lire depuis Zakiev Bridge"
+                }
+                Button(
+                    onClick = onPlay,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(playLabel, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Surface(
+                    color = Color(0x26D97706),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0x88D97706), RoundedCornerShape(12.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UsbOff,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Fichier hors ligne : ${item.driveLabel ?: "le disque dur externe"} n'est actuellement pas branché sur le PC.",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 12.5.sp,
+                        )
+                    }
+                }
+            }
+
+            if (!metadata?.overview.isNullOrBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Synopsis", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = metadata!!.overview,
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+
+            if (!metadata?.director.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Réalisation : ${metadata!!.director}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+            }
+            if (!metadata?.cast.isNullOrEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("Avec : ${metadata!!.cast.joinToString(", ")}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}

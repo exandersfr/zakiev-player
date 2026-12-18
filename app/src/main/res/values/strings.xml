@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zakiev Player</string>
+    <string name="notification_channel_name">Lecture vidéo et audio</string>
+    <string name="notification_channel_description">Contrôles de lecture en cours et lecture en arrière-plan</string>
+    <string name="action_play">Lecture</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_rewind_10">Reculer 10s</string>
+    <string name="action_forward_10">Avancer 10s</string>
+    <string name="action_stop">Fermer</string>
+</resources>

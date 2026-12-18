@@ -1,0 +1,198 @@
+package fr.zakiev.player.data
+
+import fr.zakiev.player.model.PlaybackRecord
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+object ResumePolicy {
+    const val MIN_RESUME_MS = 5_000L
+    const val END_THRESHOLD_MS = 15_000L
+    const val END_THRESHOLD_FRACTION = 0.96f
+
+    fun shouldResume(positionMs: Long, durationMs: Long): Boolean {
+        if (positionMs < MIN_RESUME_MS) return false
+        if (durationMs <= 0L) return true
+        val remaining = durationMs - positionMs
+        val fraction = positionMs.toFloat() / durationMs.toFloat()
+        return remaining > END_THRESHOLD_MS && fraction < END_THRESHOLD_FRACTION
+    }
+
+    fun computeResumePosition(record: PlaybackRecord?): Long {
+        if (record == null) return 0L
+        return if (shouldResume(record.positionMs, record.durationMs)) {
+            record.positionMs
+        } else {
+            0L
+        }
+    }
+}
+
+/**
+ * Pure-Kotlin serializer/deserializer for PlaybackRecord persistence without Android JSON stubs.
+ */
+object HistoryCodec {
+    private const val HEADER = "ZAKIEV_HISTORY_V1"
+
+    fun encode(records: Collection<PlaybackRecord>): String {
+        val sb = StringBuilder()
+        sb.append(HEADER).append('\n')
+        records.sortedByDescending { it.lastPlayedAt }.take(200).forEach { r ->
+            sb.append(escape(r.mediaKey)).append('\t')
+                .append(escape(r.uriString)).append('\t')
+                .append(escape(r.filePath.orEmpty())).append('\t')
+                .append(escape(r.title)).append('\t')
+                .append(r.positionMs).append('\t')
+                .append(r.durationMs).append('\t')
+                .append(r.lastPlayedAt).append('\t')
+                .append(r.audioTrackId?.toString().orEmpty()).append('\t')
+                .append(r.subtitleTrackId?.toString().orEmpty()).append('\t')
+                .append(r.subtitleDelayMs)
+                .append('\n')
+        }
+        return sb.toString()
+    }
+
+    fun decode(raw: String): Map<String, PlaybackRecord> {
+        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty() || lines.first().trim() != HEADER) return emptyMap()
+        val result = LinkedHashMap<String, PlaybackRecord>()
+        for (i in 1 until lines.size) {
+            val parts = lines[i].split('\t')
+            if (parts.size < 7) continue
+            val mediaKey = unescape(parts[0])
+            if (mediaKey.isBlank()) continue
+            val record = PlaybackRecord(
+                mediaKey = mediaKey,
+                uriString = unescape(parts[1]),
+                filePath = unescape(parts[2]).takeIf { it.isNotBlank() },
+                title = unescape(parts[3]),
+                positionMs = parts[4].toLongOrNull() ?: 0L,
+                durationMs = parts[5].toLongOrNull() ?: 0L,
+                lastPlayedAt = parts[6].toLongOrNull() ?: 0L,
+                audioTrackId = parts.getOrNull(7)?.toIntOrNull(),
+                subtitleTrackId = parts.getOrNull(8)?.toIntOrNull(),
+                subtitleDelayMs = parts.getOrNull(9)?.toLongOrNull() ?: 0L,
+            )
+            result[mediaKey] = record
+        }
+        return result
+    }
+
+    private fun escape(value: String): String =
+        value.replace("\\", "\\\\")
+            .replace("\t", "\\t")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+
+    private fun unescape(value: String): String {
+        val sb = StringBuilder(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '\\' && i + 1 < value.length) {
+                when (value[i + 1]) {
+                    't' -> sb.append('\t')
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    '\\' -> sb.append('\\')
+                    else -> sb.append(value[i + 1])
+                }
+                i += 2
+            } else {
+                sb.append(ch)
+                i += 1
+            }
+        }
+        return sb.toString()
+    }
+}
+
+class PlaybackHistoryStore(private val storageFile: File) {
+    private val lock = Any()
+    private val _records = MutableStateFlow<Map<String, PlaybackRecord>>(loadFromDisk())
+    val records: StateFlow<Map<String, PlaybackRecord>> = _records.asStateFlow()
+
+    fun getRecord(mediaKey: String): PlaybackRecord? = _records.value[mediaKey]
+
+    fun recentRecords(limit: Int = 20): List<PlaybackRecord> =
+        _records.value.values
+            .sortedByDescending { it.lastPlayedAt }
+            .take(limit)
+
+    fun saveRecord(record: PlaybackRecord) {
+        synchronized(lock) {
+            val cleanRecord = record.copy(
+                uriString = record.uriString.substringBefore('?').substringBefore('#')
+            )
+            val updated = LinkedHashMap(_records.value)
+            updated[cleanRecord.mediaKey] = cleanRecord
+            val trimmed = updated.values
+                .sortedByDescending { it.lastPlayedAt }
+                .take(200)
+                .associateBy { it.mediaKey }
+            _records.value = trimmed
+            persistToDisk(trimmed.values)
+        }
+    }
+
+    fun updateTrackPreferences(
+        mediaKey: String,
+        audioTrackId: Int? = null,
+        subtitleTrackId: Int? = null,
+        subtitleDelayMs: Long? = null,
+    ) {
+        synchronized(lock) {
+            val existing = _records.value[mediaKey] ?: return
+            val updatedRecord = existing.copy(
+                audioTrackId = audioTrackId ?: existing.audioTrackId,
+                subtitleTrackId = subtitleTrackId ?: existing.subtitleTrackId,
+                subtitleDelayMs = subtitleDelayMs ?: existing.subtitleDelayMs,
+                lastPlayedAt = System.currentTimeMillis(),
+            )
+            val updated = LinkedHashMap(_records.value)
+            updated[mediaKey] = updatedRecord
+            _records.value = updated
+            persistToDisk(updated.values)
+        }
+    }
+
+    fun removeRecord(mediaKey: String) {
+        synchronized(lock) {
+            if (!_records.value.containsKey(mediaKey)) return
+            val updated = LinkedHashMap(_records.value)
+            updated.remove(mediaKey)
+            _records.value = updated
+            persistToDisk(updated.values)
+        }
+    }
+
+    fun removeRemoteRecords() {
+        synchronized(lock) {
+            val filtered = _records.value.filterKeys { !it.startsWith("remote:") }
+            if (filtered.size == _records.value.size) return
+            _records.value = filtered
+            persistToDisk(filtered.values)
+        }
+    }
+
+    private fun loadFromDisk(): Map<String, PlaybackRecord> {
+        if (!storageFile.exists()) return emptyMap()
+        return runCatching {
+            HistoryCodec.decode(storageFile.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistToDisk(values: Collection<PlaybackRecord>) {
+        runCatching {
+            storageFile.parentFile?.mkdirs()
+            val tempFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
+            tempFile.writeText(HistoryCodec.encode(values), Charsets.UTF_8)
+            if (!tempFile.renameTo(storageFile)) {
+                tempFile.copyTo(storageFile, overwrite = true)
+                tempFile.delete()
+            }
+        }
+    }
+}

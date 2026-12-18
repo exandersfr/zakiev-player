@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon 3A (Hi-Fi Monolithe Noir) adaptive foreground: Vermilion diagonal + White Z bars + Vermilion LED -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Top-right tactile LED glow & dot (Player: Vermilion Orange) -->
+    <path
+        android:pathData="M79,28 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0"
+        android:fillColor="#44FF3B1D" />
+    <path
+        android:pathData="M79,28 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0"
+        android:fillColor="#FFFF3B1D" />
+
+    <!-- Vermilion diagonal bar -->
+    <path
+        android:pathData="M65.5,38 L74,38 L42.5,70 L34,70 Z"
+        android:fillColor="#FFFF3B1D" />
+
+    <!-- Top crisp off-white Z bar -->
+    <path
+        android:pathData="M35.5,34.5 L72.5,34.5 Q74,34.5 74,36 L74,41.5 Q74,43 72.5,43 L35.5,43 Q34,43 34,41.5 L34,36 Q34,34.5 35.5,34.5 Z"
+        android:fillColor="#FFF3F3EE" />
+
+    <!-- Bottom crisp off-white Z bar -->
+    <path
+        android:pathData="M35.5,65 L72.5,65 Q74,65 74,66.5 L74,72 Q74,73.5 72.5,73.5 L35.5,73.5 Q34,73.5 34,72 L34,66.5 Q34,65 35.5,65 Z"
+        android:fillColor="#FFF3F3EE" />
+</vector>

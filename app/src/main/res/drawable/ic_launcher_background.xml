@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon 3A (Hi-Fi Monolithe Noir) adaptive background -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="0"
+                android:endX="54"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF1B1D23" />
+                <item android:offset="0.55" android:color="#FF121418" />
+                <item android:offset="1" android:color="#FF0B0C0F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle anodized inner frame -->
+    <path
+        android:pathData="M24,18 L84,18 Q90,18 90,24 L90,84 Q90,90 84,90 L24,90 Q18,90 18,84 L18,24 Q18,18 24,18 Z"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF2C303A"
+        android:strokeWidth="1.2" />
+</vector>

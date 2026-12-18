@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Zakiev Player &amp; Zakiev Bridge">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14161b"/>
+      <stop offset="55%" stop-color="#0e1014"/>
+      <stop offset="100%" stop-color="#090a0d"/>
+    </linearGradient>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d2027"/>
+      <stop offset="100%" stop-color="#0d0e12"/>
+    </linearGradient>
+    <linearGradient id="diag" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e52d12"/>
+      <stop offset="100%" stop-color="#ff4d2e"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff3b1d"/>
+      <stop offset="50%" stop-color="#ff3b1d" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="18%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#ff3b1d" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#ff3b1d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="88%" cy="50%" r="32%">
+      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="4" y="4" width="1192" height="332" rx="28" fill="url(#bg)" stroke="#262a33" stroke-width="2"/>
+  <rect x="4" y="4" width="1192" height="332" rx="28" fill="url(#glowLeft)"/>
+  <rect x="4" y="4" width="1192" height="332" rx="28" fill="url(#glowRight)"/>
+
+  <!-- Subtle technical grid dots -->
+  <g fill="#ffffff" fill-opacity="0.04">
+    <circle cx="980" cy="56" r="2"/><circle cx="1010" cy="56" r="2"/><circle cx="1040" cy="56" r="2"/><circle cx="1070" cy="56" r="2"/><circle cx="1100" cy="56" r="2"/><circle cx="1130" cy="56" r="2"/>
+    <circle cx="980" cy="86" r="2"/><circle cx="1010" cy="86" r="2"/><circle cx="1040" cy="86" r="2"/><circle cx="1070" cy="86" r="2"/><circle cx="1100" cy="86" r="2"/><circle cx="1130" cy="86" r="2"/>
+    <circle cx="980" cy="254" r="2"/><circle cx="1010" cy="254" r="2"/><circle cx="1040" cy="254" r="2"/><circle cx="1070" cy="254" r="2"/><circle cx="1100" cy="254" r="2"/><circle cx="1130" cy="254" r="2"/>
+    <circle cx="980" cy="284" r="2"/><circle cx="1010" cy="284" r="2"/><circle cx="1040" cy="284" r="2"/><circle cx="1070" cy="284" r="2"/><circle cx="1100" cy="284" r="2"/><circle cx="1130" cy="284" r="2"/>
+  </g>
+
+  <!-- Left Icon: Zakiev Player (Orange LED) -->
+  <g transform="translate(64, 78)">
+    <rect x="0" y="0" width="184" height="184" rx="44" fill="url(#chassis)" stroke="#2f3440" stroke-width="3"/>
+    <circle cx="147" cy="36" r="13" fill="#ff3b1d" fill-opacity="0.25"/>
+    <circle cx="147" cy="36" r="6" fill="#ff3b1d"/>
+    <polygon points="122,54 143,54 62,131 41,131" fill="url(#diag)"/>
+    <rect x="41" y="48" width="102" height="20" rx="4.5" fill="#f3f3ee"/>
+    <rect x="41" y="117" width="102" height="20" rx="4.5" fill="#f3f3ee"/>
+  </g>
+
+  <!-- Center Title & Tagline -->
+  <g transform="translate(284, 108)">
+    <text x="0" y="0" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" letter-spacing="3" fill="#ff4d2e">UN PROJET ZAKIEV  •  PAR EXANDERS.COM</text>
+    <text x="0" y="54" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="48" font-weight="800" fill="#f5f5f2">Zakiev Player</text>
+    <text x="0" y="92" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="600" fill="#a1a8b5">&amp; Zakiev Bridge</text>
+    <rect x="0" y="114" width="380" height="3" rx="1.5" fill="url(#accentLine)"/>
+    <text x="0" y="148" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="400" fill="#8b92a1">Lecteur vidéo Android LibVLC ultra-fluide &amp; passerelle PC Windows LAN</text>
+  </g>
+
+  <!-- Right Card: Bridge Mini Badge -->
+  <g transform="translate(952, 114)">
+    <rect x="0" y="0" width="184" height="112" rx="22" fill="#13161c" stroke="#292e39" stroke-width="1.5"/>
+    <g transform="translate(18, 22)">
+      <rect x="0" y="0" width="68" height="68" rx="17" fill="url(#chassis)" stroke="#2f3440" stroke-width="2"/>
+      <circle cx="54" cy="14" r="5" fill="#22c55e" fill-opacity="0.3"/>
+      <circle cx="54" cy="14" r="2.6" fill="#22c55e"/>
+      <polygon points="45,20 53,20 23,48 15,48" fill="url(#diag)"/>
+      <rect x="15" y="17" width="38" height="7.5" rx="2" fill="#f3f3ee"/>
+      <rect x="15" y="43" width="38" height="7.5" rx="2" fill="#f3f3ee"/>
+    </g>
+    <text x="100" y="46" font-family="Segoe UI, Inter, sans-serif" font-size="13" font-weight="700" fill="#22c55e">LAN BRIDGE</text>
+    <text x="100" y="68" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700" fill="#f3f3ee">Windows</text>
+    <text x="100" y="88" font-family="Segoe UI, Inter, sans-serif" font-size="12" fill="#8b92a1">Zéro copie • PIN</text>
+  </g>
+</svg>

@@ -1,0 +1,250 @@
+package fr.zakiev.player
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.zakiev.player.player.PlayerActivity
+import fr.zakiev.player.ui.library.LibraryScreen
+import fr.zakiev.player.ui.library.LibraryViewModel
+import fr.zakiev.player.ui.theme.ZakievTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: LibraryViewModel by viewModels()
+    private var hasStoragePermission by mutableStateOf(false)
+    private var isPartialAccess by mutableStateOf(false)
+
+    private val app: ZakievApp
+        get() = application as ZakievApp
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        refreshPermissionState()
+
+        setContent {
+            ZakievTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val playerState by app.playerController.state.collectAsStateWithLifecycle()
+
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    refreshPermissionState()
+                    if (hasStoragePermission) {
+                        viewModel.refreshLibrary()
+                    }
+                }
+
+                val filePickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
+                        launchPlayer(uri = uri)
+                    }
+                }
+
+                LaunchedEffect(hasStoragePermission) {
+                    if (hasStoragePermission) {
+                        viewModel.refreshLibrary()
+                    }
+                }
+
+                LibraryScreen(
+                    uiState = uiState,
+                    playerState = playerState,
+                    thumbnailCache = app.thumbnailCache,
+                    remoteImageCache = app.remoteImageCache,
+                    customTmdbApiKey = viewModel.getUserCustomTmdbKey(),
+                    hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
+                    officialGithubRepo = viewModel.getOfficialGithubRepo(),
+                    officialReleasesUrl = viewModel.getOfficialReleasesUrl(),
+                    hasStoragePermission = hasStoragePermission,
+                    isPartialAccess = isPartialAccess,
+                    onRequestPermission = {
+                        permissionLauncher.launch(requiredPermissions())
+                    },
+                    onPickFile = {
+                        filePickerLauncher.launch(
+                            arrayOf(
+                                "video/*",
+                                "application/x-matroska",
+                                "video/x-matroska",
+                            )
+                        )
+                    },
+                    onRefresh = {
+                        refreshPermissionState()
+                        viewModel.refreshLibrary()
+                    },
+                    onSetSource = { viewModel.setSource(it) },
+                    onOpenVideo = { video ->
+                        launchPlayer(
+                            uri = video.uri,
+                            title = video.title,
+                            filePath = video.filePath,
+                            width = video.width,
+                            height = video.height,
+                        )
+                    },
+                    onOpenRemoteVideo = { remoteItem ->
+                        val cfg = app.remoteServerClient.config.value
+                        if (cfg.isConfigured && remoteItem.isAvailable) {
+                            val playlist = viewModel.getRemoteFolderPlaylist(remoteItem)
+                            app.playerController.openRemoteMedia(
+                                item = remoteItem,
+                                folderPlaylist = playlist,
+                                baseUrl = cfg.baseUrl,
+                            )
+                            startActivity(
+                                Intent(this, PlayerActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                }
+                            )
+                        }
+                    },
+                    onOpenRecord = { record ->
+                        val uri = runCatching { Uri.parse(record.uriString) }.getOrNull()
+                        if (uri != null) {
+                            launchPlayer(
+                                uri = uri,
+                                title = record.title,
+                                filePath = record.filePath,
+                            )
+                        }
+                    },
+                    onRemoveRecord = { viewModel.removeFromHistory(it) },
+                    onSelectFolder = { viewModel.selectFolder(it) },
+                    onSelectTab = { viewModel.setTab(it) },
+                    onSetRemoteFilter = { viewModel.setRemoteFilter(it) },
+                    onSelectRemoteFolder = { viewModel.selectRemoteFolder(it) },
+                    onSearchChange = { viewModel.updateSearchQuery(it) },
+                    onPrefetchVideoMeta = { video, force ->
+                        viewModel.prefetchVideoMetadata(video, force)
+                    },
+                    onDiscoverServers = { viewModel.discoverServers() },
+                    onConnectServer = { url, pin, onSuccess ->
+                        viewModel.connectToServer(url, pin, onSuccess)
+                    },
+                    onDisconnectServer = { viewModel.disconnectServer() },
+                    onSaveCustomTmdbKey = { key ->
+                        viewModel.saveUserCustomTmdbKey(key)
+                    },
+                    onClearTmdbCache = { viewModel.clearTmdbCache() },
+                    onCheckUpdate = { viewModel.checkForAppUpdate(silent = false) },
+                    onInstallUpdate = { viewModel.downloadAndInstallUpdate() },
+                    onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
+                    onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
+                    onResumeActivePlayer = {
+                        startActivity(
+                            Intent(this, PlayerActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            }
+                        )
+                    },
+                    onToggleMiniPlayPause = { app.playerController.togglePlayPause() },
+                    onCloseMiniPlayer = { app.playerController.stopAndClose() },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionState()
+        if (hasStoragePermission) {
+            viewModel.refreshLibrary()
+        }
+    }
+
+    private fun openExternalHttpsUrl(url: String) {
+        if (!url.startsWith("https://", ignoreCase = true)) return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    private fun launchPlayer(
+        uri: Uri,
+        title: String? = null,
+        filePath: String? = null,
+        width: Int = 0,
+        height: Int = 0,
+    ) {
+        startActivity(
+            PlayerActivity.createIntent(
+                context = this,
+                uri = uri,
+                title = title,
+                filePath = filePath,
+                width = width,
+                height = height,
+            )
+        )
+    }
+
+    private fun requiredPermissions(): Array<String> = buildList {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+            }
+            else -> {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }.toTypedArray()
+
+    private fun refreshPermissionState() {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                val full = isGranted(Manifest.permission.READ_MEDIA_VIDEO)
+                val partial = isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                hasStoragePermission = full || partial
+                isPartialAccess = !full && partial
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                hasStoragePermission = isGranted(Manifest.permission.READ_MEDIA_VIDEO)
+                isPartialAccess = false
+            }
+            else -> {
+                hasStoragePermission = isGranted(Manifest.permission.READ_EXTERNAL_STORAGE)
+                isPartialAccess = false
+            }
+        }
+    }
+
+    private fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+}

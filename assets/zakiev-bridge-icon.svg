@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Zakiev Bridge">
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1d23"/>
+      <stop offset="55%" stop-color="#121418"/>
+      <stop offset="100%" stop-color="#0b0c0f"/>
+    </linearGradient>
+    <linearGradient id="diag" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e52d12"/>
+      <stop offset="100%" stop-color="#ff4d2e"/>
+    </linearGradient>
+    <radialGradient id="ledGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4ade80" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Anodized Hi-Fi chassis -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#chassis)" stroke="#2c303a" stroke-width="6"/>
+  <rect x="28" y="28" width="456" height="456" rx="100" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="2"/>
+
+  <!-- Subtle top brushed highlight -->
+  <line x1="120" y1="30" x2="392" y2="30" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Top-right tactile status LED (Bridge: Emerald Green) -->
+  <circle cx="408" cy="104" r="34" fill="url(#ledGlow)"/>
+  <circle cx="408" cy="104" r="15" fill="#22c55e"/>
+  <circle cx="404" cy="100" r="4.5" fill="#dcfce7" fill-opacity="0.9"/>
+
+  <!-- Z Monolith mark: vermilion diagonal behind crisp off-white bars -->
+  <polygon points="338,148 394,148 174,364 118,364" fill="url(#diag)"/>
+  <rect x="118" y="132" width="276" height="54" rx="11" fill="#f3f3ee"/>
+  <rect x="118" y="326" width="276" height="54" rx="11" fill="#f3f3ee"/>
+</svg>

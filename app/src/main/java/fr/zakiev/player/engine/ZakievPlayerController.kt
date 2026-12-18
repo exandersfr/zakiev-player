@@ -1,0 +1,1154 @@
+package fr.zakiev.player.engine
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import fr.zakiev.player.BuildConfig
+import fr.zakiev.player.data.DiscoveredSubtitle
+import fr.zakiev.player.util.NetBounds
+import fr.zakiev.player.data.FolderPlaylistResolver
+import fr.zakiev.player.data.PlaybackHistoryStore
+import fr.zakiev.player.data.RemoteServerClient
+import fr.zakiev.player.data.ResumePolicy
+import fr.zakiev.player.data.SubtitleFinder
+import fr.zakiev.player.data.TmdbMetadataRepository
+import fr.zakiev.player.model.PlaybackRecord
+import fr.zakiev.player.model.PlayerUiState
+import fr.zakiev.player.model.PlaylistItem
+import fr.zakiev.player.model.RemoteMediaItem
+import fr.zakiev.player.model.TrackOption
+import fr.zakiev.player.model.VideoScaleMode
+import fr.zakiev.player.service.PlaybackService
+import fr.zakiev.player.util.UriMetaResolver
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.util.VLCVideoLayout
+import java.io.File
+
+class ZakievPlayerController(
+    private val appContext: Context,
+    private val historyStore: PlaybackHistoryStore,
+    private val playlistResolver: FolderPlaylistResolver,
+    private val tmdbRepository: TmdbMetadataRepository,
+    private val remoteServerClient: RemoteServerClient,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
+
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private var libVlc: LibVLC? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var attachedLayout: VLCVideoLayout? = null
+    private var activePfd: ParcelFileDescriptor? = null
+
+    private var currentUri: Uri? = null
+    private var currentFilePath: String? = null
+    private var currentMediaKey: String = ""
+    private var currentTitle: String = ""
+    private var currentRemoteItemId: String? = null
+
+    private var normalSpeed: Float = 1.0f
+    private var pendingResumePositionMs: Long = 0L
+    private var pendingSavedAudioTrackId: Int? = null
+    private var pendingSavedSubtitleTrackId: Int? = null
+    private var pendingSavedSubtitleDelayMs: Long = 0L
+    private var hasAppliedInitialRestore: Boolean = false
+    private var hasAutoSelectedSiblingSub: Boolean = false
+    private var discoveredSiblingSubtitles: List<DiscoveredSubtitle> = emptyList()
+    private val externalSubtitleNames = mutableSetOf<String>()
+
+    private var lastSeekElapsedMs: Long = 0L
+    private var lastPersistElapsedMs: Long = 0L
+    private var resumeAfterTransientFocusLoss: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    resumeAfterTransientFocusLoss = false
+                    pause()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    if (_state.value.isPlaying) {
+                        resumeAfterTransientFocusLoss = true
+                        pause(abandonFocus = false)
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    mediaPlayer?.volume = 35
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    mediaPlayer?.volume = 100
+                    if (resumeAfterTransientFocusLoss) {
+                        resumeAfterTransientFocusLoss = false
+                        play()
+                    }
+                }
+            }
+        }
+    }
+
+    private val audioFocusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+        )
+        .setAcceptsDelayedFocusGain(true)
+        .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+        .build()
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pause()
+            }
+        }
+    }
+
+    private val bannerClearRunnable = Runnable {
+        _state.update { it.copy(statusBanner = null) }
+    }
+
+    private val resumeBannerClearRunnable = Runnable {
+        _state.update { it.copy(resumedFromMs = null) }
+    }
+
+    private fun ensurePlayerInitialized(): MediaPlayer {
+        mediaPlayer?.let { return it }
+
+        // LibVLC options tuned for low-latency startup, hardware decoding, and quasi-instant seeking.
+        val options = arrayListOf(
+            "--file-caching=150",
+            "--network-caching=800",
+            "--avcodec-hw=any",
+            "--avcodec-fast",
+            "--no-drop-late-frames",
+            "--no-skip-frames",
+            "--audio-time-stretch",
+            "--sub-text-scale=100",
+            "--freetype-rel-fontsize=18",
+            "--no-stats",
+        )
+        if (!BuildConfig.DEBUG) {
+            options.add("--quiet")
+        }
+
+        val vlc = LibVLC(appContext, options)
+        val player = MediaPlayer(vlc).apply {
+            setEventListener { event -> handleVlcEvent(event) }
+        }
+        libVlc = vlc
+        mediaPlayer = player
+        return player
+    }
+
+    fun openRemoteMedia(
+        item: RemoteMediaItem,
+        folderPlaylist: List<RemoteMediaItem>,
+        baseUrl: String,
+    ) {
+        runOnMain {
+            if (!item.isAvailable) {
+                val label = item.driveLabel ?: "disque externe"
+                showBanner("Fichier hors ligne ($label débranché sur le PC)")
+                return@runOnMain
+            }
+
+            // Inject Zakiev Bridge TMDB metadata into repository cache so Player UI & side panels show it instantly
+            tmdbRepository.putExternalMetadata(folderPlaylist.mapNotNull { it.tmdb })
+
+            val playlistItems = folderPlaylist.map { it.toPlaylistItem(baseUrl) }
+            val startIdx = playlistItems.indexOfFirst { it.mediaKey == item.mediaKey }.coerceAtLeast(0)
+            val resumeSeekMs = if (ResumePolicy.shouldResume(item.progressPositionMs, item.progressDurationMs) &&
+                historyStore.getRecord(item.mediaKey) == null
+            ) {
+                item.progressPositionMs
+            } else {
+                null
+            }
+
+            _state.update {
+                it.copy(
+                    hasMedia = true,
+                    mediaKey = item.mediaKey,
+                    title = item.displayTitle,
+                    isBuffering = true,
+                    errorMessage = null,
+                    folderName = item.folderName,
+                    playlist = playlistItems,
+                    currentPlaylistIndex = startIdx,
+                )
+            }
+
+            ioScope.launch {
+                val streamToken = remoteServerClient.requestStreamToken(item.id)
+                if (streamToken.isNullOrBlank()) {
+                    runOnMain {
+                        _state.update {
+                            it.copy(
+                                isBuffering = false,
+                                errorMessage = "Authentification Zakiev Bridge requise ou expirée.",
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val streamUri = Uri.parse(item.streamUrl(baseUrl, streamToken))
+                runOnMain {
+                    openMedia(
+                        uri = streamUri,
+                        explicitTitle = item.displayTitle,
+                        explicitPath = null,
+                        explicitMediaKey = item.mediaKey,
+                        explicitPlaylist = playlistItems,
+                        explicitPlaylistIndex = startIdx,
+                        explicitFolderName = item.folderName,
+                        remoteSubtitleUrls = item.subtitleUrls(baseUrl),
+                        remoteItemId = item.id,
+                        initialSeekMs = resumeSeekMs,
+                    )
+                }
+            }
+        }
+    }
+
+    fun openMedia(
+        uri: Uri,
+        explicitTitle: String? = null,
+        explicitPath: String? = null,
+        hintWidth: Int = 0,
+        hintHeight: Int = 0,
+        startFromBeginning: Boolean = false,
+        initialSeekMs: Long? = null,
+        keepCurrentPlaylist: Boolean = false,
+        explicitMediaKey: String? = null,
+        explicitPlaylist: List<PlaylistItem>? = null,
+        explicitPlaylistIndex: Int = -1,
+        explicitFolderName: String? = null,
+        remoteSubtitleUrls: List<Pair<String, String>> = emptyList(),
+        remoteItemId: String? = null,
+    ) {
+        runOnMain {
+            val resolvedBase = UriMetaResolver.resolve(appContext, uri, explicitTitle, explicitPath)
+            val resolved = if (!explicitMediaKey.isNullOrBlank()) {
+                resolvedBase.copy(mediaKey = explicitMediaKey)
+            } else {
+                resolvedBase
+            }
+            val isSameActiveMedia = currentMediaKey == resolved.mediaKey &&
+                _state.value.hasMedia &&
+                !_state.value.isEnded &&
+                !startFromBeginning &&
+                initialSeekMs == null
+
+            if (isSameActiveMedia) {
+                if (!_state.value.isPlaying) {
+                    play()
+                }
+                return@runOnMain
+            }
+
+            // Persist previous video's position before switching
+            persistCurrentProgress(force = true)
+
+            val player = ensurePlayerInitialized()
+            val vlc = libVlc ?: return@runOnMain
+
+            closeActivePfd()
+            player.stop()
+
+            currentUri = resolved.uri
+            currentFilePath = resolved.filePath
+            currentMediaKey = resolved.mediaKey
+            currentTitle = resolved.title
+            currentRemoteItemId = remoteItemId
+
+            val savedRecord = historyStore.getRecord(resolved.mediaKey)
+            pendingResumePositionMs = when {
+                initialSeekMs != null -> initialSeekMs.coerceAtLeast(0L)
+                startFromBeginning -> 0L
+                else -> ResumePolicy.computeResumePosition(savedRecord)
+            }
+            pendingSavedAudioTrackId = savedRecord?.audioTrackId
+            pendingSavedSubtitleTrackId = savedRecord?.subtitleTrackId
+            pendingSavedSubtitleDelayMs = savedRecord?.subtitleDelayMs ?: 0L
+            hasAppliedInitialRestore = false
+            hasAutoSelectedSiblingSub = false
+            externalSubtitleNames.clear()
+            normalSpeed = 1.0f
+
+            // Auto-discover external sibling subtitles (.srt, .ass, .ssa, .vtt) in the same folder
+            discoveredSiblingSubtitles = SubtitleFinder.findSiblingSubtitles(resolved.filePath)
+            discoveredSiblingSubtitles.forEach { externalSubtitleNames += it.displayName }
+
+            val media = createConfiguredMedia(vlc, resolved.uri, resolved.filePath)
+            if (media == null) {
+                _state.update {
+                    it.copy(
+                        hasMedia = false,
+                        errorMessage = "Impossible d'ouvrir ce fichier vidéo.",
+                    )
+                }
+                return@runOnMain
+            }
+
+            // Attach discovered sibling subtitles directly onto the Media before playback starts
+            discoveredSiblingSubtitles.forEachIndexed { index, sub ->
+                val priority = if (index == 0) 4 else 2
+                media.addSlave(
+                    IMedia.Slave(
+                        IMedia.Slave.Type.Subtitle,
+                        priority,
+                        Uri.fromFile(sub.file).toString(),
+                    )
+                )
+            }
+
+            player.media = media
+            media.release()
+
+            player.videoScale = _state.value.scaleMode.toVlcScaleType()
+            player.rate = normalSpeed
+            player.volume = 100
+
+            val hasHintDims = hintWidth > 0 && hintHeight > 0
+            _state.update {
+                it.copy(
+                    hasMedia = true,
+                    mediaKey = resolved.mediaKey,
+                    title = resolved.title,
+                    uriString = resolved.uri.toString(),
+                    filePath = resolved.filePath,
+                    isPlaying = false,
+                    isBuffering = true,
+                    isEnded = false,
+                    positionMs = pendingResumePositionMs,
+                    durationMs = savedRecord?.durationMs ?: 0L,
+                    videoWidth = if (hasHintDims) hintWidth else 16,
+                    videoHeight = if (hasHintDims) hintHeight else 9,
+                    hasKnownVideoDimensions = hasHintDims,
+                    playbackSpeed = normalSpeed,
+                    isTempFastSpeed = false,
+                    audioTracks = emptyList(),
+                    subtitleTracks = emptyList(),
+                    activeAudioTrackId = -1,
+                    activeSubtitleTrackId = -1,
+                    subtitleDelayMs = pendingSavedSubtitleDelayMs,
+                    folderName = explicitFolderName ?: if (keepCurrentPlaylist) it.folderName else "",
+                    playlist = explicitPlaylist ?: if (keepCurrentPlaylist) it.playlist else emptyList(),
+                    currentPlaylistIndex = when {
+                        explicitPlaylist != null -> explicitPlaylistIndex
+                        keepCurrentPlaylist -> it.currentPlaylistIndex
+                        else -> -1
+                    },
+                    resumedFromMs = pendingResumePositionMs.takeIf { pos -> pos > 0L && initialSeekMs == null },
+                    errorMessage = null,
+                )
+            }
+
+            if (pendingResumePositionMs > 0L && initialSeekMs == null) {
+                scheduleResumeBannerClear()
+            }
+
+            if (discoveredSiblingSubtitles.isNotEmpty()) {
+                val count = discoveredSiblingSubtitles.size
+                val label = if (count == 1) {
+                    "Sous-titres détectés : ${discoveredSiblingSubtitles.first().displayName}"
+                } else {
+                    "$count fichiers de sous-titres détectés"
+                }
+                showBanner(label)
+            }
+
+            requestAudioFocus()
+            registerNoisyReceiver()
+            PlaybackService.startOrUpdate(appContext)
+            player.play()
+
+            // Fetch remote sibling subtitles from PC server asynchronously if present
+            if (remoteSubtitleUrls.isNotEmpty()) {
+                val activeKeyForSubs = resolved.mediaKey
+                ioScope.launch {
+                    remoteSubtitleUrls.forEachIndexed { idx, (subName, subUrl) ->
+                        val cached = remoteServerClient.downloadRemoteSubtitleToCache(subUrl, subName)
+                        if (cached != null) {
+                            runOnMain {
+                                if (currentMediaKey == activeKeyForSubs) {
+                                    externalSubtitleNames += cached.name
+                                    val shouldSelect = idx == 0 && pendingSavedSubtitleTrackId == null
+                                    mediaPlayer?.addSlave(
+                                        IMedia.Slave.Type.Subtitle,
+                                        Uri.fromFile(cached),
+                                        shouldSelect,
+                                    )
+                                    mainHandler.postDelayed({ refreshTracks() }, 250L)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val isHttpStream = resolved.uri.scheme.equals("http", ignoreCase = true) ||
+                resolved.uri.scheme.equals("https", ignoreCase = true)
+
+            if (!isHttpStream) {
+                val folderHint = resolved.filePath?.let { File(it).parentFile?.name }
+                tmdbRepository.prefetchAsync(
+                    mediaKey = resolved.mediaKey,
+                    fileNameOrTitle = resolved.filePath?.let { File(it).name } ?: resolved.title,
+                    folderName = folderHint,
+                )
+            }
+
+            if (explicitPlaylist != null) {
+                // Playlist already supplied (e.g. PC server folder/series)
+            } else if (keepCurrentPlaylist) {
+                _state.update { cur ->
+                    val idx = cur.playlist.indexOfFirst {
+                        it.mediaKey == resolved.mediaKey || it.uri == resolved.uri
+                    }
+                    if (idx >= 0) cur.copy(currentPlaylistIndex = idx) else cur
+                }
+            } else if (!isHttpStream) {
+                val targetKey = resolved.mediaKey
+                ioScope.launch {
+                    val resolvedPlaylist = playlistResolver.resolve(
+                        currentMediaKey = resolved.mediaKey,
+                        currentUri = resolved.uri,
+                        currentTitle = resolved.title,
+                        currentFilePath = resolved.filePath,
+                    )
+                    runOnMain {
+                        if (currentMediaKey == targetKey) {
+                            _state.update {
+                                it.copy(
+                                    folderName = resolvedPlaylist.folderName,
+                                    playlist = resolvedPlaylist.items,
+                                    currentPlaylistIndex = resolvedPlaylist.currentIndex,
+                                )
+                            }
+                        }
+                    }
+                    // Prefetch TMDB info for current + upcoming items in the folder
+                    val startIdx = (resolvedPlaylist.currentIndex - 1).coerceAtLeast(0)
+                    val endIdx = (resolvedPlaylist.currentIndex + 10).coerceAtMost(resolvedPlaylist.items.lastIndex)
+                    for (i in startIdx..endIdx) {
+                        val item = resolvedPlaylist.items[i]
+                        tmdbRepository.prefetchAsync(
+                            mediaKey = item.mediaKey,
+                            fileNameOrTitle = item.displayName,
+                            folderName = item.folderName.ifBlank { resolvedPlaylist.folderName },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun playPlaylistIndex(index: Int) {
+        runOnMain {
+            val list = _state.value.playlist
+            val item: PlaylistItem = list.getOrNull(index) ?: return@runOnMain
+            if (!item.isAvailable) {
+                val label = item.driveLabel ?: "disque externe"
+                showBanner("Hors ligne ($label débranché sur le PC)")
+                return@runOnMain
+            }
+            if (index == _state.value.currentPlaylistIndex && !_state.value.isEnded) {
+                return@runOnMain
+            }
+            val remoteId = item.remoteItemId
+            if (!remoteId.isNullOrBlank()) {
+                val baseUrl = remoteServerClient.config.value.baseUrl
+                if (baseUrl.isBlank()) {
+                    showBanner("Zakiev Bridge non connecté")
+                    return@runOnMain
+                }
+                _state.update { it.copy(isBuffering = true, currentPlaylistIndex = index, errorMessage = null) }
+                ioScope.launch {
+                    val token = remoteServerClient.requestStreamToken(remoteId)
+                    if (token.isNullOrBlank()) {
+                        runOnMain {
+                            _state.update {
+                                it.copy(
+                                    isBuffering = false,
+                                    errorMessage = "Session Zakiev Bridge expirée.",
+                                )
+                            }
+                        }
+                        return@launch
+                    }
+                    val streamUri = Uri.parse("${baseUrl.trimEnd('/')}/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
+                    runOnMain {
+                        openMedia(
+                            uri = streamUri,
+                            explicitTitle = item.title,
+                            explicitPath = null,
+                            explicitMediaKey = item.mediaKey,
+                            keepCurrentPlaylist = true,
+                            remoteSubtitleUrls = item.remoteSubtitleUrls,
+                            remoteItemId = remoteId,
+                        )
+                    }
+                }
+            } else {
+                openMedia(
+                    uri = item.uri,
+                    explicitTitle = item.title,
+                    explicitPath = item.filePath,
+                    explicitMediaKey = item.mediaKey,
+                    keepCurrentPlaylist = true,
+                    remoteSubtitleUrls = item.remoteSubtitleUrls,
+                    remoteItemId = null,
+                )
+            }
+        }
+    }
+
+    fun playNextInPlaylist(): Boolean {
+        val current = _state.value
+        if (!current.hasNextInPlaylist) return false
+        playPlaylistIndex(current.currentPlaylistIndex + 1)
+        return true
+    }
+
+    fun playPreviousInPlaylist(): Boolean {
+        val current = _state.value
+        // If more than 5s in, restart current episode; otherwise jump to previous episode
+        if (current.positionMs > 5_000L || !current.hasPreviousInPlaylist) {
+            seekTo(0L, fast = false)
+            if (!current.isPlaying) play()
+            return true
+        }
+        playPlaylistIndex(current.currentPlaylistIndex - 1)
+        return true
+    }
+
+    private fun createConfiguredMedia(vlc: LibVLC, uri: Uri, filePath: String?): Media? {
+        return runCatching {
+            val isHttp = uri.scheme.equals("http", ignoreCase = true) ||
+                uri.scheme.equals("https", ignoreCase = true)
+            val media = when {
+                isHttp -> Media(vlc, uri)
+                !filePath.isNullOrBlank() && File(filePath).canRead() -> {
+                    Media(vlc, filePath)
+                }
+                uri.scheme == "file" && !uri.path.isNullOrBlank() -> {
+                    Media(vlc, uri.path!!)
+                }
+                else -> {
+                    val pfd = appContext.contentResolver.openFileDescriptor(uri, "r")
+                        ?: return null
+                    activePfd = pfd
+                    Media(vlc, pfd.fileDescriptor)
+                }
+            }
+            media.setHWDecoderEnabled(true, false)
+            if (isHttp) {
+                media.addOption(":network-caching=450")
+                media.addOption(":http-reconnect")
+            } else {
+                media.addOption(":file-caching=150")
+            }
+            media.addOption(":input-fast-seek")
+            media.addOption(":avcodec-fast")
+            media
+        }.getOrNull()
+    }
+
+    fun attachVideoLayout(layout: VLCVideoLayout) {
+        runOnMain {
+            val player = ensurePlayerInitialized()
+            if (attachedLayout === layout) return@runOnMain
+            if (attachedLayout != null) {
+                runCatching { player.detachViews() }
+            }
+            attachedLayout = layout
+            player.attachViews(layout, null, true, false)
+            player.videoScale = _state.value.scaleMode.toVlcScaleType()
+            updateVideoDimensions()
+        }
+    }
+
+    fun detachVideoLayout(layout: VLCVideoLayout) {
+        runOnMain {
+            if (attachedLayout !== layout) return@runOnMain
+            attachedLayout = null
+            runCatching { mediaPlayer?.detachViews() }
+            persistCurrentProgress(force = true)
+        }
+    }
+
+    fun play() {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            if (!_state.value.hasMedia) return@runOnMain
+            if (_state.value.isEnded) {
+                val uri = currentUri ?: return@runOnMain
+                openMedia(
+                    uri = uri,
+                    explicitTitle = currentTitle,
+                    explicitPath = currentFilePath,
+                    startFromBeginning = true,
+                    keepCurrentPlaylist = true,
+                )
+                return@runOnMain
+            }
+            requestAudioFocus()
+            registerNoisyReceiver()
+            PlaybackService.startOrUpdate(appContext)
+            player.play()
+        }
+    }
+
+    fun pause(abandonFocus: Boolean = true) {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            if (player.isPlaying) {
+                player.pause()
+            }
+            if (abandonFocus) {
+                abandonAudioFocus()
+            }
+            persistCurrentProgress(force = true)
+            _state.update { it.copy(isPlaying = false, isTempFastSpeed = false) }
+        }
+    }
+
+    fun togglePlayPause() {
+        runOnMain {
+            if (_state.value.isPlaying) {
+                pause()
+            } else {
+                play()
+            }
+        }
+    }
+
+    fun seekTo(targetMs: Long, fast: Boolean = false) {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            if (!_state.value.hasMedia) return@runOnMain
+            val duration = _state.value.durationMs
+            val clamped = if (duration > 0L) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
+
+            if (_state.value.isEnded) {
+                val uri = currentUri ?: return@runOnMain
+                openMedia(uri, currentTitle, currentFilePath, initialSeekMs = clamped)
+                return@runOnMain
+            }
+
+            lastSeekElapsedMs = SystemClock.elapsedRealtime()
+            _state.update { it.copy(positionMs = clamped, isEnded = false) }
+            runCatching {
+                player.setTime(clamped, fast)
+            }.onFailure {
+                player.time = clamped
+            }
+            if (!fast) {
+                persistCurrentProgress(force = true)
+            }
+        }
+    }
+
+    fun seekBy(deltaMs: Long, fast: Boolean = true) {
+        runOnMain {
+            val currentPos = _state.value.positionMs
+            seekTo(currentPos + deltaMs, fast = fast)
+        }
+    }
+
+    fun restartFromBeginning() {
+        runOnMain {
+            _state.update { it.copy(resumedFromMs = null) }
+            seekTo(0L, fast = false)
+            if (!_state.value.isPlaying) play()
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        runOnMain {
+            val clamped = speed.coerceIn(0.25f, 3.0f)
+            normalSpeed = clamped
+            if (!_state.value.isTempFastSpeed) {
+                mediaPlayer?.rate = clamped
+            }
+            _state.update { it.copy(playbackSpeed = clamped) }
+        }
+    }
+
+    fun setTempFastSpeed(active: Boolean) {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            if (!_state.value.hasMedia) return@runOnMain
+            if (_state.value.isTempFastSpeed == active) return@runOnMain
+            player.rate = if (active) 2.0f else normalSpeed
+            _state.update { it.copy(isTempFastSpeed = active) }
+        }
+    }
+
+    fun selectAudioTrack(trackId: Int) {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            player.audioTrack = trackId
+            refreshTracks()
+            if (currentMediaKey.isNotBlank()) {
+                ioScope.launch {
+                    historyStore.updateTrackPreferences(currentMediaKey, audioTrackId = trackId)
+                }
+            }
+        }
+    }
+
+    fun selectSubtitleTrack(trackId: Int) {
+        runOnMain {
+            val player = mediaPlayer ?: return@runOnMain
+            player.spuTrack = trackId
+            refreshTracks()
+            if (currentMediaKey.isNotBlank()) {
+                ioScope.launch {
+                    historyStore.updateTrackPreferences(currentMediaKey, subtitleTrackId = trackId)
+                }
+            }
+        }
+    }
+
+    fun toggleSubtitlesQuick() {
+        runOnMain {
+            val currentState = _state.value
+            val tracks = currentState.subtitleTracks.filter { it.id != -1 }
+            if (tracks.isEmpty()) {
+                showBanner("Aucun sous-titre disponible")
+                return@runOnMain
+            }
+            if (currentState.activeSubtitleTrackId != -1) {
+                selectSubtitleTrack(-1)
+                showBanner("Sous-titres désactivés")
+            } else {
+                val target = tracks.first()
+                selectSubtitleTrack(target.id)
+                showBanner("Sous-titres : ${target.name}")
+            }
+        }
+    }
+
+    fun adjustSubtitleDelay(deltaMs: Long) {
+        setSubtitleDelayMs(_state.value.subtitleDelayMs + deltaMs)
+    }
+
+    fun setSubtitleDelayMs(delayMs: Long) {
+        runOnMain {
+            val clamped = delayMs.coerceIn(-30_000L, 30_000L)
+            mediaPlayer?.spuDelay = clamped * 1000L
+            _state.update { it.copy(subtitleDelayMs = clamped) }
+            if (currentMediaKey.isNotBlank()) {
+                ioScope.launch {
+                    historyStore.updateTrackPreferences(currentMediaKey, subtitleDelayMs = clamped)
+                }
+            }
+        }
+    }
+
+    fun loadExternalSubtitle(uri: Uri) {
+        ioScope.launch {
+            val cached = SubtitleFinder.copySubtitleUriToCache(appContext, uri)
+            runOnMain {
+                if (cached == null) {
+                    showBanner("Impossible de charger le fichier de sous-titres")
+                    return@runOnMain
+                }
+                externalSubtitleNames += cached.name
+                val added = mediaPlayer?.addSlave(
+                    IMedia.Slave.Type.Subtitle,
+                    Uri.fromFile(cached),
+                    true,
+                ) ?: false
+                if (added) {
+                    showBanner("Sous-titres chargés : ${cached.name}")
+                    mainHandler.postDelayed({ refreshTracks() }, 250L)
+                } else {
+                    showBanner("Format de sous-titres non pris en charge")
+                }
+            }
+        }
+    }
+
+    fun setScaleMode(mode: VideoScaleMode, showFeedback: Boolean = true) {
+        runOnMain {
+            mediaPlayer?.videoScale = mode.toVlcScaleType()
+            _state.update { it.copy(scaleMode = mode) }
+            if (showFeedback) {
+                showBanner("Format : ${mode.label}")
+            }
+        }
+    }
+
+    fun cycleScaleMode() {
+        setScaleMode(_state.value.scaleMode.next(), showFeedback = true)
+    }
+
+    fun setAutoPipEnabled(enabled: Boolean) {
+        runOnMain {
+            _state.update { it.copy(autoPipEnabled = enabled) }
+        }
+    }
+
+    fun stopAndClose() {
+        runOnMain {
+            persistCurrentProgress(force = true)
+            abandonAudioFocus()
+            unregisterNoisyReceiver()
+            runCatching { mediaPlayer?.stop() }
+            closeActivePfd()
+            currentUri = null
+            currentFilePath = null
+            currentMediaKey = ""
+            currentTitle = ""
+            _state.value = PlayerUiState(autoPipEnabled = _state.value.autoPipEnabled)
+            PlaybackService.stop(appContext)
+        }
+    }
+
+    fun showBanner(message: String, durationMs: Long = 2400L) {
+        runOnMain {
+            mainHandler.removeCallbacks(bannerClearRunnable)
+            _state.update { it.copy(statusBanner = message) }
+            mainHandler.postDelayed(bannerClearRunnable, durationMs)
+        }
+    }
+
+    private fun scheduleResumeBannerClear() {
+        mainHandler.removeCallbacks(resumeBannerClearRunnable)
+        mainHandler.postDelayed(resumeBannerClearRunnable, 5000L)
+    }
+
+    private fun handleVlcEvent(event: MediaPlayer.Event) {
+        when (event.type) {
+            MediaPlayer.Event.Opening -> {
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+            }
+            MediaPlayer.Event.Buffering -> {
+                val buffering = event.buffering < 100f
+                _state.update { it.copy(isBuffering = buffering) }
+            }
+            MediaPlayer.Event.Playing -> {
+                val player = mediaPlayer
+                val length = player?.length?.takeIf { it > 0L } ?: _state.value.durationMs
+                _state.update {
+                    it.copy(
+                        isPlaying = true,
+                        isBuffering = false,
+                        isEnded = false,
+                        durationMs = length,
+                    )
+                }
+                applyInitialRestoreIfReady(length)
+                refreshTracks()
+                updateVideoDimensions()
+            }
+            MediaPlayer.Event.Paused -> {
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                persistCurrentProgress(force = true)
+            }
+            MediaPlayer.Event.Stopped -> {
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            }
+            MediaPlayer.Event.EndReached -> {
+                val duration = _state.value.durationMs
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        isEnded = true,
+                        isTempFastSpeed = false,
+                        positionMs = duration,
+                    )
+                }
+                persistCurrentProgress(force = true, overridePositionMs = duration)
+                abandonAudioFocus()
+            }
+            MediaPlayer.Event.EncounteredError -> {
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = "Erreur de lecture sur ce fichier vidéo.",
+                    )
+                }
+            }
+            MediaPlayer.Event.TimeChanged -> {
+                val elapsedSinceSeek = SystemClock.elapsedRealtime() - lastSeekElapsedMs
+                if (elapsedSinceSeek >= 280L) {
+                    val newTime = event.timeChanged.coerceAtLeast(0L)
+                    val playerLen = mediaPlayer?.length?.takeIf { it > 0L }
+                    _state.update { current ->
+                        current.copy(
+                            positionMs = newTime,
+                            durationMs = playerLen ?: current.durationMs,
+                            isBuffering = false,
+                        )
+                    }
+                    persistCurrentProgress(force = false)
+                }
+            }
+            MediaPlayer.Event.LengthChanged -> {
+                val length = event.lengthChanged.coerceAtLeast(0L)
+                if (length > 0L) {
+                    _state.update { it.copy(durationMs = length) }
+                    applyInitialRestoreIfReady(length)
+                }
+            }
+            MediaPlayer.Event.ESAdded,
+            MediaPlayer.Event.ESDeleted,
+            MediaPlayer.Event.ESSelected -> {
+                refreshTracks()
+                updateVideoDimensions()
+            }
+            MediaPlayer.Event.Vout -> {
+                updateVideoDimensions()
+                refreshTracks()
+            }
+        }
+    }
+
+    private fun applyInitialRestoreIfReady(durationMs: Long) {
+        if (hasAppliedInitialRestore) return
+        val player = mediaPlayer ?: return
+        hasAppliedInitialRestore = true
+
+        if (pendingResumePositionMs > 0L) {
+            val target = if (durationMs > 0L) {
+                pendingResumePositionMs.coerceIn(0L, (durationMs - 2000L).coerceAtLeast(0L))
+            } else {
+                pendingResumePositionMs
+            }
+            if (target > 0L) {
+                lastSeekElapsedMs = SystemClock.elapsedRealtime()
+                runCatching { player.setTime(target, true) }.onFailure { player.time = target }
+                _state.update { it.copy(positionMs = target) }
+            }
+        }
+
+        if (pendingSavedSubtitleDelayMs != 0L) {
+            player.spuDelay = pendingSavedSubtitleDelayMs * 1000L
+        }
+
+        // Delay track preference restoration slightly so LibVLC finishes enumerating MKV tracks
+        mainHandler.postDelayed({
+            restoreSavedTracksIfPresent()
+        }, 350L)
+    }
+
+    private fun restoreSavedTracksIfPresent() {
+        val player = mediaPlayer ?: return
+        val audioTracks = player.audioTracks?.toList().orEmpty()
+        val savedAudio = pendingSavedAudioTrackId
+        if (savedAudio != null && audioTracks.any { it.id == savedAudio }) {
+            player.audioTrack = savedAudio
+        }
+
+        val spuTracks = player.spuTracks?.toList().orEmpty()
+        val savedSub = pendingSavedSubtitleTrackId
+        if (savedSub != null && (savedSub == -1 || spuTracks.any { it.id == savedSub })) {
+            player.spuTrack = savedSub
+            hasAutoSelectedSiblingSub = true
+        } else if (!hasAutoSelectedSiblingSub && discoveredSiblingSubtitles.isNotEmpty()) {
+            // Auto-select the first available subtitle track if sibling subtitles were discovered
+            // and nothing is currently selected.
+            if (player.spuTrack == -1) {
+                val candidate = spuTracks.firstOrNull { it.id != -1 }
+                if (candidate != null) {
+                    player.spuTrack = candidate.id
+                }
+            }
+            hasAutoSelectedSiblingSub = true
+        }
+        refreshTracks()
+    }
+
+    private fun refreshTracks() {
+        val player = mediaPlayer ?: return
+        val activeAudio = player.audioTrack
+        val activeSpu = player.spuTrack
+
+        val audioList = player.audioTracks
+            ?.filter { it.id != -1 }
+            ?.mapIndexed { idx, desc ->
+                val cleanName = desc.name?.takeIf { it.isNotBlank() } ?: "Piste audio ${idx + 1}"
+                TrackOption(
+                    id = desc.id,
+                    name = cleanName,
+                    isSelected = desc.id == activeAudio,
+                )
+            }
+            .orEmpty()
+
+        val subtitleList = buildList {
+            add(
+                TrackOption(
+                    id = -1,
+                    name = "Désactivé",
+                    isSelected = activeSpu == -1,
+                )
+            )
+            player.spuTracks
+                ?.filter { it.id != -1 }
+                ?.forEachIndexed { idx, desc ->
+                    val rawName = desc.name?.takeIf { it.isNotBlank() } ?: "Sous-titres ${idx + 1}"
+                    val isExt = externalSubtitleNames.any { extName ->
+                        rawName.contains(extName, ignoreCase = true) ||
+                            rawName.contains("Track", ignoreCase = true) && discoveredSiblingSubtitles.isNotEmpty()
+                    }
+                    add(
+                        TrackOption(
+                            id = desc.id,
+                            name = rawName,
+                            isSelected = desc.id == activeSpu,
+                            isExternal = isExt,
+                        )
+                    )
+                }
+        }
+
+        _state.update {
+            it.copy(
+                audioTracks = audioList,
+                subtitleTracks = subtitleList,
+                activeAudioTrackId = activeAudio,
+                activeSubtitleTrackId = activeSpu,
+            )
+        }
+    }
+
+    private fun updateVideoDimensions() {
+        val videoTrack = mediaPlayer?.currentVideoTrack ?: return
+        if (videoTrack.width > 0 && videoTrack.height > 0) {
+            val sarWidth = if (videoTrack.sarNum > 0 && videoTrack.sarDen > 0) {
+                (videoTrack.width.toLong() * videoTrack.sarNum / videoTrack.sarDen).toInt().coerceAtLeast(1)
+            } else {
+                videoTrack.width
+            }
+            val sarHeight = videoTrack.height
+            val isRotated = when (videoTrack.orientation) {
+                IMedia.VideoTrack.Orientation.LeftTop,
+                IMedia.VideoTrack.Orientation.LeftBottom,
+                IMedia.VideoTrack.Orientation.RightTop,
+                IMedia.VideoTrack.Orientation.RightBottom -> true
+                else -> false
+            }
+            val displayWidth = if (isRotated) sarHeight else sarWidth
+            val displayHeight = if (isRotated) sarWidth else sarHeight
+            _state.update {
+                if (it.hasKnownVideoDimensions && it.videoWidth == displayWidth && it.videoHeight == displayHeight) {
+                    it
+                } else {
+                    it.copy(
+                        videoWidth = displayWidth,
+                        videoHeight = displayHeight,
+                        hasKnownVideoDimensions = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun persistCurrentProgress(force: Boolean, overridePositionMs: Long? = null) {
+        val key = currentMediaKey
+        val uri = currentUri
+        if (key.isBlank() || uri == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastPersistElapsedMs < 4000L) return
+        lastPersistElapsedMs = now
+
+        val snapshot = _state.value
+        val position = (overridePositionMs ?: snapshot.positionMs).coerceAtLeast(0L)
+        val duration = snapshot.durationMs.coerceAtLeast(0L)
+        val record = PlaybackRecord(
+            mediaKey = key,
+            uriString = NetBounds.stripQueryAndFragment(uri.toString()),
+            filePath = currentFilePath,
+            title = currentTitle,
+            positionMs = position,
+            durationMs = duration,
+            lastPlayedAt = System.currentTimeMillis(),
+            audioTrackId = snapshot.activeAudioTrackId.takeIf { it != -1 },
+            subtitleTrackId = snapshot.activeSubtitleTrackId,
+            subtitleDelayMs = snapshot.subtitleDelayMs,
+        )
+        val remoteId = currentRemoteItemId
+        ioScope.launch {
+            historyStore.saveRecord(record)
+            if (!remoteId.isNullOrBlank()) {
+                remoteServerClient.reportProgress(remoteId, position, duration)
+            }
+        }
+    }
+
+    private fun requestAudioFocus() {
+        runCatching { audioManager.requestAudioFocus(audioFocusRequest) }
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching { audioManager.abandonAudioFocusRequest(audioFocusRequest) }
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            appContext.registerReceiver(
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            )
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        runCatching { appContext.unregisterReceiver(becomingNoisyReceiver) }
+        noisyReceiverRegistered = false
+    }
+
+    private fun closeActivePfd() {
+        runCatching { activePfd?.close() }
+        activePfd = null
+    }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
+}

@@ -1,0 +1,59 @@
+# IDE & Build caches
+*.iml
+.gradle/
+.idea/
+.kotlin/
+.vscode/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Rust builds (current and future crates)
+target/
+**/target/
+
+# Local config, secrets, keys & certificates
+local.properties
+keystore.properties
+signing.properties
+release.properties
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+*.b64
+*.asc
+*.gpg
+id_rsa*
+id_ed25519*
+
+# Compiled release binaries & installers
+*.apk
+*.aab
+*.exe
+*.msi
+*.msix
+*.pdb
+
+# Local runtime state & databases
+config.json
+catalog.json
+progress.json
+library.json
+zakiev-bridge-data/
+*.db
+*.sqlite*
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini

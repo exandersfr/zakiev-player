@@ -58,7 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.zakiev.player.data.RemoteImageCache
+import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
+import fr.zakiev.player.data.WatchStatus
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.PlaylistItem
@@ -363,20 +365,36 @@ private fun EpisodeDrawerRow(
                 )
             }
 
-            if (record != null && record.progressFraction > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(Color(0x44FFFFFF)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(record.progressFraction)
-                            .height(2.5.dp)
-                            .background(Color(0xFFFF0033)),
-                    )
+            if (record != null) {
+                when (ResumePolicy.watchStatus(record.positionMs, record.durationMs)) {
+                    WatchStatus.UNWATCHED -> Unit
+                    WatchStatus.COMPLETED -> {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color(0xFF22C55E)),
+                        )
+                    }
+                    WatchStatus.IN_PROGRESS -> {
+                        val frac = ResumePolicy.progressFraction(record.positionMs, record.durationMs)
+                            .coerceIn(0.04f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color(0x44FFFFFF)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .height(3.dp)
+                                    .background(Color(0xFFE50914)),
+                            )
+                        }
+                    }
                 }
             }
         }

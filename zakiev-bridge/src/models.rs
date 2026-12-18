@@ -75,6 +75,7 @@ impl ServerConfig {
         false
     }
 
+    #[allow(dead_code)]
     pub fn set_pin(&mut self, raw_pin: &str) -> Result<(), String> {
         let clean = raw_pin.trim();
         if clean.len() < 4 || clean.len() > 32 {
@@ -89,6 +90,7 @@ impl ServerConfig {
         dpapi_unprotect_base64(&self.pin_dpapi).unwrap_or_default()
     }
 
+    #[allow(dead_code)]
     pub fn set_custom_tmdb_key(&mut self, raw_key: &str) -> Result<(), String> {
         let clean = raw_key.trim();
         if clean.is_empty() {
@@ -103,6 +105,7 @@ impl ServerConfig {
         dpapi_unprotect_base64(&self.tmdb_api_key_dpapi).unwrap_or_default()
     }
 
+    #[allow(dead_code)]
     pub fn effective_tmdb_key(&self) -> String {
         let custom = self.custom_tmdb_key();
         if !custom.is_empty() {
@@ -212,6 +215,9 @@ pub struct LocalUiMediaItem {
     pub subtitle_count: usize,
     pub tmdb: Option<TmdbMetadata>,
     pub progress: Option<ProgressRecord>,
+    pub parsed_series_title: Option<String>,
+    pub parsed_season: Option<i32>,
+    pub parsed_episode: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -287,89 +293,140 @@ pub fn is_subtitle_extension(ext: &str) -> bool {
     )
 }
 
-pub fn find_sibling_subtitles(video_path: &Path) -> Vec<SubtitleEntry> {
-    let Some(parent) = video_path.parent() else {
-        return Vec::new();
-    };
-    let Some(video_stem) = video_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-    else {
-        return Vec::new();
-    };
+#[cfg(windows)]
+const SUBTITLE_SUBDIRS: &[&str] = &["Subs", "Subtitles"];
+#[cfg(not(windows))]
+const SUBTITLE_SUBDIRS: &[&str] = &["Subs", "subs", "Subtitles", "subtitles"];
 
-    let mut dirs = vec![parent.to_path_buf()];
-    for sub_name in ["Subs", "subs", "Subtitles", "subtitles"] {
-        let candidate = parent.join(sub_name);
-        if candidate.is_dir() && !crate::security::is_reparse_point_or_symlink(&candidate) {
-            dirs.push(candidate);
-        }
-    }
+struct IndexedSubFile {
+    stem_lower: String,
+    path: PathBuf,
+    name: String,
+    extension: String,
+}
 
-    let mut found: Vec<(i32, PathBuf, String, String)> = Vec::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten().take(256) {
-            let p = entry.path();
-            if crate::security::is_reparse_point_or_symlink(&p) {
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(&p) else {
-                continue;
-            };
-            if !meta.is_file() || meta.len() > 5 * 1024 * 1024 {
-                continue;
-            }
-            let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_lowercase()) else {
-                continue;
-            };
-            if !is_subtitle_extension(&ext) {
-                continue;
-            }
-            let Some(stem) = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) else {
-                continue;
-            };
-            let score = if stem == video_stem {
-                100
-            } else if let Some(rest) = stem.strip_prefix(&video_stem) {
-                if rest.starts_with('.')
-                    || rest.starts_with('_')
-                    || rest.starts_with('-')
-                    || rest.starts_with(' ')
-                {
-                    if rest.contains("fr") || rest.contains("vf") || rest.contains("fre") {
-                        90
-                    } else {
-                        75
-                    }
-                } else {
-                    0
+/// Per-batch directory subtitle index to avoid O(N²) directory scans when a folder contains many episodes.
+#[derive(Default)]
+pub struct SubtitleDirIndex {
+    dirs: HashMap<PathBuf, Vec<IndexedSubFile>>,
+}
+
+impl SubtitleDirIndex {
+    fn scan_parent_dir(parent: &Path) -> Vec<IndexedSubFile> {
+        let mut dirs = vec![parent.to_path_buf()];
+        for sub_name in SUBTITLE_SUBDIRS {
+            let candidate = parent.join(sub_name);
+            if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
+                if !crate::security::is_reparse_point_from_meta(&meta) && meta.is_dir() {
+                    dirs.push(candidate);
                 }
-            } else {
-                0
+            }
+        }
+
+        let mut indexed = Vec::new();
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
             };
-            if score > 0 {
+            for entry in entries.flatten().take(512) {
+                let p = entry.path();
+                // Check subtitle extension in memory BEFORE calling symlink_metadata!
+                let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_lowercase()) else {
+                    continue;
+                };
+                if !is_subtitle_extension(&ext) {
+                    continue;
+                }
+                let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if crate::security::is_reparse_point_from_meta(&meta)
+                    || !meta.is_file()
+                    || meta.len() > 5 * 1024 * 1024
+                {
+                    continue;
+                }
+                let Some(stem_lower) = p.file_stem().map(|s| s.to_string_lossy().to_lowercase())
+                else {
+                    continue;
+                };
                 let name = p
                     .file_name()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
-                found.push((score, p, name, ext));
+                indexed.push(IndexedSubFile {
+                    stem_lower,
+                    path: p,
+                    name,
+                    extension: ext,
+                });
             }
         }
+        indexed
     }
 
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
-    found
-        .into_iter()
-        .take(16)
-        .enumerate()
-        .map(|(index, (_, p, name, extension))| SubtitleEntry {
-            index,
-            name,
-            path: p.to_string_lossy().to_string(),
-            extension,
-        })
-        .collect()
+    pub fn find_for_video(&mut self, video_path: &Path) -> Vec<SubtitleEntry> {
+        let Some(parent) = video_path.parent() else {
+            return Vec::new();
+        };
+        let Some(video_stem) = video_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+        else {
+            return Vec::new();
+        };
+
+        let candidates = self
+            .dirs
+            .entry(parent.to_path_buf())
+            .or_insert_with(|| Self::scan_parent_dir(parent));
+
+        let mut found: Vec<(i32, &IndexedSubFile)> = Vec::new();
+        for sub in candidates.iter() {
+            let score = score_subtitle_stem(&sub.stem_lower, &video_stem);
+            if score > 0 {
+                found.push((score, sub));
+            }
+        }
+
+        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        found
+            .into_iter()
+            .take(16)
+            .enumerate()
+            .map(|(index, (_, sub))| SubtitleEntry {
+                index,
+                name: sub.name.clone(),
+                path: sub.path.to_string_lossy().to_string(),
+                extension: sub.extension.clone(),
+            })
+            .collect()
+    }
+}
+
+fn score_subtitle_stem(stem: &str, video_stem: &str) -> i32 {
+    if stem == video_stem {
+        100
+    } else if let Some(rest) = stem.strip_prefix(video_stem) {
+        if rest.starts_with('.')
+            || rest.starts_with('_')
+            || rest.starts_with('-')
+            || rest.starts_with(' ')
+        {
+            if rest.contains("fr") || rest.contains("vf") || rest.contains("fre") {
+                90
+            } else {
+                75
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+pub fn find_sibling_subtitles(video_path: &Path) -> Vec<SubtitleEntry> {
+    let mut index = SubtitleDirIndex::default();
+    index.find_for_video(video_path)
 }

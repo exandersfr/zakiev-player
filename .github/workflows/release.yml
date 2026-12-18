@@ -130,7 +130,7 @@ jobs:
         run: |
           $outDir = Join-Path $env:RUNNER_TEMP "release-windows"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          Copy-Item "zakiev-bridge/target/release/ZakievBridge.exe" (Join-Path $outDir "ZakievBridge-$($env:RELEASE_TAG)-windows-x64.exe")
+          Copy-Item "zakiev-bridge/target/release/ZakievBridge.exe" (Join-Path $outDir "Zakiev Bridge.exe")
 
       - name: Upload Windows release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -164,7 +164,7 @@ jobs:
         shell: bash
         run: |
           cd release-assets
-          sha256sum *.apk *.exe > SHA256SUMS.txt
+          sha256sum -- *.apk *.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish Release

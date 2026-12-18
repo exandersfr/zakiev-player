@@ -47,22 +47,23 @@ fun SmartMediaImage(
         mutableStateOf<Bitmap?>(localCacheKey?.let { thumbnailCache.getCached(it) })
     }
 
-    LaunchedEffect(remoteUrl) {
-        if (remoteUrl != null && remoteBitmap == null) {
-            remoteBitmap = remoteImageCache.load(remoteUrl)
+    // Sequential load: try TMDB image first so we don't spin up MediaMetadataRetriever for nothing
+    LaunchedEffect(remoteUrl, localCacheKey) {
+        val loadedRemote = if (remoteUrl != null) {
+            remoteBitmap ?: remoteImageCache.load(remoteUrl).also { remoteBitmap = it }
+        } else {
+            null
         }
-    }
-
-    LaunchedEffect(localCacheKey, remoteUrl, remoteBitmap) {
-        if (remoteBitmap == null && localBitmap == null && localCacheKey != null && localUri != null) {
+        if (loadedRemote == null && localBitmap == null && localCacheKey != null && localUri != null) {
             localBitmap = thumbnailCache.load(localCacheKey, localUri, localFilePath, durationMs)
         }
     }
 
     val activeBitmap = remoteBitmap ?: localBitmap
-    if (activeBitmap != null) {
+    val imageBitmap = remember(activeBitmap) { activeBitmap?.asImageBitmap() }
+    if (imageBitmap != null) {
         Image(
-            bitmap = activeBitmap.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = null,
             contentScale = contentScale,
             modifier = modifier,
@@ -97,9 +98,10 @@ fun RemoteBitmapImage(
             bitmap = remoteImageCache.load(url)
         }
     }
-    if (bitmap != null) {
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    if (imageBitmap != null) {
         Image(
-            bitmap = bitmap!!.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = null,
             contentScale = contentScale,
             modifier = modifier,

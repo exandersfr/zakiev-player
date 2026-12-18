@@ -24,8 +24,8 @@ class FolderPlaylistResolver(
         currentTitle: String,
         currentFilePath: String?,
     ): ResolvedFolderPlaylist = withContext(Dispatchers.IO) {
-        // 1. Try MediaStore library (best metadata & scoped-storage friendly URIs)
-        val scanResult = runCatching { videoScanner.scan() }.getOrNull()
+        // 1. Try cached MediaStore library (avoids re-scanning entire MediaStore on every video open)
+        val scanResult = runCatching { videoScanner.getCachedOrScan() }.getOrNull()
         val allVideos = scanResult?.videos.orEmpty()
 
         val matchedVideo = allVideos.firstOrNull { video ->

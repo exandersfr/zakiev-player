@@ -58,6 +58,9 @@ data class MediaMetadata(
 
     val preferredCardImageUrl: String?
         get() = backdropUrl ?: stillUrl ?: posterUrl
+
+    val preferredPosterImageUrl: String?
+        get() = posterUrl ?: backdropUrl ?: stillUrl
 }
 
 data class PlaylistItem(

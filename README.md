@@ -29,7 +29,7 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
 |---|---|---|
 | <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (téléphones récents 64 bits) | `ZakievPlayer-vX.Y.Z-arm64-v8a.apk` |
 | <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (universel ARM64 + ARMv7) | `ZakievPlayer-vX.Y.Z-universal.apk` |
-| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits) | `ZakievBridge-vX.Y.Z-windows-x64.exe` |
+| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits) | `Zakiev Bridge.exe` |
 
 ---
 
@@ -43,10 +43,12 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
   - **Tiroir « Plus d'épisodes »** : liste ordonnée des épisodes du dossier ou du serveur PC affichée sur la droite **sans interrompre la lecture**.
   - **Infos TMDB** : affiches, synopsis, notes et épisodes consultables en un clic depuis la bibliothèque ou pendant la lecture.
   - **Picture-in-Picture (PiP)** et lecture en arrière-plan avec contrôles de notification.
-- **Mises à jour automatiques** : vérification sur GitHub Releases publiques (zéro token requis), vérification cryptographique `SHA256SUMS.txt`, contrôle du nom de paquet et de la signature APK avant installation.
+- **Affichage en mosaïque & séries par saisons** : grille d'affiches TMDB avec regroupement automatique **Série → S1/S2/S3 → Épisodes** et ouverture directe des films.
+- **Vérification des mises à jour** : détection automatique sur GitHub Releases publiques (zéro token, aucune permission `REQUEST_INSTALL_PACKAGES`) avec ouverture directe de GitHub dans le navigateur.
 
 ### Zakiev Bridge (Windows PC)
 - **Fenêtre Windows native (WebView2)** : aucune fenêtre noire de terminal (ni au lancement, ni pendant les mises à jour).
+- **Affichage en mosaïque par séries et saisons** : grille d'affiches avec navigation **Série → S1/S2/S3 → Épisodes**, fiche directe pour les films et correction TMDB par série entière en un clic.
 - **Glisser-Déposer natif — zéro copie** : glisse tes films, séries ou dossiers depuis l'Explorateur Windows directement dans Zakiev Bridge ; seul un lien vers le fichier disque est enregistré avec ses métadonnées TMDB automatiques.
 - **Gestion des disques durs externes débranchés** : les films/séries restent visibles dans le catalogue PC et sur Android avec un indicateur **Hors ligne**, et redeviennent immédiatement lisibles dès que le disque est rebranché.
 - **Mise à jour silencieuse intégrée** : téléchargement avec barre de progression, vérification `SHA256SUMS.txt` et remplacement interne de l'exécutable sans invite de commande.
@@ -55,7 +57,7 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
 
 ## Démarrage rapide (PC → Android en 3 étapes)
 
-1. Télécharge et lance **`ZakievBridge.exe`** sur ton PC Windows (une fenêtre native s'ouvre avec un code **PIN à 6 chiffres** généré automatiquement).
+1. Télécharge et lance **`Zakiev Bridge.exe`** sur ton PC Windows (une fenêtre native s'ouvre avec un code **PIN à 6 chiffres** généré automatiquement).
 2. **Glisse-dépose** tes films ou dossiers de séries dans Zakiev Bridge (aucun fichier n'est copié).
 3. Ouvre **Zakiev Player** sur Android → onglet **`PC (Bridge)`** → sélectionne ton PC détecté sur le Wi-Fi (ou entre son IP) et saisis le PIN affiché sur Zakiev Bridge.
 

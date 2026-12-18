@@ -9,8 +9,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -37,7 +37,6 @@ private enum class DragMode {
  */
 fun Modifier.playerGestures(
     enabled: Boolean,
-    scope: CoroutineScope,
     getDurationMs: () -> Long,
     getCurrentPositionMs: () -> Long,
     onSingleTap: () -> Unit,
@@ -55,204 +54,207 @@ fun Modifier.playerGestures(
     if (!enabled) return this
 
     return this.pointerInput(enabled) {
-        val touchSlop = viewConfiguration.touchSlop
-        val edgeGuardPx = 28.dp.toPx()
-        val doubleTapWindowMs = 240L
-        val longPressTimeoutMs = 360L
+        coroutineScope {
+            val gestureScope = this
+            val touchSlop = viewConfiguration.touchSlop
+            val edgeGuardPx = 28.dp.toPx()
+            val doubleTapWindowMs = 240L
+            val longPressTimeoutMs = 360L
 
-        var lastTapTimeMs = 0L
-        var lastTapPos = Offset.Zero
-        var pendingSingleTapJob: Job? = null
-        var inDoubleTapChainUntilMs = 0L
-        var activeChainZone: DoubleTapZone? = null
+            var lastTapTimeMs = 0L
+            var lastTapPos = Offset.Zero
+            var pendingSingleTapJob: Job? = null
+            var inDoubleTapChainUntilMs = 0L
+            var activeChainZone: DoubleTapZone? = null
 
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val width = size.width.toFloat().coerceAtLeast(1f)
-            val height = size.height.toFloat().coerceAtLeast(1f)
-            val startPos = down.position
-            val startInEdgeGuard = startPos.y < edgeGuardPx || startPos.y > (height - edgeGuardPx)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val width = size.width.toFloat().coerceAtLeast(1f)
+                val height = size.height.toFloat().coerceAtLeast(1f)
+                val startPos = down.position
+                val startInEdgeGuard = startPos.y < edgeGuardPx || startPos.y > (height - edgeGuardPx)
 
-            var dragMode = DragMode.NONE
-            var movedPastSlop = false
-            var longPressActive = false
-            var pinchTriggered = false
-            var cumulativeZoom = 1f
-            var totalDragX = 0f
-            var scrubStartPosMs = 0L
-            var scrubTargetMs = 0L
+                var dragMode = DragMode.NONE
+                var movedPastSlop = false
+                var longPressActive = false
+                var pinchTriggered = false
+                var cumulativeZoom = 1f
+                var totalDragX = 0f
+                var scrubStartPosMs = 0L
+                var scrubTargetMs = 0L
 
-            val longPressJob = scope.launch {
-                delay(longPressTimeoutMs)
-                if (!movedPastSlop && dragMode == DragMode.NONE) {
-                    longPressActive = true
-                    pendingSingleTapJob?.cancel()
-                    onLongPressSpeedChange(true)
-                }
-            }
-
-            try {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val pressedChanges = event.changes.filter { it.pressed }
-
-                    if (pressedChanges.isEmpty()) {
-                        break
+                val longPressJob = gestureScope.launch {
+                    delay(longPressTimeoutMs)
+                    if (!movedPastSlop && dragMode == DragMode.NONE) {
+                        longPressActive = true
+                        pendingSingleTapJob?.cancel()
+                        onLongPressSpeedChange(true)
                     }
+                }
 
-                    // Two-finger pinch handling
-                    if (pressedChanges.size >= 2) {
-                        longPressJob.cancel()
-                        if (longPressActive) {
-                            longPressActive = false
-                            onLongPressSpeedChange(false)
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pressedChanges = event.changes.filter { it.pressed }
+
+                        if (pressedChanges.isEmpty()) {
+                            break
                         }
-                        if (dragMode == DragMode.HORIZONTAL_SEEK) {
-                            onHorizontalScrubEnd(scrubTargetMs)
-                        } else if (dragMode == DragMode.BRIGHTNESS) {
-                            onBrightnessDragEnd()
-                        } else if (dragMode == DragMode.VOLUME) {
-                            onVolumeDragEnd()
+
+                        // Two-finger pinch handling
+                        if (pressedChanges.size >= 2) {
+                            longPressJob.cancel()
+                            if (longPressActive) {
+                                longPressActive = false
+                                onLongPressSpeedChange(false)
+                            }
+                            if (dragMode == DragMode.HORIZONTAL_SEEK) {
+                                onHorizontalScrubEnd(scrubTargetMs)
+                            } else if (dragMode == DragMode.BRIGHTNESS) {
+                                onBrightnessDragEnd()
+                            } else if (dragMode == DragMode.VOLUME) {
+                                onVolumeDragEnd()
+                            }
+                            dragMode = DragMode.PINCH
+                            movedPastSlop = true
+                            val zoom = event.calculateZoom()
+                            cumulativeZoom *= zoom
+                            if (!pinchTriggered) {
+                                if (cumulativeZoom >= 1.15f) {
+                                    pinchTriggered = true
+                                    onPinchZoom(true)
+                                } else if (cumulativeZoom <= 0.85f) {
+                                    pinchTriggered = true
+                                    onPinchZoom(false)
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                            continue
                         }
-                        dragMode = DragMode.PINCH
-                        movedPastSlop = true
-                        val zoom = event.calculateZoom()
-                        cumulativeZoom *= zoom
-                        if (!pinchTriggered) {
-                            if (cumulativeZoom >= 1.15f) {
-                                pinchTriggered = true
-                                onPinchZoom(true)
-                            } else if (cumulativeZoom <= 0.85f) {
-                                pinchTriggered = true
-                                onPinchZoom(false)
+
+                        if (dragMode == DragMode.PINCH) {
+                            // Wait until all fingers lift after a pinch
+                            continue
+                        }
+
+                        val change = pressedChanges.first()
+                        val delta = change.positionChange()
+                        if (delta == Offset.Zero) continue
+
+                        val distFromStart = (change.position - startPos).getDistance()
+                        if (!movedPastSlop && distFromStart > touchSlop) {
+                            movedPastSlop = true
+                            longPressJob.cancel()
+                            if (longPressActive) {
+                                // Keep 2x active even if finger drifts slightly while holding
+                                change.consume()
+                                continue
+                            }
+
+                            val dxTotal = change.position.x - startPos.x
+                            val dyTotal = change.position.y - startPos.y
+
+                            if (abs(dxTotal) > abs(dyTotal) * 1.15f) {
+                                dragMode = DragMode.HORIZONTAL_SEEK
+                                scrubStartPosMs = getCurrentPositionMs()
+                                scrubTargetMs = scrubStartPosMs
+                                totalDragX = dxTotal
+                                onHorizontalScrubStart(scrubStartPosMs)
+                            } else if (!startInEdgeGuard) {
+                                dragMode = if (startPos.x < width * 0.5f) {
+                                    DragMode.BRIGHTNESS
+                                } else {
+                                    DragMode.VOLUME
+                                }
                             }
                         }
-                        event.changes.forEach { it.consume() }
-                        continue
-                    }
 
-                    if (dragMode == DragMode.PINCH) {
-                        // Wait until all fingers lift after a pinch
-                        continue
-                    }
-
-                    val change = pressedChanges.first()
-                    val delta = change.positionChange()
-                    if (delta == Offset.Zero) continue
-
-                    val distFromStart = (change.position - startPos).getDistance()
-                    if (!movedPastSlop && distFromStart > touchSlop) {
-                        movedPastSlop = true
-                        longPressJob.cancel()
                         if (longPressActive) {
-                            // Keep 2x active even if finger drifts slightly while holding
                             change.consume()
                             continue
                         }
 
-                        val dxTotal = change.position.x - startPos.x
-                        val dyTotal = change.position.y - startPos.y
-
-                        if (abs(dxTotal) > abs(dyTotal) * 1.15f) {
-                            dragMode = DragMode.HORIZONTAL_SEEK
-                            scrubStartPosMs = getCurrentPositionMs()
-                            scrubTargetMs = scrubStartPosMs
-                            totalDragX = dxTotal
-                            onHorizontalScrubStart(scrubStartPosMs)
-                        } else if (!startInEdgeGuard) {
-                            dragMode = if (startPos.x < width * 0.5f) {
-                                DragMode.BRIGHTNESS
-                            } else {
-                                DragMode.VOLUME
-                            }
-                        }
-                    }
-
-                    if (longPressActive) {
-                        change.consume()
-                        continue
-                    }
-
-                    when (dragMode) {
-                        DragMode.HORIZONTAL_SEEK -> {
-                            totalDragX += delta.x
-                            val duration = getDurationMs()
-                            // Full-width drag spans ~90s (or full clip for shorter videos)
-                            val spanMs = if (duration > 0L) {
-                                duration.coerceIn(20_000L, 120_000L)
-                            } else {
-                                90_000L
-                            }
-                            val rawDeltaMs = ((totalDragX / width) * spanMs).toLong()
-                            scrubTargetMs = if (duration > 0L) {
-                                (scrubStartPosMs + rawDeltaMs).coerceIn(0L, duration)
-                            } else {
-                                (scrubStartPosMs + rawDeltaMs).coerceAtLeast(0L)
-                            }
-                            val appliedDelta = scrubTargetMs - scrubStartPosMs
-                            onHorizontalScrubUpdate(scrubTargetMs, appliedDelta)
-                            change.consume()
-                        }
-
-                        DragMode.BRIGHTNESS -> {
-                            val deltaFraction = (-delta.y / (height * 0.65f))
-                            onBrightnessDrag(deltaFraction)
-                            change.consume()
-                        }
-
-                        DragMode.VOLUME -> {
-                            val deltaFraction = (-delta.y / (height * 0.65f))
-                            onVolumeDrag(deltaFraction)
-                            change.consume()
-                        }
-
-                        DragMode.NONE, DragMode.PINCH -> Unit
-                    }
-                }
-            } finally {
-                longPressJob.cancel()
-                if (longPressActive) {
-                    onLongPressSpeedChange(false)
-                }
-                when (dragMode) {
-                    DragMode.HORIZONTAL_SEEK -> onHorizontalScrubEnd(scrubTargetMs)
-                    DragMode.BRIGHTNESS -> onBrightnessDragEnd()
-                    DragMode.VOLUME -> onVolumeDragEnd()
-                    DragMode.PINCH -> Unit
-                    DragMode.NONE -> {
-                        if (!movedPastSlop && !longPressActive) {
-                            val now = System.currentTimeMillis()
-                            val zone = when {
-                                startPos.x < width * 0.36f -> DoubleTapZone.LEFT
-                                startPos.x > width * 0.64f -> DoubleTapZone.RIGHT
-                                else -> DoubleTapZone.CENTER
-                            }
-
-                            val isContinuingChain = now <= inDoubleTapChainUntilMs &&
-                                activeChainZone == zone &&
-                                zone != DoubleTapZone.CENTER
-
-                            val isSecondTap = (now - lastTapTimeMs) <= doubleTapWindowMs &&
-                                (startPos - lastTapPos).getDistance() < width * 0.25f
-
-                            if (isContinuingChain || isSecondTap) {
-                                pendingSingleTapJob?.cancel()
-                                lastTapTimeMs = 0L
-                                if (zone != DoubleTapZone.CENTER) {
-                                    inDoubleTapChainUntilMs = now + 700L
-                                    activeChainZone = zone
+                        when (dragMode) {
+                            DragMode.HORIZONTAL_SEEK -> {
+                                totalDragX += delta.x
+                                val duration = getDurationMs()
+                                // Full-width drag spans ~90s (or full clip for shorter videos)
+                                val spanMs = if (duration > 0L) {
+                                    duration.coerceIn(20_000L, 120_000L)
                                 } else {
-                                    inDoubleTapChainUntilMs = 0L
-                                    activeChainZone = null
+                                    90_000L
                                 }
-                                onDoubleTap(zone)
-                            } else {
-                                lastTapTimeMs = now
-                                lastTapPos = startPos
-                                pendingSingleTapJob?.cancel()
-                                pendingSingleTapJob = scope.launch {
-                                    delay(doubleTapWindowMs)
-                                    onSingleTap()
+                                val rawDeltaMs = ((totalDragX / width) * spanMs).toLong()
+                                scrubTargetMs = if (duration > 0L) {
+                                    (scrubStartPosMs + rawDeltaMs).coerceIn(0L, duration)
+                                } else {
+                                    (scrubStartPosMs + rawDeltaMs).coerceAtLeast(0L)
+                                }
+                                val appliedDelta = scrubTargetMs - scrubStartPosMs
+                                onHorizontalScrubUpdate(scrubTargetMs, appliedDelta)
+                                change.consume()
+                            }
+
+                            DragMode.BRIGHTNESS -> {
+                                val deltaFraction = (-delta.y / (height * 0.65f))
+                                onBrightnessDrag(deltaFraction)
+                                change.consume()
+                            }
+
+                            DragMode.VOLUME -> {
+                                val deltaFraction = (-delta.y / (height * 0.65f))
+                                onVolumeDrag(deltaFraction)
+                                change.consume()
+                            }
+
+                            DragMode.NONE, DragMode.PINCH -> Unit
+                        }
+                    }
+                } finally {
+                    longPressJob.cancel()
+                    if (longPressActive) {
+                        onLongPressSpeedChange(false)
+                    }
+                    when (dragMode) {
+                        DragMode.HORIZONTAL_SEEK -> onHorizontalScrubEnd(scrubTargetMs)
+                        DragMode.BRIGHTNESS -> onBrightnessDragEnd()
+                        DragMode.VOLUME -> onVolumeDragEnd()
+                        DragMode.PINCH -> Unit
+                        DragMode.NONE -> {
+                            if (!movedPastSlop && !longPressActive) {
+                                val now = System.currentTimeMillis()
+                                val zone = when {
+                                    startPos.x < width * 0.36f -> DoubleTapZone.LEFT
+                                    startPos.x > width * 0.64f -> DoubleTapZone.RIGHT
+                                    else -> DoubleTapZone.CENTER
+                                }
+
+                                val isContinuingChain = now <= inDoubleTapChainUntilMs &&
+                                    activeChainZone == zone &&
+                                    zone != DoubleTapZone.CENTER
+
+                                val isSecondTap = (now - lastTapTimeMs) <= doubleTapWindowMs &&
+                                    (startPos - lastTapPos).getDistance() < width * 0.25f
+
+                                if (isContinuingChain || isSecondTap) {
+                                    pendingSingleTapJob?.cancel()
+                                    lastTapTimeMs = 0L
+                                    if (zone != DoubleTapZone.CENTER) {
+                                        inDoubleTapChainUntilMs = now + 700L
+                                        activeChainZone = zone
+                                    } else {
+                                        inDoubleTapChainUntilMs = 0L
+                                        activeChainZone = null
+                                    }
+                                    onDoubleTap(zone)
+                                } else {
+                                    lastTapTimeMs = now
+                                    lastTapPos = startPos
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = gestureScope.launch {
+                                        delay(doubleTapWindowMs)
+                                        onSingleTap()
+                                    }
                                 }
                             }
                         }

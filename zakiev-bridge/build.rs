@@ -4,6 +4,8 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/zakiev-bridge.ico");
         res.set("ProductName", "Zakiev Bridge");
+        res.set("InternalName", "Zakiev Bridge");
+        res.set("OriginalFilename", "Zakiev Bridge.exe");
         res.set("FileDescription", "Zakiev Bridge — Passerelle LAN Windows pour Zakiev Player");
         res.set("CompanyName", "Zakiev — Exanders.com");
         res.set("LegalCopyright", "Un projet Zakiev par Exanders.com (MIT)");

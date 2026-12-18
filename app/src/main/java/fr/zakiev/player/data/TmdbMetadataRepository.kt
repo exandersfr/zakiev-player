@@ -1,6 +1,7 @@
 package fr.zakiev.player.data
 
 import android.content.Context
+import android.util.LruCache
 import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.util.MediaTitleParser
@@ -9,7 +10,9 @@ import fr.zakiev.player.util.ParsedMediaQuery
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +27,78 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HttpsURLConnection
+import kotlin.math.abs
+import kotlin.math.ln
+
+/**
+ * Pure-Kotlin candidate ranker (unit-testable on JVM) so popular modern series/movies
+ * (e.g. Doctor Who 2005 vs 1963) beat low-vote classic homonyms unless a year is explicit.
+ */
+data class TmdbRankCandidate(
+    val id: Int,
+    val title: String,
+    val originalTitle: String = "",
+    val year: Int? = null,
+    val voteCount: Int = 0,
+    val popularity: Double = 0.0,
+    val hasPoster: Boolean = false,
+    val hasOverview: Boolean = false,
+)
+
+object TmdbCandidateRanker {
+    fun score(candidate: TmdbRankCandidate, query: ParsedMediaQuery, resultIndex: Int): Double {
+        val qNorm = MediaTitleParser.normalizeForMatch(query.cleanTitle)
+        val qExp = MediaTitleParser.expandCommonAbbreviations(qNorm)
+        val tNorm = MediaTitleParser.normalizeForMatch(candidate.title)
+        val tExp = MediaTitleParser.expandCommonAbbreviations(tNorm)
+        val oNorm = MediaTitleParser.normalizeForMatch(candidate.originalTitle)
+        val oExp = MediaTitleParser.expandCommonAbbreviations(oNorm)
+
+        var score = 0.0
+        if (qNorm.isNotEmpty() && (tNorm == qNorm || oNorm == qNorm || tExp == qExp || oExp == qExp)) {
+            score += 100.0
+        } else if (qExp.isNotEmpty() && (tExp.startsWith(qExp) || oExp.startsWith(qExp))) {
+            score += 45.0
+        } else if (qExp.isNotEmpty() && (tExp.contains(qExp) || oExp.contains(qExp) || (tExp.length >= 4 && qExp.contains(tExp)))) {
+            score += 20.0
+        }
+
+        score += (10 - resultIndex).coerceAtLeast(0) * 1.2
+
+        val candYear = candidate.year
+        when {
+            query.year != null && candYear != null -> {
+                score += when {
+                    candYear == query.year -> 85.0
+                    abs(candYear - query.year) == 1 -> 40.0
+                    else -> -25.0
+                }
+            }
+            query.year == null && candYear != null -> {
+                score += when {
+                    candYear >= 2000 -> 14.0
+                    candYear >= 1990 -> 6.0
+                    candYear < 1985 -> -12.0
+                    else -> 0.0
+                }
+            }
+        }
+
+        score += ln(candidate.voteCount.coerceAtLeast(0).toDouble() + 1.0) * 12.0
+        score += ln(candidate.popularity.coerceAtLeast(0.0) + 1.0) * 3.0
+        if (candidate.hasPoster) score += 5.0
+        if (candidate.hasOverview) score += 3.0
+        return score
+    }
+
+    fun rank(candidates: List<TmdbRankCandidate>, query: ParsedMediaQuery): List<Pair<TmdbRankCandidate, Double>> {
+        val seen = HashSet<Int>()
+        return candidates.mapIndexedNotNull { idx, cand ->
+            if (cand.id <= 0 || !seen.add(cand.id)) null
+            else cand to score(cand, query, idx)
+        }.sortedByDescending { it.second }
+    }
+}
 
 /**
  * Pure-Kotlin disk serializer for cached TMDB metadata (offline-ready, zero external deps).
@@ -131,16 +206,39 @@ class TmdbMetadataRepository(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ioExceptionHandler)
     private val networkSemaphore = Semaphore(4)
     private val persistLock = Any()
+    private val transientCacheLock = Any()
 
-    private val _metadataMap = MutableStateFlow<Map<String, MediaMetadata>>(loadCache())
+    // Separate local persisted metadata from transient remote bridge metadata
+    // so remote items never evict or overwrite local TMDB cache on disk.
+    private val localMetadata = LinkedHashMap<String, MediaMetadata>()
+    private val externalMetadata = LinkedHashMap<String, MediaMetadata>()
+    private val _metadataMap = MutableStateFlow<Map<String, MediaMetadata>>(emptyMap())
     val metadataMap: StateFlow<Map<String, MediaMetadata>> = _metadataMap.asStateFlow()
 
-    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
-    private val negativeKeys = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var uiPublishJob: Job? = null
+    @Volatile
+    private var diskPersistJob: Job? = null
 
-    // Bounded in-memory batch caches so an entire TV season resolves in just 2 requests
-    private val showSummaryCache = ConcurrentHashMap<String, CachedShowInfo>()
-    private val seasonDetailsCache = ConcurrentHashMap<String, Map<Int, CachedEpisodeInfo>>()
+    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+    private val negativeKeys = LruCache<String, Boolean>(MAX_NEGATIVE_CACHE_ENTRIES)
+
+    // Bounded LRU in-memory batch caches so an entire TV season resolves in just 2 requests
+    private val showSummaryCache = LruCache<String, CachedShowInfo>(MAX_SHOW_CACHE_ENTRIES)
+    private val showByIdCache = LruCache<Int, CachedShowInfo>(MAX_SHOW_CACHE_ENTRIES)
+    private val seasonDetailsCache = LruCache<String, Map<Int, CachedEpisodeInfo>>(MAX_SEASON_CACHE_ENTRIES)
+
+    init {
+        ioScope.launch {
+            val loaded = loadCache()
+            if (loaded.isNotEmpty()) {
+                synchronized(persistLock) {
+                    loaded.forEach { (k, v) -> localMetadata.putIfAbsent(k, v) }
+                    publishMergedMapLocked()
+                }
+            }
+        }
+    }
 
     private data class CachedShowInfo(
         val id: Int,
@@ -153,6 +251,8 @@ class TmdbMetadataRepository(
         val cast: List<String>,
         val posterUrl: String?,
         val backdropUrl: String?,
+        val availableSeasons: Set<Int>,
+        val numberOfSeasons: Int,
     )
 
     private data class CachedEpisodeInfo(
@@ -175,43 +275,84 @@ class TmdbMetadataRepository(
 
     fun setUserCustomApiKey(newKey: String) {
         secretPrefs.putString(KEY_TMDB_API, newKey.trim())
-        negativeKeys.clear()
+        synchronized(transientCacheLock) { negativeKeys.evictAll() }
     }
 
-    fun getCached(mediaKey: String): MediaMetadata? = _metadataMap.value[mediaKey]
+    fun getCached(mediaKey: String): MediaMetadata? {
+        _metadataMap.value[mediaKey]?.let { return it }
+        return synchronized(persistLock) {
+            localMetadata[mediaKey] ?: externalMetadata[mediaKey]
+        }
+    }
 
     fun putExternalMetadata(items: List<MediaMetadata>) {
         if (items.isEmpty()) return
         synchronized(persistLock) {
-            val updated = LinkedHashMap(_metadataMap.value)
+            var changed = false
             items.forEach { item ->
                 if (item.mediaKey.isNotBlank()) {
-                    updated[item.mediaKey] = item.copy(
+                    val sanitized = item.copy(
                         posterUrl = item.posterUrl?.takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
                         backdropUrl = item.backdropUrl?.takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
                         stillUrl = item.stillUrl?.takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
                     )
+                    if (externalMetadata[item.mediaKey] != sanitized) {
+                        externalMetadata[item.mediaKey] = sanitized
+                        changed = true
+                    }
                 }
             }
-            if (updated.size > MAX_MEMORY_METADATA_ENTRIES) {
-                val keysToDrop = updated.entries
-                    .sortedBy { it.value.fetchedAt }
-                    .take(updated.size - MAX_MEMORY_METADATA_ENTRIES)
-                    .map { it.key }
-                keysToDrop.forEach { updated.remove(it) }
+            if (externalMetadata.size > MAX_MEMORY_METADATA_ENTRIES) {
+                val keysToDrop = externalMetadata.keys
+                    .take(externalMetadata.size - MAX_MEMORY_METADATA_ENTRIES)
+                keysToDrop.forEach { externalMetadata.remove(it) }
+                changed = true
             }
-            _metadataMap.value = updated
+            if (changed) {
+                publishMergedMapLocked()
+            }
+        }
+    }
+
+    fun clearExternalMetadata() {
+        synchronized(persistLock) {
+            if (externalMetadata.isNotEmpty()) {
+                externalMetadata.clear()
+                publishMergedMapLocked()
+            }
+        }
+    }
+
+    fun trimTransientCaches() {
+        synchronized(transientCacheLock) {
+            showSummaryCache.evictAll()
+            showByIdCache.evictAll()
+            seasonDetailsCache.evictAll()
         }
     }
 
     fun clearCache() {
+        uiPublishJob?.cancel()
+        diskPersistJob?.cancel()
         synchronized(persistLock) {
+            localMetadata.clear()
+            externalMetadata.clear()
             _metadataMap.value = emptyMap()
-            negativeKeys.clear()
-            showSummaryCache.clear()
-            seasonDetailsCache.clear()
             runCatching { cacheFile.delete() }
         }
+        synchronized(transientCacheLock) {
+            negativeKeys.evictAll()
+            showSummaryCache.evictAll()
+            showByIdCache.evictAll()
+            seasonDetailsCache.evictAll()
+        }
+    }
+
+    private fun isNegativeCached(mediaKey: String): Boolean =
+        synchronized(transientCacheLock) { negativeKeys.get(mediaKey) == true }
+
+    private fun markNegativeCached(mediaKey: String) {
+        synchronized(transientCacheLock) { negativeKeys.put(mediaKey, true) }
     }
 
     fun prefetchAsync(
@@ -219,16 +360,17 @@ class TmdbMetadataRepository(
         fileNameOrTitle: String,
         folderName: String? = null,
         forceRefresh: Boolean = false,
+        parentFolderName: String? = null,
     ) {
         if (mediaKey.isBlank()) return
-        if (!forceRefresh && (_metadataMap.value.containsKey(mediaKey) || negativeKeys.contains(mediaKey))) {
+        if (!forceRefresh && (getCached(mediaKey) != null || isNegativeCached(mediaKey))) {
             return
         }
         if (!inFlightKeys.add(mediaKey)) return
 
         ioScope.launch {
             try {
-                fetchForMedia(mediaKey, fileNameOrTitle, folderName, forceRefresh)
+                fetchForMedia(mediaKey, fileNameOrTitle, folderName, forceRefresh, parentFolderName)
             } catch (_: Throwable) {
                 // Never crash UI on metadata fetch failures
             } finally {
@@ -242,21 +384,22 @@ class TmdbMetadataRepository(
         fileNameOrTitle: String,
         folderName: String? = null,
         forceRefresh: Boolean = false,
+        parentFolderName: String? = null,
     ): MediaMetadata? = withContext(Dispatchers.IO) {
         try {
             if (mediaKey.isBlank()) return@withContext null
             if (!forceRefresh) {
-                _metadataMap.value[mediaKey]?.let { return@withContext it }
-                if (negativeKeys.contains(mediaKey)) return@withContext null
+                getCached(mediaKey)?.let { return@withContext it }
+                if (isNegativeCached(mediaKey)) return@withContext null
             }
 
             val apiKey = getEffectiveApiKey()
             if (apiKey.isBlank()) return@withContext null
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
 
-            val parsed = MediaTitleParser.parse(fileNameOrTitle, folderName)
+            val parsed = MediaTitleParser.parse(fileNameOrTitle, folderName, parentFolderName)
             if (parsed.cleanTitle.length < 2) {
-                negativeKeys.add(mediaKey)
+                markNegativeCached(mediaKey)
                 return@withContext null
             }
 
@@ -270,15 +413,43 @@ class TmdbMetadataRepository(
                 }
 
                 if (result != null) {
-                    saveToCache(result)
+                    saveToCache(result, immediatePublish = forceRefresh)
                     result
                 } else {
-                    negativeKeys.add(mediaKey)
+                    markNegativeCached(mediaKey)
                     null
                 }
             }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun extractRankCandidates(arr: JSONArray?, isTv: Boolean): List<TmdbRankCandidate> {
+        if (arr == null) return emptyList()
+        val titleField = if (isTv) "name" else "title"
+        val origField = if (isTv) "original_name" else "original_title"
+        val dateField = if (isTv) "first_air_date" else "release_date"
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optInt("id", 0)
+                if (id <= 0) continue
+                val dateStr = obj.optString(dateField)
+                val year = dateStr.takeIf { it.length >= 4 }?.substring(0, 4)?.toIntOrNull()
+                add(
+                    TmdbRankCandidate(
+                        id = id,
+                        title = obj.optString(titleField),
+                        originalTitle = obj.optString(origField),
+                        year = year,
+                        voteCount = obj.optInt("vote_count", 0),
+                        popularity = obj.optDouble("popularity", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                        hasPoster = obj.optString("poster_path").isNotBlank(),
+                        hasOverview = obj.optString("overview").isNotBlank(),
+                    )
+                )
+            }
         }
     }
 
@@ -292,23 +463,28 @@ class TmdbMetadataRepository(
         var searchJson = httpGetJson(
             "$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encodedQuery$yearParam"
         )
-        var results = searchJson?.optJSONArray("results")
+        var candidates = extractRankCandidates(searchJson?.optJSONArray("results"), isTv = false).toMutableList()
 
-        if ((results == null || results.length() == 0) && query.year != null) {
+        if (candidates.isEmpty() && query.year != null) {
             searchJson = httpGetJson(
                 "$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encodedQuery"
             )
-            results = searchJson?.optJSONArray("results")
+            candidates.addAll(extractRankCandidates(searchJson?.optJSONArray("results"), isTv = false))
         }
 
-        if (results == null || results.length() == 0) return null
-        val best = results.optJSONObject(0) ?: return null
-        val movieId = best.optInt("id", 0)
-        if (movieId <= 0) return null
+        MediaTitleParser.expandedSearchQueryIfAbbreviated(query.cleanTitle)?.let { expanded ->
+            val encExp = URLEncoder.encode(expanded, "UTF-8")
+            val extra = httpGetJson("$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encExp")
+            candidates.addAll(extractRankCandidates(extra?.optJSONArray("results"), isTv = false))
+        }
+
+        val ranked = TmdbCandidateRanker.rank(candidates, query)
+        val bestCand = ranked.firstOrNull()?.first ?: return null
+        val movieId = bestCand.id
 
         val detail = httpGetJson(
             "$API_BASE/movie/$movieId?api_key=$encodedKey&language=fr-FR&append_to_response=credits"
-        ) ?: best
+        ) ?: return null
 
         var overview = detail.optString("overview").trim()
         if (overview.isBlank()) {
@@ -326,7 +502,7 @@ class TmdbMetadataRepository(
             mediaKey = mediaKey,
             tmdbId = movieId,
             isEpisode = false,
-            title = detail.optString("title").ifBlank { best.optString("title", query.cleanTitle) },
+            title = detail.optString("title").ifBlank { bestCand.title.ifBlank { query.cleanTitle } },
             originalTitle = detail.optString("original_title").takeIf { it.isNotBlank() },
             year = releaseDate ?: query.year?.toString(),
             rating = detail.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 },
@@ -395,53 +571,102 @@ class TmdbMetadataRepository(
         )
     }
 
+    private fun fetchShowDetailById(encodedKey: String, tvId: Int, fallbackTitle: String): CachedShowInfo? {
+        synchronized(transientCacheLock) { showByIdCache.get(tvId) }?.let { return it }
+        val detail = httpGetJson(
+            "$API_BASE/tv/$tvId?api_key=$encodedKey&language=fr-FR&append_to_response=credits"
+        ) ?: return null
+
+        var overview = detail.optString("overview").trim()
+        if (overview.isBlank()) {
+            val enDetail = httpGetJson("$API_BASE/tv/$tvId?api_key=$encodedKey&language=en-US")
+            overview = enDetail?.optString("overview")?.trim().orEmpty()
+        }
+
+        val availSeasons = HashSet<Int>()
+        val seasonsArr = detail.optJSONArray("seasons")
+        if (seasonsArr != null) {
+            for (i in 0 until seasonsArr.length()) {
+                val sNum = seasonsArr.optJSONObject(i)?.optInt("season_number", -1) ?: -1
+                if (sNum >= 0) availSeasons.add(sNum)
+            }
+        }
+        val numSeasons = detail.optInt("number_of_seasons", availSeasons.size)
+
+        val info = CachedShowInfo(
+            id = tvId,
+            name = detail.optString("name").ifBlank { fallbackTitle },
+            originalName = detail.optString("original_name").takeIf { it.isNotBlank() },
+            year = detail.optString("first_air_date").takeIf { it.length >= 4 }?.substring(0, 4),
+            rating = detail.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 },
+            genres = parseGenres(detail.optJSONArray("genres")),
+            overview = overview,
+            cast = parseTopCast(detail.optJSONObject("credits")?.optJSONArray("cast")),
+            posterUrl = imageUrl(detail.optString("poster_path"), "w500"),
+            backdropUrl = imageUrl(detail.optString("backdrop_path"), "w780"),
+            availableSeasons = availSeasons,
+            numberOfSeasons = numSeasons,
+        )
+        synchronized(transientCacheLock) { showByIdCache.put(tvId, info) }
+        return info
+    }
+
     private fun getOrFetchShow(encodedKey: String, query: ParsedMediaQuery): CachedShowInfo? {
-        val cacheKey = "${query.cleanTitle.lowercase()}|${query.year ?: ""}"
-        showSummaryCache[cacheKey]?.let { return it }
+        val normTitle = MediaTitleParser.expandCommonAbbreviations(MediaTitleParser.normalizeForMatch(query.cleanTitle))
+        val seasonBucket = query.season?.let { if (it > 10) it.toString() else "std" }.orEmpty()
+        val cacheKey = "$normTitle|${query.year ?: ""}|$seasonBucket"
+        synchronized(transientCacheLock) { showSummaryCache.get(cacheKey) }?.let { return it }
 
         val encoded = URLEncoder.encode(query.cleanTitle, "UTF-8")
         val yearParam = query.year?.let { "&first_air_date_year=$it" }.orEmpty()
         var searchJson = httpGetJson(
             "$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encoded$yearParam"
         )
-        var results = searchJson?.optJSONArray("results")
-        if ((results == null || results.length() == 0) && query.year != null) {
+        val candidates = extractRankCandidates(searchJson?.optJSONArray("results"), isTv = true).toMutableList()
+        if (candidates.isEmpty() && query.year != null) {
             searchJson = httpGetJson(
                 "$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encoded"
             )
-            results = searchJson?.optJSONArray("results")
+            candidates.addAll(extractRankCandidates(searchJson?.optJSONArray("results"), isTv = true))
         }
-        if (results == null || results.length() == 0) return null
-        val best = results.optJSONObject(0) ?: return null
-        val tvId = best.optInt("id", 0)
-        if (tvId <= 0) return null
 
-        val detail = httpGetJson(
-            "$API_BASE/tv/$tvId?api_key=$encodedKey&language=fr-FR&append_to_response=credits"
-        ) ?: best
-
-        val info = CachedShowInfo(
-            id = tvId,
-            name = detail.optString("name").ifBlank { best.optString("name", query.cleanTitle) },
-            originalName = detail.optString("original_name").takeIf { it.isNotBlank() },
-            year = detail.optString("first_air_date").takeIf { it.length >= 4 }?.substring(0, 4),
-            rating = detail.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 },
-            genres = parseGenres(detail.optJSONArray("genres")),
-            overview = detail.optString("overview").trim(),
-            cast = parseTopCast(detail.optJSONObject("credits")?.optJSONArray("cast")),
-            posterUrl = imageUrl(detail.optString("poster_path"), "w500"),
-            backdropUrl = imageUrl(detail.optString("backdrop_path"), "w780"),
-        )
-        if (showSummaryCache.size >= MAX_SHOW_CACHE_ENTRIES) {
-            showSummaryCache.clear()
+        // Expand "Dr Who" -> also search "Doctor Who" and merge candidates
+        MediaTitleParser.expandedSearchQueryIfAbbreviated(query.cleanTitle)?.let { expanded ->
+            val encExp = URLEncoder.encode(expanded, "UTF-8")
+            val extra = httpGetJson("$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encExp$yearParam")
+            candidates.addAll(extractRankCandidates(extra?.optJSONArray("results"), isTv = true))
         }
-        showSummaryCache[cacheKey] = info
+
+        val ranked = TmdbCandidateRanker.rank(candidates, query)
+        if (ranked.isEmpty()) return null
+
+        var chosenInfo: CachedShowInfo? = null
+        val reqSeason = query.season?.takeIf { it >= 1 }
+        if (reqSeason != null && query.year == null && ranked.size > 1) {
+            val topScore = ranked[0].second
+            for ((cand, candScore) in ranked.take(3)) {
+                if (topScore - candScore > 65.0) break
+                val detail = fetchShowDetailById(encodedKey, cand.id, cand.title.ifBlank { query.cleanTitle }) ?: continue
+                if (chosenInfo == null) chosenInfo = detail
+                if (reqSeason in detail.availableSeasons || detail.numberOfSeasons >= reqSeason) {
+                    chosenInfo = detail
+                    break
+                }
+            }
+        }
+        val info = chosenInfo ?: fetchShowDetailById(
+            encodedKey,
+            ranked[0].first.id,
+            ranked[0].first.title.ifBlank { query.cleanTitle },
+        ) ?: return null
+
+        synchronized(transientCacheLock) { showSummaryCache.put(cacheKey, info) }
         return info
     }
 
     private fun getOrFetchSeason(encodedKey: String, tvId: Int, season: Int): Map<Int, CachedEpisodeInfo> {
         val seasonKey = "$tvId:$season"
-        seasonDetailsCache[seasonKey]?.let { return it }
+        synchronized(transientCacheLock) { seasonDetailsCache.get(seasonKey) }?.let { return it }
 
         val json = httpGetJson("$API_BASE/tv/$tvId/season/$season?api_key=$encodedKey&language=fr-FR")
         val episodes = json?.optJSONArray("episodes") ?: return emptyMap()
@@ -458,10 +683,7 @@ class TmdbMetadataRepository(
                 stillUrl = imageUrl(ep.optString("still_path"), "w500"),
             )
         }
-        if (seasonDetailsCache.size >= MAX_SEASON_CACHE_ENTRIES) {
-            seasonDetailsCache.clear()
-        }
-        seasonDetailsCache[seasonKey] = parsed
+        synchronized(transientCacheLock) { seasonDetailsCache.put(seasonKey, parsed) }
         return parsed
     }
 
@@ -524,22 +746,55 @@ class TmdbMetadataRepository(
         }
     }.getOrNull()
 
-    private fun saveToCache(item: MediaMetadata) {
+    private fun publishMergedMapLocked() {
+        val merged = LinkedHashMap<String, MediaMetadata>(localMetadata.size + externalMetadata.size)
+        merged.putAll(localMetadata)
+        merged.putAll(externalMetadata)
+        _metadataMap.value = merged
+    }
+
+    private fun saveToCache(item: MediaMetadata, immediatePublish: Boolean = false) {
         synchronized(persistLock) {
-            val updated = LinkedHashMap(_metadataMap.value)
-            updated[item.mediaKey] = item
-            if (updated.size > MAX_MEMORY_METADATA_ENTRIES) {
-                val keysToDrop = updated.entries
+            localMetadata[item.mediaKey] = item
+            if (localMetadata.size > MAX_MEMORY_METADATA_ENTRIES) {
+                val keysToDrop = localMetadata.entries
                     .sortedBy { it.value.fetchedAt }
-                    .take(updated.size - MAX_MEMORY_METADATA_ENTRIES)
+                    .take(localMetadata.size - MAX_MEMORY_METADATA_ENTRIES)
                     .map { it.key }
-                keysToDrop.forEach { updated.remove(it) }
+                keysToDrop.forEach { localMetadata.remove(it) }
             }
-            _metadataMap.value = updated
+            if (immediatePublish) {
+                publishMergedMapLocked()
+            }
+        }
+        if (!immediatePublish) {
+            scheduleBatchedUiPublish()
+        }
+        scheduleDebouncedDiskPersist()
+    }
+
+    private fun scheduleBatchedUiPublish() {
+        val existing = uiPublishJob
+        if (existing != null && existing.isActive) return
+        uiPublishJob = ioScope.launch {
+            delay(250L)
+            synchronized(persistLock) {
+                publishMergedMapLocked()
+            }
+        }
+    }
+
+    private fun scheduleDebouncedDiskPersist() {
+        diskPersistJob?.cancel()
+        diskPersistJob = ioScope.launch {
+            delay(1500L)
+            val snapshot: List<MediaMetadata> = synchronized(persistLock) {
+                localMetadata.values.toList()
+            }
             runCatching {
                 cacheFile.parentFile?.mkdirs()
                 val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
-                tmp.writeText(MetadataCacheCodec.encode(updated.values), Charsets.UTF_8)
+                tmp.writeText(MetadataCacheCodec.encode(snapshot), Charsets.UTF_8)
                 if (!tmp.renameTo(cacheFile)) {
                     tmp.copyTo(cacheFile, overwrite = true)
                     tmp.delete()
@@ -563,5 +818,6 @@ class TmdbMetadataRepository(
         private const val MAX_MEMORY_METADATA_ENTRIES = 1000
         private const val MAX_SHOW_CACHE_ENTRIES = 200
         private const val MAX_SEASON_CACHE_ENTRIES = 200
+        private const val MAX_NEGATIVE_CACHE_ENTRIES = 2000
     }
 }

@@ -1,6 +1,8 @@
 package fr.zakiev.player
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import fr.zakiev.player.data.DurationFilterStore
 import fr.zakiev.player.data.FolderPlaylistResolver
 import fr.zakiev.player.data.GitHubUpdateChecker
 import fr.zakiev.player.data.LocalVideoScanner
@@ -15,6 +17,9 @@ import java.io.File
 class ZakievApp : Application() {
 
     lateinit var historyStore: PlaybackHistoryStore
+        private set
+
+    lateinit var durationFilterStore: DurationFilterStore
         private set
 
     lateinit var thumbnailCache: VideoThumbnailCache
@@ -44,6 +49,7 @@ class ZakievApp : Application() {
     override fun onCreate() {
         super.onCreate()
         historyStore = PlaybackHistoryStore(File(filesDir, "playback_history.dat"))
+        durationFilterStore = DurationFilterStore(applicationContext)
         thumbnailCache = VideoThumbnailCache(applicationContext)
         remoteImageCache = RemoteImageCache(applicationContext)
         tmdbRepository = TmdbMetadataRepository(
@@ -51,7 +57,7 @@ class ZakievApp : Application() {
             cacheFile = File(filesDir, "tmdb_metadata_cache.dat"),
         )
         remoteServerClient = RemoteServerClient(applicationContext)
-        updateChecker = GitHubUpdateChecker(applicationContext)
+        updateChecker = GitHubUpdateChecker()
         videoScanner = LocalVideoScanner(applicationContext)
         playlistResolver = FolderPlaylistResolver(videoScanner)
         playerController = ZakievPlayerController(
@@ -61,5 +67,32 @@ class ZakievApp : Application() {
             tmdbRepository = tmdbRepository,
             remoteServerClient = remoteServerClient,
         )
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::thumbnailCache.isInitialized) return
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                // App UI is hidden (e.g. background audio): free up to 48 MiB of bitmap caches so LMK keeps PlaybackService alive
+                thumbnailCache.trimMemory(evictAll = true)
+                remoteImageCache.trimMemory(evictAll = true)
+                tmdbRepository.trimTransientCaches()
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                thumbnailCache.trimMemory(evictAll = false)
+                remoteImageCache.trimMemory(evictAll = false)
+                tmdbRepository.trimTransientCaches()
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!::thumbnailCache.isInitialized) return
+        thumbnailCache.trimMemory(evictAll = true)
+        remoteImageCache.trimMemory(evictAll = true)
+        tmdbRepository.trimTransientCaches()
     }
 }

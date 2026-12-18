@@ -3,6 +3,7 @@ package fr.zakiev.player.data
 import android.content.ContentUris
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
@@ -18,6 +19,19 @@ data class LibraryScanResult(
 )
 
 class LocalVideoScanner(private val context: Context) {
+
+    @Volatile
+    private var lastScanResult: LibraryScanResult? = null
+    @Volatile
+    private var lastScanElapsedMs: Long = 0L
+
+    suspend fun getCachedOrScan(maxAgeMs: Long = 45_000L): LibraryScanResult {
+        val cached = lastScanResult
+        if (cached != null && SystemClock.elapsedRealtime() - lastScanElapsedMs <= maxAgeMs) {
+            return cached
+        }
+        return scan()
+    }
 
     suspend fun scan(): LibraryScanResult = withContext(Dispatchers.IO) {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -89,17 +103,17 @@ class LocalVideoScanner(private val context: Context) {
                     val title = UriMetaResolver.stripExtension(displayName)
                         .ifBlank { rawTitle ?: displayName }
 
+                    val bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) else null
                     val folderName = when {
-                        bucketCol >= 0 && !cursor.getString(bucketCol).isNullOrBlank() ->
-                            cursor.getString(bucketCol)
+                        !bucketName.isNullOrBlank() -> bucketName
                         !filePath.isNullOrBlank() ->
                             File(filePath).parentFile?.name ?: "Stockage interne"
                         else -> "Vidéos"
                     }
                     val folderPath = when {
                         !filePath.isNullOrBlank() -> File(filePath).parent ?: folderName
-                        relPathCol >= 0 && !cursor.getString(relPathCol).isNullOrBlank() ->
-                            cursor.getString(relPathCol).trimEnd('/')
+                        !relPath.isNullOrBlank() -> relPath.trimEnd('/')
                         else -> folderName
                     }
 
@@ -146,6 +160,9 @@ class LocalVideoScanner(private val context: Context) {
             }
             .sortedWith(compareByDescending<VideoFolder> { it.videoCount }.thenBy { it.name.lowercase(Locale.ROOT) })
 
-        LibraryScanResult(videos = videos, folders = folders)
+        LibraryScanResult(videos = videos, folders = folders).also {
+            lastScanResult = it
+            lastScanElapsedMs = SystemClock.elapsedRealtime()
+        }
     }
 }

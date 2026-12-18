@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +22,7 @@ import fr.zakiev.player.player.PlayerActivity
 import fr.zakiev.player.ui.library.LibraryScreen
 import fr.zakiev.player.ui.library.LibraryViewModel
 import fr.zakiev.player.ui.theme.ZakievTheme
+import fr.zakiev.player.util.NetBounds
 
 class MainActivity : ComponentActivity() {
 
@@ -44,7 +44,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             ZakievTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val playerState by app.playerController.state.collectAsStateWithLifecycle()
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -69,18 +68,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(hasStoragePermission) {
-                    if (hasStoragePermission) {
-                        viewModel.refreshLibrary()
-                    }
-                }
-
                 LibraryScreen(
                     uiState = uiState,
-                    playerState = playerState,
+                    playerStateFlow = app.playerController.state,
+                    playerProgressFlow = app.playerController.progress,
                     thumbnailCache = app.thumbnailCache,
                     remoteImageCache = app.remoteImageCache,
-                    customTmdbApiKey = viewModel.getUserCustomTmdbKey(),
+                    getCustomTmdbApiKey = { viewModel.getUserCustomTmdbKey() },
                     hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
                     officialGithubRepo = viewModel.getOfficialGithubRepo(),
                     officialReleasesUrl = viewModel.getOfficialReleasesUrl(),
@@ -141,8 +135,16 @@ class MainActivity : ComponentActivity() {
                     onRemoveRecord = { viewModel.removeFromHistory(it) },
                     onSelectFolder = { viewModel.selectFolder(it) },
                     onSelectTab = { viewModel.setTab(it) },
+                    onSetLocalFilter = { viewModel.setLocalFilter(it) },
+                    onOpenLocalSeries = { viewModel.openLocalSeries(it) },
+                    onOpenLocalSeason = { viewModel.openLocalSeason(it) },
+                    onCloseLocalSeries = { viewModel.closeLocalSeries() },
                     onSetRemoteFilter = { viewModel.setRemoteFilter(it) },
                     onSelectRemoteFolder = { viewModel.selectRemoteFolder(it) },
+                    onOpenRemoteSeries = { viewModel.openRemoteSeries(it) },
+                    onOpenRemoteSeason = { viewModel.openRemoteSeason(it) },
+                    onCloseRemoteSeries = { viewModel.closeRemoteSeries() },
+                    onNavigateBack = { viewModel.navigateBack() },
                     onSearchChange = { viewModel.updateSearchQuery(it) },
                     onPrefetchVideoMeta = { video, force ->
                         viewModel.prefetchVideoMetadata(video, force)
@@ -152,12 +154,15 @@ class MainActivity : ComponentActivity() {
                         viewModel.connectToServer(url, pin, onSuccess)
                     },
                     onDisconnectServer = { viewModel.disconnectServer() },
-                    onSaveCustomTmdbKey = { key ->
+                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx ->
+                        viewModel.saveDurationFilter(filterEnabled, minIdx, maxIdx)
                         viewModel.saveUserCustomTmdbKey(key)
+                    },
+                    onSaveDurationFilter = { enabled, minIdx, maxIdx ->
+                        viewModel.saveDurationFilter(enabled, minIdx, maxIdx)
                     },
                     onClearTmdbCache = { viewModel.clearTmdbCache() },
                     onCheckUpdate = { viewModel.checkForAppUpdate(silent = false) },
-                    onInstallUpdate = { viewModel.downloadAndInstallUpdate() },
                     onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
                     onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
                     onResumeActivePlayer = {
@@ -178,12 +183,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshPermissionState()
         if (hasStoragePermission) {
-            viewModel.refreshLibrary()
+            viewModel.refreshLibraryIfStale()
         }
     }
 
     private fun openExternalHttpsUrl(url: String) {
-        if (!url.startsWith("https://", ignoreCase = true)) return
+        if (!NetBounds.isAllowedExternalHttpsUrl(url)) return
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }

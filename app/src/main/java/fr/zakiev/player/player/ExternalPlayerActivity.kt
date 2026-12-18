@@ -51,7 +51,7 @@ class ExternalPlayerActivity : ComponentActivity() {
             }
             "file" -> {
                 val rawPath = uri.path ?: return false
-                if (rawPath.isBlank()) return false
+                if (rawPath.isBlank() || rawPath.contains('\u0000')) return false
                 !isInsidePrivateAppStorage(rawPath)
             }
             else -> false

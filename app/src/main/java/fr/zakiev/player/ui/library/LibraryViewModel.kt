@@ -1,13 +1,14 @@
 package fr.zakiev.player.ui.library
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fr.zakiev.player.ZakievApp
 import fr.zakiev.player.data.AppUpdateInfo
+import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.RemoteLibraryResult
 import fr.zakiev.player.data.ResumePolicy
-import fr.zakiev.player.data.UpdateDownloadResult
 import fr.zakiev.player.model.DiscoveredServer
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlaybackRecord
@@ -15,17 +16,22 @@ import fr.zakiev.player.model.RemoteMediaItem
 import fr.zakiev.player.model.ServerConnectionConfig
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
+import fr.zakiev.player.util.MediaTitleParser
 import fr.zakiev.player.util.NaturalOrderComparator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibrarySource { LOCAL, SERVER }
 enum class LibraryTab { VIDEOS, FOLDERS }
+enum class LocalFilter { ALL, MOVIES, SERIES }
 enum class RemoteFilter { ALL, MOVIES, SERIES, ONLINE, OFFLINE }
 
 data class LibraryUiState(
@@ -37,6 +43,10 @@ data class LibraryUiState(
     val metadataMap: Map<String, MediaMetadata> = emptyMap(),
     val continueWatching: List<PlaybackRecord> = emptyList(),
     val selectedFolderPath: String? = null,
+    val localFilter: LocalFilter = LocalFilter.ALL,
+    val durationFilter: DurationFilterConfig = DurationFilterConfig(),
+    val selectedLocalSeriesKey: String? = null,
+    val selectedLocalSeasonNumber: Int? = null,
     val searchQuery: String = "",
     val activeTab: LibraryTab = LibraryTab.VIDEOS,
     // Zakiev Bridge PC state
@@ -47,97 +57,213 @@ data class LibraryUiState(
     val remoteItems: List<RemoteMediaItem> = emptyList(),
     val remoteFilter: RemoteFilter = RemoteFilter.ALL,
     val selectedRemoteFolder: String? = null,
+    val selectedRemoteSeriesKey: String? = null,
+    val selectedRemoteSeasonNumber: Int? = null,
     val isDiscoveringServers: Boolean = false,
     val discoveredServers: List<DiscoveredServer> = emptyList(),
-    // GitHub update state
+    // GitHub update check state (opens GitHub Releases, zero APK installer permission)
     val updateInfo: AppUpdateInfo? = null,
     val updateBannerDismissed: Boolean = false,
     val isCheckingUpdate: Boolean = false,
-    val updateDownloadProgress: Float? = null,
-    val updateDownloadError: String? = null,
+    // Precomputed derived catalog fields (computed off the Main Thread in LibraryViewModel)
+    val durationFilteredVideos: List<VideoItem> = emptyList(),
+    val hiddenByDurationCount: Int = 0,
+    val visibleFolders: List<VideoFolder> = emptyList(),
+    val filteredVideos: List<VideoItem> = emptyList(),
+    val allGroupedLocalEntries: List<LocalCatalogEntry> = emptyList(),
+    val groupedLocalEntries: List<LocalCatalogEntry> = emptyList(),
+    val activeLocalSeries: LocalCatalogEntry.Series? = null,
+    val remoteFolders: List<String> = emptyList(),
+    val allGroupedRemoteEntries: List<RemoteCatalogEntry> = emptyList(),
+    val groupedRemoteEntries: List<RemoteCatalogEntry> = emptyList(),
+    val activeRemoteSeries: RemoteCatalogEntry.Series? = null,
+    val remoteOnlineCount: Int = 0,
+    val remoteOfflineCount: Int = 0,
+    val remoteContinueWatching: List<RemoteMediaItem> = emptyList(),
 ) {
-    val filteredVideos: List<VideoItem>
-        get() {
-            val query = searchQuery.trim()
-            val list = videos.filter { video ->
-                val matchesFolder = selectedFolderPath == null || video.folderPath == selectedFolderPath
-                val meta = metadataMap[video.mediaKey]
-                val matchesQuery = query.isEmpty() ||
-                    video.title.contains(query, ignoreCase = true) ||
-                    video.folderName.contains(query, ignoreCase = true) ||
-                    video.extension.contains(query, ignoreCase = true) ||
-                    (meta?.title?.contains(query, ignoreCase = true) == true) ||
-                    (meta?.episodeTitle?.contains(query, ignoreCase = true) == true)
-                matchesFolder && matchesQuery
-            }
-            return if (selectedFolderPath != null) {
-                list.sortedWith { a, b -> NaturalOrderComparator.compare(a.displayName, b.displayName) }
-            } else {
-                list
-            }
+    val canNavigateBack: Boolean
+        get() = if (source == LibrarySource.SERVER) {
+            selectedRemoteSeriesKey != null
+        } else {
+            selectedLocalSeriesKey != null
         }
-
-    val remoteFolders: List<String>
-        get() = remoteItems.map { it.folderName }.distinct().sortedWith(NaturalOrderComparator)
-
-    val filteredRemoteItems: List<RemoteMediaItem>
-        get() {
-            val query = searchQuery.trim()
-            return remoteItems.filter { item ->
-                val isEp = item.tmdb?.isEpisode == true
-                val matchesFilter = when (remoteFilter) {
-                    RemoteFilter.ALL -> true
-                    RemoteFilter.MOVIES -> !isEp
-                    RemoteFilter.SERIES -> isEp
-                    RemoteFilter.ONLINE -> item.isAvailable
-                    RemoteFilter.OFFLINE -> !item.isAvailable
-                }
-                val matchesFolder = selectedRemoteFolder == null || item.folderName == selectedRemoteFolder
-                val matchesQuery = query.isEmpty() ||
-                    item.title.contains(query, ignoreCase = true) ||
-                    item.displayTitle.contains(query, ignoreCase = true) ||
-                    item.folderName.contains(query, ignoreCase = true) ||
-                    item.fileName.contains(query, ignoreCase = true)
-                matchesFilter && matchesFolder && matchesQuery
-            }
-        }
-
-    val remoteOnlineCount: Int
-        get() = remoteItems.count { it.isAvailable }
-
-    val remoteOfflineCount: Int
-        get() = remoteItems.count { !it.isAvailable }
 }
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZakievApp
 
     private val _localState = MutableStateFlow(LibraryUiState())
+    private var scanJob: Job? = null
+    private var remoteRefreshJob: Job? = null
+    private var lastLocalScanElapsedMs: Long = 0L
+    private var lastRemoteRefreshElapsedMs: Long = 0L
 
-    val uiState: StateFlow<LibraryUiState> = combine(
+    // Stage 1: Heavy catalog filtering & series grouping run on Dispatchers.Default, decoupled from history ticks!
+    private val catalogStateFlow = combine(
         _localState,
-        app.historyStore.records,
         app.tmdbRepository.metadataMap,
         app.remoteServerClient.config,
-    ) { local, history, metadata, serverCfg ->
+        app.durationFilterStore.config,
+    ) { local, metadata, serverCfg, durFilter ->
+        val durationFiltered = local.videos.filter { durFilter.matches(it.durationMs) }
+        val hiddenCount = (local.videos.size - durationFiltered.size).coerceAtLeast(0)
+
+        val visibleFolders = if (!durFilter.enabled) {
+            local.folders
+        } else {
+            durationFiltered
+                .groupBy { it.folderPath }
+                .map { (path, items) ->
+                    VideoFolder(
+                        name = items.first().folderName,
+                        path = path,
+                        videoCount = items.size,
+                        totalDurationMs = items.sumOf { it.durationMs.coerceAtLeast(0L) },
+                        previewVideo = items.first(),
+                    )
+                }
+                .sortedWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+        }
+
+        val query = local.searchQuery.trim()
+        val filteredLocalRaw = durationFiltered.filter { video ->
+            val matchesFolder = local.selectedFolderPath == null || video.folderPath == local.selectedFolderPath
+            val meta = metadata[video.mediaKey]
+            val matchesQuery = query.isEmpty() ||
+                video.title.contains(query, ignoreCase = true) ||
+                video.folderName.contains(query, ignoreCase = true) ||
+                video.extension.contains(query, ignoreCase = true) ||
+                (meta?.title?.contains(query, ignoreCase = true) == true) ||
+                (meta?.episodeTitle?.contains(query, ignoreCase = true) == true)
+            matchesFolder && matchesQuery
+        }
+        val filteredVideos = if (local.selectedFolderPath != null) {
+            filteredLocalRaw.sortedWith { a, b -> NaturalOrderComparator.compare(a.displayName, b.displayName) }
+        } else {
+            filteredLocalRaw
+        }
+
+        val allGroupedLocal = CatalogGrouper.groupLocal(durationFiltered, metadata)
+        val groupedLocalBase = if (local.selectedFolderPath == null && query.isEmpty()) {
+            allGroupedLocal
+        } else {
+            CatalogGrouper.groupLocal(filteredVideos, metadata)
+        }
+        val groupedLocal = when (local.localFilter) {
+            LocalFilter.ALL -> groupedLocalBase
+            LocalFilter.MOVIES -> groupedLocalBase.filterIsInstance<LocalCatalogEntry.Movie>()
+            LocalFilter.SERIES -> groupedLocalBase.filterIsInstance<LocalCatalogEntry.Series>()
+        }
+        val activeLocalSeries = local.selectedLocalSeriesKey?.let { key ->
+            allGroupedLocal
+                .filterIsInstance<LocalCatalogEntry.Series>()
+                .firstOrNull { it.seriesKey == key }
+        }
+
+        val remoteFolders = local.remoteItems
+            .map { it.folderName }
+            .distinct()
+            .sortedWith(NaturalOrderComparator)
+        val allGroupedRemote = CatalogGrouper.groupRemote(local.remoteItems)
+
+        val needsRemoteSubset = query.isNotEmpty() ||
+            local.selectedRemoteFolder != null ||
+            local.remoteFilter == RemoteFilter.ONLINE ||
+            local.remoteFilter == RemoteFilter.OFFLINE
+        val groupedRemoteBase = if (!needsRemoteSubset) {
+            allGroupedRemote
+        } else {
+            val baseItems = local.remoteItems.filter { item ->
+                val matchesAvailability = when (local.remoteFilter) {
+                    RemoteFilter.ONLINE -> item.isAvailable
+                    RemoteFilter.OFFLINE -> !item.isAvailable
+                    else -> true
+                }
+                val matchesFolder = local.selectedRemoteFolder == null || item.folderName == local.selectedRemoteFolder
+                val matchesQuery = query.isEmpty() ||
+                    item.title.contains(query, ignoreCase = true) ||
+                    item.displayTitle.contains(query, ignoreCase = true) ||
+                    item.folderName.contains(query, ignoreCase = true) ||
+                    item.fileName.contains(query, ignoreCase = true) ||
+                    (item.tmdb?.title?.contains(query, ignoreCase = true) == true)
+                matchesAvailability && matchesFolder && matchesQuery
+            }
+            CatalogGrouper.groupRemote(baseItems)
+        }
+        val groupedRemote = when (local.remoteFilter) {
+            RemoteFilter.MOVIES -> groupedRemoteBase.filterIsInstance<RemoteCatalogEntry.Movie>()
+            RemoteFilter.SERIES -> groupedRemoteBase.filterIsInstance<RemoteCatalogEntry.Series>()
+            else -> groupedRemoteBase
+        }
+        val activeRemoteSeries = local.selectedRemoteSeriesKey?.let { key ->
+            allGroupedRemote
+                .filterIsInstance<RemoteCatalogEntry.Series>()
+                .firstOrNull { it.seriesKey == key }
+        }
+        val remoteOnlineCount = local.remoteItems.count { it.isAvailable }
+        val remoteOfflineCount = (local.remoteItems.size - remoteOnlineCount).coerceAtLeast(0)
+
+        local.copy(
+            metadataMap = metadata,
+            serverConfig = serverCfg,
+            durationFilter = durFilter,
+            durationFilteredVideos = durationFiltered,
+            hiddenByDurationCount = hiddenCount,
+            visibleFolders = visibleFolders,
+            filteredVideos = filteredVideos,
+            allGroupedLocalEntries = allGroupedLocal,
+            groupedLocalEntries = groupedLocal,
+            activeLocalSeries = activeLocalSeries,
+            remoteFolders = remoteFolders,
+            allGroupedRemoteEntries = allGroupedRemote,
+            groupedRemoteEntries = groupedRemote,
+            activeRemoteSeries = activeRemoteSeries,
+            remoteOnlineCount = remoteOnlineCount,
+            remoteOfflineCount = remoteOfflineCount,
+        )
+    }.flowOn(Dispatchers.Default)
+
+    // Stage 2: Lightweight history merge (does NOT re-run CatalogGrouper!)
+    val uiState: StateFlow<LibraryUiState> = combine(
+        catalogStateFlow,
+        app.historyStore.records,
+    ) { catalogState, history ->
         val resumable = history.values
             .filter {
                 !it.mediaKey.startsWith("remote:") &&
-                    (ResumePolicy.shouldResume(it.positionMs, it.durationMs) || it.positionMs > 0L)
+                    ResumePolicy.shouldResume(it.positionMs, it.durationMs)
             }
             .sortedByDescending { it.lastPlayedAt }
             .take(12)
-        local.copy(
+
+        val remoteResumable = catalogState.remoteItems
+            .filter { item ->
+                if (!item.isAvailable) return@filter false
+                val rec = history[item.mediaKey]
+                val (pos, dur) = if (rec != null && rec.durationMs > 0L) {
+                    rec.positionMs to rec.durationMs
+                } else {
+                    item.progressPositionMs to item.progressDurationMs
+                }
+                ResumePolicy.shouldResume(pos, dur)
+            }
+            .sortedByDescending { item ->
+                history[item.mediaKey]?.lastPlayedAt ?: 0L
+            }
+            .take(12)
+
+        catalogState.copy(
             historyMap = history,
-            metadataMap = metadata,
             continueWatching = resumable,
-            serverConfig = serverCfg,
+            remoteContinueWatching = remoteResumable,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = LibraryUiState(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = LibraryUiState(),
+        )
 
     init {
         if (app.remoteServerClient.config.value.isConfigured) {
@@ -147,16 +273,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSource(source: LibrarySource) {
-        _localState.update { it.copy(source = source) }
+        _localState.update {
+            it.copy(
+                source = source,
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
         if (source == LibrarySource.SERVER && app.remoteServerClient.config.value.isConfigured) {
-            refreshRemoteLibrary()
+            refreshRemoteLibrary(force = false)
         }
     }
 
-    fun refreshLibrary() {
-        viewModelScope.launch {
+    fun refreshLibraryIfStale(cooldownMs: Long = 30_000L) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastLocalScanElapsedMs == 0L || now - lastLocalScanElapsedMs >= cooldownMs) {
+            refreshLibrary(includeRemote = now - lastRemoteRefreshElapsedMs >= cooldownMs)
+        }
+    }
+
+    fun refreshLibrary(includeRemote: Boolean = true) {
+        if (scanJob?.isActive == true) {
+            if (includeRemote && app.remoteServerClient.config.value.isConfigured) {
+                refreshRemoteLibrary(force = true)
+            }
+            return
+        }
+        scanJob = viewModelScope.launch {
             _localState.update { it.copy(isScanning = true) }
             val result = app.videoScanner.scan()
+            lastLocalScanElapsedMs = SystemClock.elapsedRealtime()
             _localState.update {
                 it.copy(
                     isScanning = false,
@@ -164,24 +312,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     folders = result.folders,
                 )
             }
-            result.videos.take(25).forEach { video ->
-                app.tmdbRepository.prefetchAsync(
-                    mediaKey = video.mediaKey,
-                    fileNameOrTitle = video.displayName,
-                    folderName = video.folderName,
-                )
-            }
+            val activeFilter = app.durationFilterStore.config.value
+            result.videos
+                .filter { activeFilter.matches(it.durationMs) }
+                .take(40)
+                .forEach { video ->
+                    app.tmdbRepository.prefetchAsync(
+                        mediaKey = video.mediaKey,
+                        fileNameOrTitle = video.displayName,
+                        folderName = video.folderName,
+                        parentFolderName = MediaTitleParser.extractParentFolderName(video.folderPath),
+                    )
+                }
         }
-        if (app.remoteServerClient.config.value.isConfigured) {
-            refreshRemoteLibrary()
+        if (includeRemote && app.remoteServerClient.config.value.isConfigured) {
+            refreshRemoteLibrary(force = true)
         }
     }
 
-    fun refreshRemoteLibrary() {
-        viewModelScope.launch {
+    fun refreshRemoteLibrary(force: Boolean = true) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastRemoteRefreshElapsedMs > 0L && now - lastRemoteRefreshElapsedMs < 20_000L) {
+            return
+        }
+        if (remoteRefreshJob?.isActive == true) return
+        remoteRefreshJob = viewModelScope.launch {
             _localState.update { it.copy(isLoadingServer = true, serverError = null) }
             when (val res = app.remoteServerClient.fetchLibrary()) {
                 is RemoteLibraryResult.Success -> {
+                    lastRemoteRefreshElapsedMs = SystemClock.elapsedRealtime()
                     app.tmdbRepository.putExternalMetadata(res.items.mapNotNull { it.tmdb })
                     _localState.update {
                         it.copy(
@@ -263,6 +422,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             serverConnected = true,
                             serverError = null,
                             remoteItems = res.items,
+                            selectedRemoteSeriesKey = null,
+                            selectedRemoteSeasonNumber = null,
                         )
                     }
                     onConnected()
@@ -290,8 +451,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectServer() {
-        app.remoteServerClient.disconnect()
-        app.historyStore.removeRemoteRecords()
+        lastRemoteRefreshElapsedMs = 0L
         _localState.update {
             it.copy(
                 source = LibrarySource.LOCAL,
@@ -299,19 +459,134 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 serverError = null,
                 remoteItems = emptyList(),
                 selectedRemoteFolder = null,
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.remoteServerClient.disconnect()
+            app.tmdbRepository.clearExternalMetadata()
+            app.historyStore.removeRemoteRecords()
+        }
+    }
+
+    fun setLocalFilter(filter: LocalFilter) {
+        _localState.update {
+            it.copy(
+                localFilter = filter,
+                activeTab = LibraryTab.VIDEOS,
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
+            )
+        }
+    }
+
+    fun openLocalSeries(seriesKey: String) {
+        _localState.update {
+            it.copy(
+                selectedLocalSeriesKey = seriesKey,
+                selectedLocalSeasonNumber = null,
+            )
+        }
+    }
+
+    fun openLocalSeason(seasonNumber: Int?) {
+        _localState.update { it.copy(selectedLocalSeasonNumber = seasonNumber) }
+    }
+
+    fun closeLocalSeries() {
+        _localState.update {
+            it.copy(
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
             )
         }
     }
 
     fun setRemoteFilter(filter: RemoteFilter) {
-        _localState.update { it.copy(remoteFilter = filter) }
+        _localState.update {
+            it.copy(
+                remoteFilter = filter,
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
     }
 
     fun selectRemoteFolder(folderName: String?) {
-        _localState.update { it.copy(selectedRemoteFolder = folderName) }
+        _localState.update {
+            it.copy(
+                selectedRemoteFolder = folderName,
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
+    }
+
+    fun openRemoteSeries(seriesKey: String) {
+        _localState.update {
+            it.copy(
+                selectedRemoteSeriesKey = seriesKey,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
+    }
+
+    fun openRemoteSeason(seasonNumber: Int?) {
+        _localState.update { it.copy(selectedRemoteSeasonNumber = seasonNumber) }
+    }
+
+    fun closeRemoteSeries() {
+        _localState.update {
+            it.copy(
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        val current = _localState.value
+        if (current.source == LibrarySource.SERVER) {
+            return when {
+                current.selectedRemoteSeasonNumber != null -> {
+                    _localState.update { it.copy(selectedRemoteSeasonNumber = null) }
+                    true
+                }
+                current.selectedRemoteSeriesKey != null -> {
+                    _localState.update { it.copy(selectedRemoteSeriesKey = null) }
+                    true
+                }
+                else -> false
+            }
+        }
+        return when {
+            current.selectedLocalSeasonNumber != null -> {
+                _localState.update { it.copy(selectedLocalSeasonNumber = null) }
+                true
+            }
+            current.selectedLocalSeriesKey != null -> {
+                _localState.update { it.copy(selectedLocalSeriesKey = null) }
+                true
+            }
+            else -> false
+        }
     }
 
     fun getRemoteFolderPlaylist(item: RemoteMediaItem): List<RemoteMediaItem> {
+        val grouped = uiState.value.allGroupedRemoteEntries.ifEmpty {
+            CatalogGrouper.groupRemote(_localState.value.remoteItems)
+        }
+        // Prefer exact season episode order when playing a TV series episode
+        for (entry in grouped) {
+            if (entry is RemoteCatalogEntry.Series) {
+                for (season in entry.seasons) {
+                    if (season.episodes.any { it.item.id == item.id }) {
+                        return season.episodes.map { it.item }
+                    }
+                }
+            }
+        }
         val all = _localState.value.remoteItems
         val sameFolder = all
             .filter { it.folderId == item.folderId && it.folderId.isNotBlank() }
@@ -325,32 +600,51 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 selectedFolderPath = folderPath,
                 activeTab = LibraryTab.VIDEOS,
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
             )
         }
         if (folderPath != null) {
             _localState.value.videos
                 .filter { it.folderPath == folderPath }
-                .take(30)
+                .take(40)
                 .forEach { video ->
                     app.tmdbRepository.prefetchAsync(
                         mediaKey = video.mediaKey,
                         fileNameOrTitle = video.displayName,
                         folderName = video.folderName,
+                        parentFolderName = MediaTitleParser.extractParentFolderName(video.folderPath),
                     )
                 }
         }
     }
 
     fun setTab(tab: LibraryTab) {
-        _localState.update { it.copy(activeTab = tab) }
+        _localState.update {
+            it.copy(
+                activeTab = tab,
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
+            )
+        }
     }
 
     fun updateSearchQuery(query: String) {
-        _localState.update { it.copy(searchQuery = query) }
+        _localState.update {
+            it.copy(
+                searchQuery = query,
+                selectedLocalSeriesKey = null,
+                selectedLocalSeasonNumber = null,
+                selectedRemoteSeriesKey = null,
+                selectedRemoteSeasonNumber = null,
+            )
+        }
     }
 
     fun removeFromHistory(mediaKey: String) {
-        app.historyStore.removeRecord(mediaKey)
+        viewModelScope.launch(Dispatchers.IO) {
+            app.historyStore.removeRecord(mediaKey)
+        }
     }
 
     fun prefetchVideoMetadata(video: VideoItem, forceRefresh: Boolean = false) {
@@ -359,6 +653,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             fileNameOrTitle = video.displayName,
             folderName = video.folderName,
             forceRefresh = forceRefresh,
+            parentFolderName = MediaTitleParser.extractParentFolderName(video.folderPath),
         )
     }
 
@@ -367,14 +662,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun hasBuiltInTmdbKey(): Boolean = app.tmdbRepository.hasBuiltInApiKey()
 
     fun saveUserCustomTmdbKey(key: String) {
-        app.tmdbRepository.setUserCustomApiKey(key)
-        refreshLibrary()
+        val clean = key.trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            val prev = app.tmdbRepository.getUserCustomApiKey()
+            if (clean != prev) {
+                app.tmdbRepository.setUserCustomApiKey(clean)
+                launch(Dispatchers.Main.immediate) {
+                    refreshLibrary()
+                }
+            }
+        }
     }
 
     fun clearTmdbCache() {
-        app.tmdbRepository.clearCache()
-        app.remoteImageCache.clear()
-        refreshLibrary()
+        viewModelScope.launch(Dispatchers.IO) {
+            app.tmdbRepository.clearCache()
+            app.remoteImageCache.clear()
+            launch(Dispatchers.Main.immediate) {
+                refreshLibrary()
+            }
+        }
     }
 
     fun getOfficialGithubRepo(): String = app.updateChecker.getOfficialRepo()
@@ -383,7 +690,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun checkForAppUpdate(silent: Boolean = false) {
         viewModelScope.launch {
-            _localState.update { it.copy(isCheckingUpdate = true, updateDownloadError = null) }
+            _localState.update { it.copy(isCheckingUpdate = true) }
             val info = app.updateChecker.checkForUpdate()
             _localState.update {
                 it.copy(
@@ -395,32 +702,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun dismissUpdateBanner() {
-        _localState.update { it.copy(updateBannerDismissed = true) }
+    fun saveDurationFilter(enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) {
+        app.durationFilterStore.save(
+            enabled = enabled,
+            minStepIndex = minStepIndex,
+            maxStepIndex = maxStepIndex,
+            markOnboardingDone = true,
+        )
+        // Prefetch TMDB for newly revealed videos if needed
+        val cfg = app.durationFilterStore.config.value
+        _localState.value.videos
+            .filter { cfg.matches(it.durationMs) }
+            .take(40)
+            .forEach { video ->
+                app.tmdbRepository.prefetchAsync(
+                    mediaKey = video.mediaKey,
+                    fileNameOrTitle = video.displayName,
+                    folderName = video.folderName,
+                    parentFolderName = MediaTitleParser.extractParentFolderName(video.folderPath),
+                )
+            }
     }
 
-    fun downloadAndInstallUpdate() {
-        val info = _localState.value.updateInfo ?: return
-        viewModelScope.launch {
-            _localState.update { it.copy(updateDownloadProgress = 0.02f, updateDownloadError = null) }
-            when (
-                val res = app.updateChecker.downloadAndVerifyApk(info) { progress ->
-                    _localState.update { it.copy(updateDownloadProgress = progress) }
-                }
-            ) {
-                is UpdateDownloadResult.Ready -> {
-                    _localState.update { it.copy(updateDownloadProgress = null, updateDownloadError = null) }
-                    runCatching { app.updateChecker.launchApkInstaller(res.apkFile) }
-                }
-                is UpdateDownloadResult.Failed -> {
-                    _localState.update {
-                        it.copy(
-                            updateDownloadProgress = null,
-                            updateDownloadError = res.reason,
-                        )
-                    }
-                }
-            }
-        }
+    fun dismissUpdateBanner() {
+        _localState.update { it.copy(updateBannerDismissed = true) }
     }
 }

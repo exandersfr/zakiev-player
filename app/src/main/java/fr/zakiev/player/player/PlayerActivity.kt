@@ -100,7 +100,6 @@ class PlayerActivity : ComponentActivity() {
             ZakievTheme {
                 val playerState by controller.state.collectAsStateWithLifecycle()
                 val metadataMap by app.tmdbRepository.metadataMap.collectAsStateWithLifecycle()
-                val historyMap by app.historyStore.records.collectAsStateWithLifecycle()
 
                 val subtitlePickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -157,8 +156,9 @@ class PlayerActivity : ComponentActivity() {
 
                 PlayerScreen(
                     state = playerState,
+                    progressFlow = controller.progress,
                     metadataMap = metadataMap,
-                    historyMap = historyMap,
+                    historyFlow = app.historyStore.records,
                     remoteImageCache = app.remoteImageCache,
                     thumbnailCache = app.thumbnailCache,
                     isInPipMode = isInPipModeState,
@@ -254,8 +254,10 @@ class PlayerActivity : ComponentActivity() {
         wasInPipSession = isInPictureInPictureMode
         isInPipModeState = isInPictureInPictureMode
         applyImmersiveSystemBars()
-        currentVideoLayout?.let { layout ->
-            controller.attachVideoLayout(layout)
+        if (controller.state.value.hasMedia) {
+            currentVideoLayout?.let { layout ->
+                controller.attachVideoLayout(layout)
+            }
         }
         updatePipParamsIfSupported(controller.state.value)
     }
@@ -305,6 +307,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        currentVideoLayout?.let { layout ->
+            controller.detachVideoLayout(layout)
+        }
+        currentVideoLayout = null
         runCatching { unregisterReceiver(pipActionReceiver) }
     }
 

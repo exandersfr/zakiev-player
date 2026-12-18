@@ -1,10 +1,13 @@
 package fr.zakiev.player.ui.library
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -34,9 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
@@ -55,11 +60,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +73,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,10 +91,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.zakiev.player.data.AppUpdateInfo
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
+import fr.zakiev.player.data.WatchStatus
+import fr.zakiev.player.engine.PlaybackProgress
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.PlayerUiState
@@ -99,14 +108,32 @@ import fr.zakiev.player.ui.components.RemoteBitmapImage
 import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
 import fr.zakiev.player.util.TimeFormatter
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
+
+private val PosterScrimBrush = Brush.verticalGradient(
+    0.0f to Color(0x66000000),
+    0.32f to Color.Transparent,
+    0.72f to Color.Transparent,
+    1.0f to Color(0xCC0B0C0F),
+)
+
+private val SeasonTileScrimBrush = Brush.verticalGradient(
+    listOf(Color(0xA60B0C0F), Color(0xDD0B0C0F))
+)
+
+private val EpisodeScrimBrush = Brush.verticalGradient(
+    listOf(Color(0x55000000), Color.Transparent, Color(0xAA0B0C0F))
+)
 
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
-    playerState: PlayerUiState,
+    playerStateFlow: StateFlow<PlayerUiState>,
+    playerProgressFlow: StateFlow<PlaybackProgress>,
     thumbnailCache: VideoThumbnailCache,
     remoteImageCache: RemoteImageCache,
-    customTmdbApiKey: String,
+    getCustomTmdbApiKey: () -> String,
     hasBuiltInTmdbKey: Boolean,
     officialGithubRepo: String,
     officialReleasesUrl: String,
@@ -122,17 +149,25 @@ fun LibraryScreen(
     onRemoveRecord: (String) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onSelectTab: (LibraryTab) -> Unit,
+    onSetLocalFilter: (LocalFilter) -> Unit,
+    onOpenLocalSeries: (String) -> Unit,
+    onOpenLocalSeason: (Int?) -> Unit,
+    onCloseLocalSeries: () -> Unit,
     onSetRemoteFilter: (RemoteFilter) -> Unit,
     onSelectRemoteFolder: (String?) -> Unit,
+    onOpenRemoteSeries: (String) -> Unit,
+    onOpenRemoteSeason: (Int?) -> Unit,
+    onCloseRemoteSeries: () -> Unit,
+    onNavigateBack: () -> Unit,
     onSearchChange: (String) -> Unit,
     onPrefetchVideoMeta: (VideoItem, Boolean) -> Unit,
     onDiscoverServers: () -> Unit,
     onConnectServer: (url: String, pin: String, onSuccess: () -> Unit) -> Unit,
     onDisconnectServer: () -> Unit,
-    onSaveCustomTmdbKey: (tmdbKey: String) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
     onCheckUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
     onDismissUpdateBanner: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onResumeActivePlayer: () -> Unit,
@@ -146,36 +181,62 @@ fun LibraryScreen(
     var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
     var inspectedRemoteItem by remember { mutableStateOf<RemoteMediaItem?>(null) }
 
+    BackHandler(enabled = uiState.canNavigateBack) {
+        onNavigateBack()
+    }
+
     Scaffold(
         containerColor = ZakievColors.Background,
         topBar = {
             LibraryTopBar(
                 showSearch = showSearch,
                 searchQuery = uiState.searchQuery,
-                isServerConnected = uiState.serverConnected,
                 onToggleSearch = {
                     showSearch = !showSearch
                     if (!showSearch) onSearchChange("")
                 },
                 onSearchChange = onSearchChange,
-                onOpenServerDialog = { showServerDialog = true },
-                onPickFile = onPickFile,
-                onRefresh = onRefresh,
                 onOpenSettings = { showSettingsDialog = true },
             )
         },
-        bottomBar = {
-            AnimatedVisibility(visible = playerState.hasMedia) {
-                MiniPlayerBar(
-                    playerState = playerState,
-                    metadata = uiState.metadataMap[playerState.mediaKey],
-                    thumbnailCache = thumbnailCache,
-                    remoteImageCache = remoteImageCache,
-                    onClick = onResumeActivePlayer,
-                    onTogglePlayPause = onToggleMiniPlayPause,
-                    onClose = onCloseMiniPlayer,
+        floatingActionButton = {
+            val showLocalOpenFab = uiState.source == LibrarySource.LOCAL && uiState.selectedLocalSeriesKey == null
+            if (showLocalOpenFab) {
+                ExtendedFloatingActionButton(
+                    onClick = onPickFile,
+                    containerColor = ZakievColors.SurfaceElevated,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.border(1.dp, ZakievColors.Accent.copy(alpha = 0.65f), RoundedCornerShape(16.dp)),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = ZakievColors.Accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Ouvrir",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
                 )
             }
+        },
+        bottomBar = {
+            MiniPlayerBarHost(
+                playerStateFlow = playerStateFlow,
+                playerProgressFlow = playerProgressFlow,
+                metadataMap = uiState.metadataMap,
+                thumbnailCache = thumbnailCache,
+                remoteImageCache = remoteImageCache,
+                onClick = onResumeActivePlayer,
+                onTogglePlayPause = onToggleMiniPlayPause,
+                onClose = onCloseMiniPlayer,
+            )
         },
     ) { innerPadding ->
         Column(
@@ -183,18 +244,17 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // GitHub Auto-Update Banner
+            // GitHub Update Available Banner (opens GitHub Releases — zero in-app APK installer)
             val update = uiState.updateInfo
             if (update != null && update.hasUpdate && !uiState.updateBannerDismissed) {
                 UpdateAvailableBanner(
                     update = update,
-                    downloadProgress = uiState.updateDownloadProgress,
-                    onInstall = onInstallUpdate,
+                    onOpenGitHub = { onOpenExternalUrl(update.releasePageUrl) },
                     onDismiss = onDismissUpdateBanner,
                 )
             }
 
-            // Source selector bar: Téléphone | PC (Bridge)
+            // Source selector bar: Téléphone | PC (Bridge) — long press PC tab opens Bridge config
             SourceSwitchRow(
                 activeSource = uiState.source,
                 serverConfigured = uiState.serverConfig.isConfigured,
@@ -203,6 +263,7 @@ fun LibraryScreen(
                 remoteCount = uiState.remoteItems.size,
                 onSelectLocal = { onSetSource(LibrarySource.LOCAL) },
                 onSelectServer = { onSetSource(LibrarySource.SERVER) },
+                onLongClickServer = { showServerDialog = true },
             )
 
             if (uiState.source == LibrarySource.SERVER) {
@@ -214,6 +275,9 @@ fun LibraryScreen(
                     onRefreshServer = onRefresh,
                     onSetFilter = onSetRemoteFilter,
                     onSelectFolder = onSelectRemoteFolder,
+                    onOpenSeries = onOpenRemoteSeries,
+                    onOpenSeason = onOpenRemoteSeason,
+                    onCloseSeries = onCloseRemoteSeries,
                     onClickItem = { item ->
                         if (item.isAvailable) {
                             onOpenRemoteVideo(item)
@@ -234,8 +298,14 @@ fun LibraryScreen(
                     isPartialAccess = isPartialAccess,
                     onRequestPermission = onRequestPermission,
                     onPickFile = onPickFile,
+                    onRefresh = onRefresh,
+                    onOpenSettings = { showSettingsDialog = true },
                     onSelectTab = onSelectTab,
                     onSelectFolder = onSelectFolder,
+                    onSetLocalFilter = onSetLocalFilter,
+                    onOpenSeries = onOpenLocalSeries,
+                    onOpenSeason = onOpenLocalSeason,
+                    onCloseSeries = onCloseLocalSeries,
                     onOpenVideo = onOpenVideo,
                     onOpenRecord = onOpenRecord,
                     onRemoveRecord = onRemoveRecord,
@@ -304,20 +374,23 @@ fun LibraryScreen(
         )
     }
 
-    // Settings Dialog (TMDB + GitHub Updates + About)
+    // Settings Dialog (Duration Filter + TMDB + GitHub Update Check + About)
     if (showSettingsDialog) {
+        val currentCustomTmdbKey = remember(showSettingsDialog) { getCustomTmdbApiKey() }
         AppSettingsDialog(
-            customTmdbKey = customTmdbApiKey,
+            customTmdbKey = currentCustomTmdbKey,
             hasBuiltInTmdbKey = hasBuiltInTmdbKey,
             cachedTmdbCount = uiState.metadataMap.size,
+            durationFilter = uiState.durationFilter,
+            totalLocalVideos = uiState.videos.size,
+            hiddenByDurationCount = uiState.hiddenByDurationCount,
             officialGithubRepo = officialGithubRepo,
+            officialReleasesUrl = officialReleasesUrl,
             updateInfo = uiState.updateInfo,
             isCheckingUpdate = uiState.isCheckingUpdate,
-            updateDownloadProgress = uiState.updateDownloadProgress,
-            updateDownloadError = uiState.updateDownloadError,
             onDismiss = { showSettingsDialog = false },
-            onSaveCustomTmdbKey = { key ->
-                onSaveCustomTmdbKey(key)
+            onSaveSettings = { key, filterEnabled, minIdx, maxIdx ->
+                onSaveSettings(key, filterEnabled, minIdx, maxIdx)
                 showSettingsDialog = false
             },
             onClearTmdbCache = {
@@ -325,12 +398,24 @@ fun LibraryScreen(
                 showSettingsDialog = false
             },
             onCheckUpdate = onCheckUpdate,
-            onInstallUpdate = onInstallUpdate,
             onOpenAbout = {
                 showSettingsDialog = false
                 showAboutDialog = true
             },
             onOpenUrl = onOpenExternalUrl,
+        )
+    }
+
+    // First-launch Duration Filter Onboarding Dialog
+    if (!uiState.durationFilter.onboardingCompleted) {
+        DurationFilterOnboardingDialog(
+            initialConfig = uiState.durationFilter,
+            onApplyFilter = { minIdx, maxIdx ->
+                onSaveDurationFilter(true, minIdx, maxIdx)
+            },
+            onDisableFilter = { minIdx, maxIdx ->
+                onSaveDurationFilter(false, minIdx, maxIdx)
+            },
         )
     }
 
@@ -346,70 +431,71 @@ fun LibraryScreen(
 @Composable
 private fun UpdateAvailableBanner(
     update: AppUpdateInfo,
-    downloadProgress: Float?,
-    onInstall: () -> Unit,
+    onOpenGitHub: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Surface(
-        color = Color(0x29FF0033),
+        color = Color(0x29FF3B1D),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .border(1.dp, Color(0x66FF0033), RoundedCornerShape(12.dp)),
+            .border(1.dp, Color(0x66FF3B1D), RoundedCornerShape(12.dp)),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = null,
-                    tint = ZakievColors.Accent,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = ZakievColors.Accent,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Mise à jour ${update.latestVersion} disponible",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ZakievColors.Accent)
+                    .clickable(onClick = onOpenGitHub)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "Mise à jour ${update.latestVersion} disponible",
+                    text = "GitHub",
                     color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
                 )
-                if (downloadProgress == null && update.apkDownloadUrl != null) {
-                    Text(
-                        text = "Installer",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(ZakievColors.Accent)
-                            .clickable(onClick = onInstall)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
+                Spacer(Modifier.width(4.dp))
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Fermer",
-                    tint = ZakievColors.TextSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable(onClick = onDismiss),
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp),
                 )
             }
-            if (downloadProgress != null) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { downloadProgress },
-                    color = ZakievColors.Accent,
-                    trackColor = Color(0x33FFFFFF),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Fermer",
+                tint = ZakievColors.TextSecondary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable(onClick = onDismiss),
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SourceSwitchRow(
     activeSource: LibrarySource,
@@ -419,6 +505,7 @@ private fun SourceSwitchRow(
     remoteCount: Int,
     onSelectLocal: () -> Unit,
     onSelectServer: () -> Unit,
+    onLongClickServer: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -473,7 +560,10 @@ private fun SourceSwitchRow(
                     if (serverSelected) ZakievColors.Accent else ZakievColors.Divider,
                     RoundedCornerShape(12.dp),
                 )
-                .clickable(onClick = onSelectServer),
+                .combinedClickable(
+                    onClick = onSelectServer,
+                    onLongClick = onLongClickServer,
+                ),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -510,6 +600,11 @@ private fun SourceSwitchRow(
     }
 }
 
+// ---------------------------------------------------------------------------
+// PC (Zakiev Bridge) Mosaic + Series -> S1/S2/S3 -> Episodes
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RemoteServerLibraryContent(
     uiState: LibraryUiState,
@@ -519,6 +614,9 @@ private fun RemoteServerLibraryContent(
     onRefreshServer: () -> Unit,
     onSetFilter: (RemoteFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onOpenSeason: (Int?) -> Unit,
+    onCloseSeries: () -> Unit,
     onClickItem: (RemoteMediaItem) -> Unit,
     onInfoClick: (RemoteMediaItem) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
@@ -612,6 +710,38 @@ private fun RemoteServerLibraryContent(
         return
     }
 
+    // Drill-down: Remote Series -> Seasons (S1/S2/S3) -> Episodes
+    val activeSeries = uiState.activeRemoteSeries
+    if (activeSeries != null) {
+        val activeSeason = uiState.selectedRemoteSeasonNumber?.let { num ->
+            activeSeries.seasons.firstOrNull { it.seasonNumber == num }
+        }
+        if (activeSeason != null) {
+            RemoteSeasonEpisodesView(
+                series = activeSeries,
+                season = activeSeason,
+                historyMap = uiState.historyMap,
+                remoteImageCache = remoteImageCache,
+                onBackToSeasons = { onOpenSeason(null) },
+                onSelectSeason = { onOpenSeason(it) },
+                onClickEpisode = onClickItem,
+                onInfoClick = onInfoClick,
+                onOpenExternalUrl = onOpenExternalUrl,
+                onOpenAbout = onOpenAbout,
+            )
+        } else {
+            RemoteSeriesSeasonsView(
+                series = activeSeries,
+                remoteImageCache = remoteImageCache,
+                onBackToLibrary = onCloseSeries,
+                onSelectSeason = { onOpenSeason(it) },
+                onOpenExternalUrl = onOpenExternalUrl,
+                onOpenAbout = onOpenAbout,
+            )
+        }
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Status strip
         Row(
@@ -672,7 +802,7 @@ private fun RemoteServerLibraryContent(
                         onSetFilter(RemoteFilter.ALL)
                         onSelectFolder(null)
                     },
-                    label = { Text("Tout (${uiState.remoteItems.size})") },
+                    label = { Text("Tout (${uiState.allGroupedRemoteEntries.size})") },
                     colors = chipColors(),
                 )
             }
@@ -722,74 +852,1442 @@ private fun RemoteServerLibraryContent(
             }
         }
 
-        if (uiState.isLoadingServer && uiState.remoteItems.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ZakievColors.Accent)
-            }
-        } else if (uiState.filteredRemoteItems.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 56.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Computer,
-                    contentDescription = null,
-                    tint = ZakievColors.TextMuted,
-                    modifier = Modifier.size(52.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = if (uiState.serverError != null) "Zakiev Bridge hors ligne" else "Aucune vidéo dans Zakiev Bridge",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = uiState.serverError
-                        ?: "Glisse-dépose tes films ou dossiers dans Zakiev Bridge sur ton PC.",
-                    color = ZakievColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onRefreshServer,
-                        colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
-                    ) {
-                        Text("Réessayer")
-                    }
-                    OutlinedButton(onClick = onOpenServerSettings) {
-                        Text("Configurer", color = Color.White)
-                    }
+        val entries = uiState.groupedRemoteEntries
+        PullToRefreshBox(
+            isRefreshing = uiState.isLoadingServer,
+            onRefresh = onRefreshServer,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            if (uiState.isLoadingServer && uiState.remoteItems.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = ZakievColors.Accent)
                 }
-                Spacer(Modifier.height(18.dp))
-                ProjectAttributionFooter(
-                    onOpenUrl = onOpenExternalUrl,
-                    onOpenAbout = onOpenAbout,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                items(uiState.filteredRemoteItems, key = { it.mediaKey }) { item ->
-                    RemoteVideoRow(
-                        item = item,
-                        localRecord = uiState.historyMap[item.mediaKey],
-                        remoteImageCache = remoteImageCache,
-                        onClick = { onClickItem(item) },
-                        onInfoClick = { onInfoClick(item) },
+            } else if (entries.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 32.dp, vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Computer,
+                        contentDescription = null,
+                        tint = ZakievColors.TextMuted,
+                        modifier = Modifier.size(52.dp),
                     )
-                }
-                item(key = "remote_attribution_footer") {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (uiState.serverError != null) "Zakiev Bridge hors ligne" else "Aucune vidéo dans Zakiev Bridge",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = uiState.serverError
+                            ?: "Glisse-dépose tes films ou dossiers dans Zakiev Bridge sur ton PC.",
+                        color = ZakievColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onRefreshServer,
+                            colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                        ) {
+                            Text("Réessayer")
+                        }
+                        OutlinedButton(onClick = onOpenServerSettings) {
+                            Text("Configurer", color = Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
                     ProjectAttributionFooter(
                         onOpenUrl = onOpenExternalUrl,
                         onOpenAbout = onOpenAbout,
                     )
                 }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 108.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (uiState.remoteContinueWatching.isNotEmpty() &&
+                        uiState.remoteFilter == RemoteFilter.ALL &&
+                        uiState.selectedRemoteFolder == null &&
+                        uiState.searchQuery.isBlank()
+                    ) {
+                        item(key = "remote_continue_watching_section", span = { GridItemSpan(maxLineSpan) }) {
+                            RemoteContinueWatchingSection(
+                                items = uiState.remoteContinueWatching,
+                                historyMap = uiState.historyMap,
+                                remoteImageCache = remoteImageCache,
+                                onOpenItem = onClickItem,
+                            )
+                        }
+                    }
+
+                    items(entries, key = { it.stableKey }) { entry ->
+                        when (entry) {
+                            is RemoteCatalogEntry.Series -> {
+                                val sCount = entry.seasons.size
+                                val seasonBadge = if (sCount > 1) {
+                                    "S${entry.seasons.first().seasonNumber}–S${entry.seasons.last().seasonNumber}"
+                                } else {
+                                    "S${entry.seasons.first().seasonNumber}"
+                                }
+                                val subline = buildList {
+                                    entry.year?.let { add(it) }
+                                    add("$sCount saison${if (sCount > 1) "s" else ""}")
+                                }.joinToString(" • ")
+
+                                MosaicPosterCard(
+                                    title = entry.title,
+                                    subtitle = subline,
+                                    topLeftBadge = seasonBadge,
+                                    topLeftIsSeries = true,
+                                    topLeftIsOffline = entry.onlineCount == 0,
+                                    ratingText = entry.rating?.let { String.format(Locale.FRANCE, "%.1f", it) },
+                                    watchPositionMs = 0L,
+                                    watchDurationMs = 0L,
+                                    dimCard = entry.onlineCount == 0,
+                                    onClick = { onOpenSeries(entry.seriesKey) },
+                                    onInfoClick = null,
+                                    posterContent = {
+                                        RemoteBitmapImage(
+                                            url = entry.posterUrl ?: entry.backdropUrl,
+                                            remoteImageCache = remoteImageCache,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    },
+                                )
+                            }
+                            is RemoteCatalogEntry.Movie -> {
+                                val item = entry.item
+                                val meta = item.tmdb
+                                val (watchPos, watchDur) = resolveRemoteWatchProgress(item, uiState.historyMap[item.mediaKey])
+                                val subline = buildList {
+                                    meta?.year?.let { add(it) }
+                                    if (item.sizeBytes > 0L) add(TimeFormatter.formatFileSize(item.sizeBytes))
+                                }.joinToString(" • ").ifBlank { item.folderName }
+
+                                MosaicPosterCard(
+                                    title = meta?.title?.ifBlank { item.title } ?: item.title,
+                                    subtitle = subline,
+                                    topLeftBadge = if (!item.isAvailable) "Hors ligne" else item.extension,
+                                    topLeftIsSeries = false,
+                                    topLeftIsOffline = !item.isAvailable,
+                                    ratingText = meta?.formattedRating,
+                                    watchPositionMs = watchPos,
+                                    watchDurationMs = watchDur,
+                                    dimCard = !item.isAvailable,
+                                    onClick = { onClickItem(item) },
+                                    onInfoClick = { onInfoClick(item) },
+                                    posterContent = {
+                                        RemoteBitmapImage(
+                                            url = meta?.preferredPosterImageUrl,
+                                            remoteImageCache = remoteImageCache,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    item(key = "remote_attribution_footer", span = { GridItemSpan(maxLineSpan) }) {
+                        ProjectAttributionFooter(
+                            onOpenUrl = onOpenExternalUrl,
+                            onOpenAbout = onOpenAbout,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteSeriesSeasonsView(
+    series: RemoteCatalogEntry.Series,
+    remoteImageCache: RemoteImageCache,
+    onBackToLibrary: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 152.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "rseries_header", span = { GridItemSpan(maxLineSpan) }) {
+            SeriesOverviewHeader(
+                title = series.title,
+                year = series.year,
+                rating = series.rating,
+                genres = series.genres,
+                overview = series.overview,
+                seasonCount = series.seasons.size,
+                episodeCount = series.episodeCount,
+                backLabel = "Bibliothèque PC",
+                onBack = onBackToLibrary,
+                onRefreshTmdb = null,
+                posterContent = {
+                    RemoteBitmapImage(
+                        url = series.posterUrl ?: series.backdropUrl,
+                        remoteImageCache = remoteImageCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "rseasons_label", span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                text = "Saisons",
+                color = ZakievColors.TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        items(series.seasons, key = { "rseason_${series.seriesKey}_${it.seasonNumber}" }) { season ->
+            val previewImg = season.episodes.firstOrNull { !it.item.tmdb?.stillUrl.isNullOrBlank() }?.item?.tmdb?.stillUrl
+                ?: series.backdropUrl
+                ?: series.posterUrl
+            val statusText = if (season.onlineCount == 0) {
+                "Hors ligne"
+            } else if (season.onlineCount < season.episodes.size) {
+                "${season.onlineCount}/${season.episodes.size} en ligne"
+            } else {
+                null
+            }
+            SeasonMosaicTile(
+                seasonNumber = season.seasonNumber,
+                episodeCount = season.episodes.size,
+                statusText = statusText,
+                isOffline = season.onlineCount == 0,
+                onClick = { onSelectSeason(season.seasonNumber) },
+                backgroundContent = {
+                    RemoteBitmapImage(
+                        url = previewImg,
+                        remoteImageCache = remoteImageCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "rseries_footer", span = { GridItemSpan(maxLineSpan) }) {
+            ProjectAttributionFooter(onOpenUrl = onOpenExternalUrl, onOpenAbout = onOpenAbout)
+        }
+    }
+}
+
+@Composable
+private fun RemoteSeasonEpisodesView(
+    series: RemoteCatalogEntry.Series,
+    season: RemoteSeasonGroup,
+    historyMap: Map<String, PlaybackRecord>,
+    remoteImageCache: RemoteImageCache,
+    onBackToSeasons: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onClickEpisode: (RemoteMediaItem) -> Unit,
+    onInfoClick: (RemoteMediaItem) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 156.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "rep_nav", span = { GridItemSpan(maxLineSpan) }) {
+            SeasonDrillHeader(
+                seriesTitle = series.title,
+                activeSeasonNumber = season.seasonNumber,
+                allSeasonNumbers = series.seasons.map { it.seasonNumber },
+                episodeCount = season.episodes.size,
+                onBack = onBackToSeasons,
+                onSelectSeason = onSelectSeason,
+            )
+        }
+
+        items(season.episodes, key = { "rep_${it.item.id}" }) { ep ->
+            val item = ep.item
+            val meta = item.tmdb
+            val code = String.format(Locale.US, "S%02dE%02d", ep.seasonNumber, ep.episodeNumber)
+            val epTitle = meta?.episodeTitle?.ifBlank { null } ?: item.title
+            val (watchPos, watchDur) = resolveRemoteWatchProgress(item, historyMap[item.mediaKey])
+            val subline = buildList {
+                meta?.runtimeMinutes?.let { add("${it} min") }
+                if (item.sizeBytes > 0L) add(TimeFormatter.formatFileSize(item.sizeBytes))
+            }.joinToString(" • ").ifBlank { item.extension }
+
+            EpisodeMosaicCard(
+                code = code,
+                title = epTitle,
+                subtitle = subline,
+                watchPositionMs = watchPos,
+                watchDurationMs = watchDur,
+                isOffline = !item.isAvailable,
+                onClick = { onClickEpisode(item) },
+                onInfoClick = { onInfoClick(item) },
+                thumbnailContent = {
+                    RemoteBitmapImage(
+                        url = meta?.preferredLandscapeImageUrl ?: series.backdropUrl ?: series.posterUrl,
+                        remoteImageCache = remoteImageCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "rep_footer", span = { GridItemSpan(maxLineSpan) }) {
+            ProjectAttributionFooter(onOpenUrl = onOpenExternalUrl, onOpenAbout = onOpenAbout)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Local (Téléphone) Mosaic + Series -> S1/S2/S3 -> Episodes
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocalLibraryContent(
+    uiState: LibraryUiState,
+    thumbnailCache: VideoThumbnailCache,
+    remoteImageCache: RemoteImageCache,
+    hasStoragePermission: Boolean,
+    isPartialAccess: Boolean,
+    onRequestPermission: () -> Unit,
+    onPickFile: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSelectTab: (LibraryTab) -> Unit,
+    onSelectFolder: (String?) -> Unit,
+    onSetLocalFilter: (LocalFilter) -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onOpenSeason: (Int?) -> Unit,
+    onCloseSeries: () -> Unit,
+    onOpenVideo: (VideoItem) -> Unit,
+    onOpenRecord: (PlaybackRecord) -> Unit,
+    onRemoveRecord: (String) -> Unit,
+    onPrefetchVideoMeta: (VideoItem, Boolean) -> Unit,
+    onInspectVideo: (VideoItem) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    // Drill-down: Local Series -> Seasons (S1/S2/S3) -> Episodes
+    val activeSeries = uiState.activeLocalSeries
+    if (activeSeries != null) {
+        val activeSeason = uiState.selectedLocalSeasonNumber?.let { num ->
+            activeSeries.seasons.firstOrNull { it.seasonNumber == num }
+        }
+        if (activeSeason != null) {
+            LocalSeasonEpisodesView(
+                series = activeSeries,
+                season = activeSeason,
+                historyMap = uiState.historyMap,
+                thumbnailCache = thumbnailCache,
+                remoteImageCache = remoteImageCache,
+                onBackToSeasons = { onOpenSeason(null) },
+                onSelectSeason = { onOpenSeason(it) },
+                onOpenVideo = onOpenVideo,
+                onInspectVideo = onInspectVideo,
+                onPrefetchVideoMeta = onPrefetchVideoMeta,
+                onOpenExternalUrl = onOpenExternalUrl,
+                onOpenAbout = onOpenAbout,
+            )
+        } else {
+            LocalSeriesSeasonsView(
+                series = activeSeries,
+                thumbnailCache = thumbnailCache,
+                remoteImageCache = remoteImageCache,
+                onBackToLibrary = onCloseSeries,
+                onSelectSeason = { onOpenSeason(it) },
+                onRefreshSeriesTmdb = {
+                    activeSeries.seasons.flatMap { it.episodes }.take(25).forEach { ep ->
+                        onPrefetchVideoMeta(ep.video, true)
+                    }
+                },
+                onOpenExternalUrl = onOpenExternalUrl,
+                onOpenAbout = onOpenAbout,
+            )
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (!hasStoragePermission) {
+            PermissionCard(
+                onGrantClick = onRequestPermission,
+                onPickFileClick = onPickFile,
+            )
+        } else if (isPartialAccess) {
+            PartialAccessBanner(onGrantFullClick = onRequestPermission)
+        }
+
+        TabAndFolderHeader(
+            activeTab = uiState.activeTab,
+            localFilter = uiState.localFilter,
+            folders = uiState.visibleFolders,
+            selectedFolderPath = uiState.selectedFolderPath,
+            totalEntries = uiState.allGroupedLocalEntries.size,
+            onSelectTab = onSelectTab,
+            onSetLocalFilter = onSetLocalFilter,
+            onSelectFolder = onSelectFolder,
+        )
+
+        PullToRefreshBox(
+            isRefreshing = uiState.isScanning,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            if (uiState.isScanning && uiState.videos.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = ZakievColors.Accent)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Analyse des vidéos locales...",
+                            color = ZakievColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            } else if (uiState.activeTab == LibraryTab.FOLDERS) {
+                FolderGrid(
+                    folders = uiState.visibleFolders,
+                    metadataMap = uiState.metadataMap,
+                    thumbnailCache = thumbnailCache,
+                    remoteImageCache = remoteImageCache,
+                    onOpenFolder = { onSelectFolder(it.path) },
+                    onPickFile = onPickFile,
+                    onOpenExternalUrl = onOpenExternalUrl,
+                    onOpenAbout = onOpenAbout,
+                )
+            } else {
+                val entries = uiState.groupedLocalEntries
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 108.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 84.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (uiState.continueWatching.isNotEmpty() &&
+                        uiState.selectedFolderPath == null &&
+                        uiState.searchQuery.isBlank() &&
+                        uiState.localFilter == LocalFilter.ALL
+                    ) {
+                        item(key = "continue_watching_section", span = { GridItemSpan(maxLineSpan) }) {
+                            ContinueWatchingSection(
+                                records = uiState.continueWatching,
+                                metadataMap = uiState.metadataMap,
+                                thumbnailCache = thumbnailCache,
+                                remoteImageCache = remoteImageCache,
+                                onOpenRecord = onOpenRecord,
+                                onRemoveRecord = onRemoveRecord,
+                            )
+                        }
+                    }
+
+                    if (entries.isEmpty()) {
+                        item(key = "empty_videos", span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyVideosState(
+                                hasPermission = hasStoragePermission,
+                                hasSearch = uiState.searchQuery.isNotBlank(),
+                                hiddenByDurationCount = uiState.hiddenByDurationCount,
+                                onPickFile = onPickFile,
+                                onOpenSettings = onOpenSettings,
+                            )
+                        }
+                    } else {
+                        item(key = "videos_section_title", span = { GridItemSpan(maxLineSpan) }) {
+                            val title = uiState.selectedFolderPath?.let { path ->
+                                uiState.visibleFolders.firstOrNull { it.path == path }?.name
+                                    ?: uiState.folders.firstOrNull { it.path == path }?.name
+                                    ?: "Dossier"
+                            } ?: when (uiState.localFilter) {
+                                LocalFilter.MOVIES -> "Films"
+                                LocalFilter.SERIES -> "Séries"
+                                LocalFilter.ALL -> "Bibliothèque"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = title,
+                                    color = ZakievColors.TextPrimary,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (uiState.hiddenByDurationCount > 0) {
+                                        Text(
+                                            text = "${uiState.hiddenByDurationCount} masquées",
+                                            color = ZakievColors.Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(onClick = onOpenSettings)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "${entries.size} titre${if (entries.size > 1) "s" else ""}",
+                                        color = ZakievColors.TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
+
+                        items(entries, key = { it.stableKey }) { entry ->
+                            when (entry) {
+                                is LocalCatalogEntry.Series -> {
+                                    val preview = entry.previewVideo
+                                    LaunchedEffect(preview.mediaKey) {
+                                        if (uiState.metadataMap[preview.mediaKey] == null) {
+                                            onPrefetchVideoMeta(preview, false)
+                                        }
+                                    }
+                                    val sCount = entry.seasons.size
+                                    val seasonBadge = if (sCount > 1) {
+                                        "S${entry.seasons.first().seasonNumber}–S${entry.seasons.last().seasonNumber}"
+                                    } else {
+                                        "S${entry.seasons.first().seasonNumber}"
+                                    }
+                                    val subline = buildList {
+                                        entry.year?.let { add(it) }
+                                        add("$sCount saison${if (sCount > 1) "s" else ""}")
+                                    }.joinToString(" • ")
+
+                                    MosaicPosterCard(
+                                        title = entry.title,
+                                        subtitle = subline,
+                                        topLeftBadge = seasonBadge,
+                                        topLeftIsSeries = true,
+                                        topLeftIsOffline = false,
+                                        ratingText = entry.rating?.let { String.format(Locale.FRANCE, "%.1f", it) },
+                                        watchPositionMs = 0L,
+                                        watchDurationMs = 0L,
+                                        dimCard = false,
+                                        onClick = { onOpenSeries(entry.seriesKey) },
+                                        onInfoClick = null,
+                                        posterContent = {
+                                            SmartMediaImage(
+                                                remoteUrl = entry.posterUrl ?: entry.backdropUrl,
+                                                localCacheKey = preview.mediaKey,
+                                                localUri = preview.uri,
+                                                localFilePath = preview.filePath,
+                                                durationMs = preview.durationMs,
+                                                remoteImageCache = remoteImageCache,
+                                                thumbnailCache = thumbnailCache,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        },
+                                    )
+                                }
+                                is LocalCatalogEntry.Movie -> {
+                                    val video = entry.video
+                                    val meta = entry.metadata
+                                    val record = uiState.historyMap[video.mediaKey]
+                                    LaunchedEffect(video.mediaKey) {
+                                        if (meta == null) {
+                                            onPrefetchVideoMeta(video, false)
+                                        }
+                                    }
+                                    val subline = buildList {
+                                        meta?.year?.let { add(it) }
+                                        if (video.durationMs > 0L) add(TimeFormatter.formatDuration(video.durationMs))
+                                        video.resolutionLabel?.let { add(it) }
+                                    }.joinToString(" • ").ifBlank { video.extension }
+
+                                    MosaicPosterCard(
+                                        title = meta?.title?.ifBlank { video.title } ?: video.title,
+                                        subtitle = subline,
+                                        topLeftBadge = video.resolutionLabel ?: video.extension,
+                                        topLeftIsSeries = false,
+                                        topLeftIsOffline = false,
+                                        ratingText = meta?.formattedRating,
+                                        watchPositionMs = record?.positionMs ?: 0L,
+                                        watchDurationMs = record?.durationMs?.takeIf { it > 0L } ?: video.durationMs,
+                                        dimCard = false,
+                                        onClick = { onOpenVideo(video) },
+                                        onInfoClick = { onInspectVideo(video) },
+                                        posterContent = {
+                                            SmartMediaImage(
+                                                remoteUrl = meta?.preferredPosterImageUrl,
+                                                localCacheKey = video.mediaKey,
+                                                localUri = video.uri,
+                                                localFilePath = video.filePath,
+                                                durationMs = video.durationMs,
+                                                remoteImageCache = remoteImageCache,
+                                                thumbnailCache = thumbnailCache,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "local_attribution_footer", span = { GridItemSpan(maxLineSpan) }) {
+                        ProjectAttributionFooter(
+                            onOpenUrl = onOpenExternalUrl,
+                            onOpenAbout = onOpenAbout,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalSeriesSeasonsView(
+    series: LocalCatalogEntry.Series,
+    thumbnailCache: VideoThumbnailCache,
+    remoteImageCache: RemoteImageCache,
+    onBackToLibrary: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onRefreshSeriesTmdb: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    val preview = series.previewVideo
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 152.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "lseries_header", span = { GridItemSpan(maxLineSpan) }) {
+            SeriesOverviewHeader(
+                title = series.title,
+                year = series.year,
+                rating = series.rating,
+                genres = series.genres,
+                overview = series.overview,
+                seasonCount = series.seasons.size,
+                episodeCount = series.episodeCount,
+                backLabel = "Téléphone",
+                onBack = onBackToLibrary,
+                onRefreshTmdb = onRefreshSeriesTmdb,
+                posterContent = {
+                    SmartMediaImage(
+                        remoteUrl = series.posterUrl ?: series.backdropUrl,
+                        localCacheKey = preview.mediaKey,
+                        localUri = preview.uri,
+                        localFilePath = preview.filePath,
+                        durationMs = preview.durationMs,
+                        remoteImageCache = remoteImageCache,
+                        thumbnailCache = thumbnailCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "lseasons_label", span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                text = "Saisons",
+                color = ZakievColors.TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        items(series.seasons, key = { "lseason_${series.seriesKey}_${it.seasonNumber}" }) { season ->
+            val firstEp = season.episodes.first()
+            val previewImg = season.episodes.firstOrNull { !it.metadata?.stillUrl.isNullOrBlank() }?.metadata?.stillUrl
+                ?: series.backdropUrl
+                ?: series.posterUrl
+            SeasonMosaicTile(
+                seasonNumber = season.seasonNumber,
+                episodeCount = season.episodes.size,
+                statusText = null,
+                isOffline = false,
+                onClick = { onSelectSeason(season.seasonNumber) },
+                backgroundContent = {
+                    SmartMediaImage(
+                        remoteUrl = previewImg,
+                        localCacheKey = firstEp.video.mediaKey,
+                        localUri = firstEp.video.uri,
+                        localFilePath = firstEp.video.filePath,
+                        durationMs = firstEp.video.durationMs,
+                        remoteImageCache = remoteImageCache,
+                        thumbnailCache = thumbnailCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "lseries_footer", span = { GridItemSpan(maxLineSpan) }) {
+            ProjectAttributionFooter(onOpenUrl = onOpenExternalUrl, onOpenAbout = onOpenAbout)
+        }
+    }
+}
+
+@Composable
+private fun LocalSeasonEpisodesView(
+    series: LocalCatalogEntry.Series,
+    season: LocalSeasonGroup,
+    historyMap: Map<String, PlaybackRecord>,
+    thumbnailCache: VideoThumbnailCache,
+    remoteImageCache: RemoteImageCache,
+    onBackToSeasons: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onOpenVideo: (VideoItem) -> Unit,
+    onInspectVideo: (VideoItem) -> Unit,
+    onPrefetchVideoMeta: (VideoItem, Boolean) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 156.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "lep_nav", span = { GridItemSpan(maxLineSpan) }) {
+            SeasonDrillHeader(
+                seriesTitle = series.title,
+                activeSeasonNumber = season.seasonNumber,
+                allSeasonNumbers = series.seasons.map { it.seasonNumber },
+                episodeCount = season.episodes.size,
+                onBack = onBackToSeasons,
+                onSelectSeason = onSelectSeason,
+            )
+        }
+
+        items(season.episodes, key = { "lep_${it.video.id}" }) { ep ->
+            val video = ep.video
+            val meta = ep.metadata
+            val record = historyMap[video.mediaKey]
+            LaunchedEffect(video.mediaKey) {
+                if (meta == null) {
+                    onPrefetchVideoMeta(video, false)
+                }
+            }
+            val code = String.format(Locale.US, "S%02dE%02d", ep.seasonNumber, ep.episodeNumber)
+            val epTitle = meta?.episodeTitle?.ifBlank { null } ?: video.title
+            val subline = buildList {
+                if (video.durationMs > 0L) add(TimeFormatter.formatDuration(video.durationMs))
+                video.resolutionLabel?.let { add(it) }
+            }.joinToString(" • ").ifBlank { video.extension }
+
+            EpisodeMosaicCard(
+                code = code,
+                title = epTitle,
+                subtitle = subline,
+                watchPositionMs = record?.positionMs ?: 0L,
+                watchDurationMs = record?.durationMs?.takeIf { it > 0L } ?: video.durationMs,
+                isOffline = false,
+                onClick = { onOpenVideo(video) },
+                onInfoClick = { onInspectVideo(video) },
+                thumbnailContent = {
+                    SmartMediaImage(
+                        remoteUrl = meta?.preferredLandscapeImageUrl ?: series.backdropUrl ?: series.posterUrl,
+                        localCacheKey = video.mediaKey,
+                        localUri = video.uri,
+                        localFilePath = video.filePath,
+                        durationMs = video.durationMs,
+                        remoteImageCache = remoteImageCache,
+                        thumbnailCache = thumbnailCache,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
+            )
+        }
+
+        item(key = "lep_footer", span = { GridItemSpan(maxLineSpan) }) {
+            ProjectAttributionFooter(onOpenUrl = onOpenExternalUrl, onOpenAbout = onOpenAbout)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared Mosaic Cards & Series/Season Components
+// ---------------------------------------------------------------------------
+
+private fun resolveRemoteWatchProgress(
+    item: RemoteMediaItem,
+    localRecord: PlaybackRecord?,
+): Pair<Long, Long> {
+    if (localRecord != null && localRecord.durationMs > 0L) {
+        return localRecord.positionMs to localRecord.durationMs
+    }
+    if (item.progressDurationMs > 0L) {
+        return item.progressPositionMs to item.progressDurationMs
+    }
+    return 0L to 0L
+}
+
+/**
+ * Fine Netflix-style progress bar placed right below movie posters & episode thumbnails:
+ * - Red (`#E50914`) proportional bar once watched >= min(5%, 3 min) and < 95%
+ * - Full green (`#22C55E`) bar once watched >= 95% (completed)
+ * - Hidden when unwatched / under the start threshold
+ */
+@Composable
+private fun ThumbnailWatchProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    when (ResumePolicy.watchStatus(positionMs, durationMs)) {
+        WatchStatus.UNWATCHED -> Unit
+        WatchStatus.COMPLETED -> {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color(0xFF22C55E)),
+            )
+        }
+        WatchStatus.IN_PROGRESS -> {
+            val frac = ResumePolicy.progressFraction(positionMs, durationMs).coerceIn(0.04f, 1f)
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color(0x38FFFFFF)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(frac)
+                        .height(3.dp)
+                        .background(Color(0xFFE50914)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteContinueWatchingSection(
+    items: List<RemoteMediaItem>,
+    historyMap: Map<String, PlaybackRecord>,
+    remoteImageCache: RemoteImageCache,
+    onOpenItem: (RemoteMediaItem) -> Unit,
+) {
+    Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
+        Text(
+            text = "Reprendre la lecture",
+            color = ZakievColors.TextPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { "rcw_${it.id}" }) { item ->
+                val (pos, dur) = resolveRemoteWatchProgress(item, historyMap[item.mediaKey])
+                val remaining = (dur - pos).coerceAtLeast(0L)
+                Column(
+                    modifier = Modifier
+                        .width(196.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ZakievColors.Surface)
+                        .clickable { onOpenItem(item) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .background(ZakievColors.SurfaceElevated),
+                    ) {
+                        RemoteBitmapImage(
+                            url = item.tmdb?.preferredLandscapeImageUrl ?: item.tmdb?.preferredCardImageUrl,
+                            remoteImageCache = remoteImageCache,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
+                        )
+                        val pillText = if (dur > 0L) {
+                            "Reste ${TimeFormatter.formatDuration(remaining)}"
+                        } else {
+                            TimeFormatter.formatDuration(pos)
+                        }
+                        Text(
+                            text = pillText,
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xB8000000))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    ThumbnailWatchProgressBar(positionMs = pos, durationMs = dur)
+                    Text(
+                        text = item.displayTitle,
+                        color = ZakievColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MosaicPosterCard(
+    title: String,
+    subtitle: String,
+    topLeftBadge: String?,
+    topLeftIsSeries: Boolean,
+    topLeftIsOffline: Boolean,
+    ratingText: String?,
+    watchPositionMs: Long,
+    watchDurationMs: Long,
+    dimCard: Boolean,
+    onClick: () -> Unit,
+    onInfoClick: (() -> Unit)?,
+    posterContent: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (dimCard) Modifier.alpha(0.72f) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(ZakievColors.Surface)
+            .border(
+                width = 1.dp,
+                color = if (topLeftIsOffline) Color(0x55F59E0B) else ZakievColors.Divider.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .background(ZakievColors.SurfaceElevated),
+        ) {
+            posterContent()
+
+            // Subtle dark top/bottom gradient scrim
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PosterScrimBrush)
+            )
+
+            // Top-left pill (Series S1–S3 / Offline / Format)
+            if (!topLeftBadge.isNullOrBlank()) {
+                val badgeBg = when {
+                    topLeftIsOffline -> Color(0xE6D97706)
+                    topLeftIsSeries -> Color(0xE6FF3B1D)
+                    else -> Color(0xB80B0C0F)
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(badgeBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (topLeftIsOffline) {
+                        Icon(
+                            imageVector = Icons.Rounded.UsbOff,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = topLeftBadge,
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Top-right rating pill
+            if (!ratingText.isNullOrBlank()) {
+                Text(
+                    text = "★ $ratingText",
+                    color = Color(0xFFFDE047),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xC80B0C0F))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+
+            // Bottom-right subtle TMDB info button (for movies — lets tap anywhere else play immediately)
+            if (onInfoClick != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB80B0C0F))
+                        .clickable(onClick = onInfoClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Fiche TMDB",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        // Fine red (in-progress >= min(5%, 3m)) or green (completed >= 95%) bar right under thumbnail
+        ThumbnailWatchProgressBar(
+            positionMs = watchPositionMs,
+            durationMs = watchDurationMs,
+        )
+
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+            Text(
+                text = title,
+                color = ZakievColors.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeriesOverviewHeader(
+    title: String,
+    year: String?,
+    rating: Double?,
+    genres: List<String>,
+    overview: String,
+    seasonCount: Int,
+    episodeCount: Int,
+    backLabel: String,
+    onBack: () -> Unit,
+    onRefreshTmdb: (() -> Unit)?,
+    posterContent: @Composable () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ZakievColors.Surface)
+                    .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Retour",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = backLabel,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (onRefreshTmdb != null) {
+                IconButton(onClick = onRefreshTmdb) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Actualiser infos TMDB",
+                        tint = ZakievColors.TextSecondary,
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = ZakievColors.Surface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, ZakievColors.Divider, RoundedCornerShape(16.dp)),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier
+                            .width(86.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ZakievColors.SurfaceElevated),
+                    ) {
+                        posterContent()
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        val metaLine = buildList {
+                            year?.let { add(it) }
+                            rating?.takeIf { it > 0.0 }?.let { add("★ ${String.format(Locale.FRANCE, "%.1f", it)}") }
+                            add("$seasonCount saison${if (seasonCount > 1) "s" else ""}")
+                            add("$episodeCount ép.")
+                        }.joinToString(" • ")
+                        Text(
+                            text = metaLine,
+                            color = ZakievColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        if (genres.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                genres.take(3).forEach { genre ->
+                                    Surface(
+                                        color = ZakievColors.SurfaceElevated,
+                                        shape = RoundedCornerShape(7.dp),
+                                    ) {
+                                        Text(
+                                            text = genre,
+                                            color = ZakievColors.TextPrimary,
+                                            fontSize = 10.5.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (overview.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = overview,
+                        color = ZakievColors.TextSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonMosaicTile(
+    seasonNumber: Int,
+    episodeCount: Int,
+    statusText: String?,
+    isOffline: Boolean,
+    onClick: () -> Unit,
+    backgroundContent: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isOffline) Modifier.alpha(0.72f) else Modifier)
+            .clip(RoundedCornerShape(14.dp))
+            .background(ZakievColors.Surface)
+            .border(1.dp, ZakievColors.Divider, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .background(ZakievColors.SurfaceElevated),
+            contentAlignment = Alignment.Center,
+        ) {
+            backgroundContent()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SeasonTileScrimBrush)
+            )
+            Text(
+                text = "S$seasonNumber",
+                color = Color.White,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1).sp,
+            )
+            if (!statusText.isNullOrBlank()) {
+                Text(
+                    text = statusText,
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isOffline) Color(0xE6D97706) else Color(0xB80B0C0F))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
+            Text(
+                text = "Saison $seasonNumber",
+                color = ZakievColors.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "$episodeCount épisode${if (episodeCount > 1) "s" else ""}",
+                color = ZakievColors.TextSecondary,
+                fontSize = 11.5.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeasonDrillHeader(
+    seriesTitle: String,
+    activeSeasonNumber: Int,
+    allSeasonNumbers: List<Int>,
+    episodeCount: Int,
+    onBack: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ZakievColors.Surface)
+                    .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Retour",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = seriesTitle,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "S$activeSeasonNumber • $episodeCount ép.",
+                color = ZakievColors.TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        if (allSeasonNumbers.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 4.dp),
+            ) {
+                items(allSeasonNumbers, key = { "sp_$it" }) { num ->
+                    FilterChip(
+                        selected = num == activeSeasonNumber,
+                        onClick = { onSelectSeason(num) },
+                        label = { Text("S$num") },
+                        colors = chipColors(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeMosaicCard(
+    code: String,
+    title: String,
+    subtitle: String,
+    watchPositionMs: Long,
+    watchDurationMs: Long,
+    isOffline: Boolean,
+    onClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    thumbnailContent: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isOffline) Modifier.alpha(0.72f) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(ZakievColors.Surface)
+            .border(
+                1.dp,
+                if (isOffline) Color(0x55F59E0B) else ZakievColors.Divider.copy(alpha = 0.7f),
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(ZakievColors.SurfaceElevated),
+        ) {
+            thumbnailContent()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(EpisodeScrimBrush)
+            )
+            Text(
+                text = code,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xE6FF3B1D))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (isOffline) {
+                Text(
+                    text = "Hors ligne",
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xE6D97706))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB80B0C0F))
+                    .clickable(onClick = onInfoClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = "Infos épisode",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        ThumbnailWatchProgressBar(
+            positionMs = watchPositionMs,
+            durationMs = watchDurationMs,
+        )
+        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp)) {
+            Text(
+                text = title,
+                color = ZakievColors.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 16.sp,
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -822,299 +2320,11 @@ private fun BridgeOnboardingStep(
 }
 
 @Composable
-private fun RemoteVideoRow(
-    item: RemoteMediaItem,
-    localRecord: PlaybackRecord?,
-    remoteImageCache: RemoteImageCache,
-    onClick: () -> Unit,
-    onInfoClick: () -> Unit,
-) {
-    val meta = item.tmdb
-    val progressFrac = localRecord?.progressFraction?.takeIf { it > 0.01f } ?: item.progressFraction
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (item.isAvailable) 1f else 0.72f)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(136.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(ZakievColors.SurfaceElevated),
-        ) {
-            RemoteBitmapImage(
-                url = meta?.preferredCardImageUrl,
-                remoteImageCache = remoteImageCache,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            if (!item.isAvailable) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xE6D97706))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.UsbOff,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp),
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = "Hors ligne",
-                        color = Color.White,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            } else {
-                Text(
-                    text = item.extension,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xB8000000))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            }
-
-            if (progressFrac > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color(0x44FFFFFF)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFrac)
-                            .height(3.dp)
-                            .background(ZakievColors.Accent),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.displayTitle,
-                color = ZakievColors.TextPrimary,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            val metaParts = buildList {
-                meta?.year?.let { add(it) }
-                meta?.formattedRating?.let { add("★ $it") }
-                add(item.folderName)
-                if (item.sizeBytes > 0L) add(TimeFormatter.formatFileSize(item.sizeBytes))
-            }
-            Text(
-                text = metaParts.joinToString(" • "),
-                color = ZakievColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!item.isAvailable) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "${item.driveLabel ?: "Disque externe"} débranché sur le PC",
-                    color = Color(0xFFFBBF24),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-
-        IconButton(onClick = onInfoClick) {
-            Icon(
-                imageVector = Icons.Outlined.Info,
-                contentDescription = "Fiche TMDB",
-                tint = if (meta != null) ZakievColors.TextSecondary else ZakievColors.TextMuted,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LocalLibraryContent(
-    uiState: LibraryUiState,
-    thumbnailCache: VideoThumbnailCache,
-    remoteImageCache: RemoteImageCache,
-    hasStoragePermission: Boolean,
-    isPartialAccess: Boolean,
-    onRequestPermission: () -> Unit,
-    onPickFile: () -> Unit,
-    onSelectTab: (LibraryTab) -> Unit,
-    onSelectFolder: (String?) -> Unit,
-    onOpenVideo: (VideoItem) -> Unit,
-    onOpenRecord: (PlaybackRecord) -> Unit,
-    onRemoveRecord: (String) -> Unit,
-    onPrefetchVideoMeta: (VideoItem, Boolean) -> Unit,
-    onInspectVideo: (VideoItem) -> Unit,
-    onOpenExternalUrl: (String) -> Unit,
-    onOpenAbout: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (!hasStoragePermission) {
-            PermissionCard(
-                onGrantClick = onRequestPermission,
-                onPickFileClick = onPickFile,
-            )
-        } else if (isPartialAccess) {
-            PartialAccessBanner(onGrantFullClick = onRequestPermission)
-        }
-
-        TabAndFolderHeader(
-            activeTab = uiState.activeTab,
-            folders = uiState.folders,
-            selectedFolderPath = uiState.selectedFolderPath,
-            totalVideos = uiState.videos.size,
-            onSelectTab = onSelectTab,
-            onSelectFolder = onSelectFolder,
-        )
-
-        if (uiState.isScanning && uiState.videos.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = ZakievColors.Accent)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Analyse des vidéos locales...",
-                        color = ZakievColors.TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        } else if (uiState.activeTab == LibraryTab.FOLDERS) {
-            FolderGrid(
-                folders = uiState.folders,
-                metadataMap = uiState.metadataMap,
-                thumbnailCache = thumbnailCache,
-                remoteImageCache = remoteImageCache,
-                onOpenFolder = { onSelectFolder(it.path) },
-                onPickFile = onPickFile,
-                onOpenExternalUrl = onOpenExternalUrl,
-                onOpenAbout = onOpenAbout,
-            )
-        } else {
-            val filtered = uiState.filteredVideos
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                if (uiState.continueWatching.isNotEmpty() &&
-                    uiState.selectedFolderPath == null &&
-                    uiState.searchQuery.isBlank()
-                ) {
-                    item(key = "continue_watching_section") {
-                        ContinueWatchingSection(
-                            records = uiState.continueWatching,
-                            metadataMap = uiState.metadataMap,
-                            thumbnailCache = thumbnailCache,
-                            remoteImageCache = remoteImageCache,
-                            onOpenRecord = onOpenRecord,
-                            onRemoveRecord = onRemoveRecord,
-                        )
-                    }
-                }
-
-                if (filtered.isEmpty()) {
-                    item(key = "empty_videos") {
-                        EmptyVideosState(
-                            hasPermission = hasStoragePermission,
-                            hasSearch = uiState.searchQuery.isNotBlank(),
-                            onPickFile = onPickFile,
-                        )
-                    }
-                } else {
-                    item(key = "videos_section_title") {
-                        val title = uiState.selectedFolderPath?.let { path ->
-                            uiState.folders.firstOrNull { it.path == path }?.name ?: "Dossier"
-                        } ?: "Toutes les vidéos"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = title,
-                                color = ZakievColors.TextPrimary,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = "${filtered.size} fichier${if (filtered.size > 1) "s" else ""}",
-                                color = ZakievColors.TextSecondary,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-
-                    items(filtered, key = { it.id }) { video ->
-                        val record = uiState.historyMap[video.mediaKey]
-                        val meta = uiState.metadataMap[video.mediaKey]
-                        LaunchedEffect(video.mediaKey) {
-                            if (meta == null) {
-                                onPrefetchVideoMeta(video, false)
-                            }
-                        }
-                        VideoListRow(
-                            video = video,
-                            record = record,
-                            metadata = meta,
-                            thumbnailCache = thumbnailCache,
-                            remoteImageCache = remoteImageCache,
-                            onClick = { onOpenVideo(video) },
-                            onInfoClick = { onInspectVideo(video) },
-                        )
-                    }
-                }
-
-                item(key = "local_attribution_footer") {
-                    ProjectAttributionFooter(
-                        onOpenUrl = onOpenExternalUrl,
-                        onOpenAbout = onOpenAbout,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun LibraryTopBar(
     showSearch: Boolean,
     searchQuery: String,
-    isServerConnected: Boolean,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
-    onOpenServerDialog: () -> Unit,
-    onPickFile: () -> Unit,
-    onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Column(
@@ -1138,26 +2348,10 @@ private fun LibraryTopBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onOpenServerDialog) {
-                Box {
-                    Icon(
-                        imageVector = Icons.Rounded.Computer,
-                        contentDescription = "Zakiev Bridge",
-                        tint = if (isServerConnected) ZakievColors.BridgeGreen else ZakievColors.TextPrimary,
-                    )
-                }
-            }
             IconButton(onClick = onToggleSearch) {
                 Icon(
                     imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
                     contentDescription = "Rechercher",
-                    tint = ZakievColors.TextPrimary,
-                )
-            }
-            IconButton(onClick = onRefresh) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Actualiser",
                     tint = ZakievColors.TextPrimary,
                 )
             }
@@ -1167,31 +2361,6 @@ private fun LibraryTopBar(
                     contentDescription = "Paramètres",
                     tint = ZakievColors.TextPrimary,
                 )
-            }
-            Surface(
-                color = ZakievColors.SurfaceElevated,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onPickFile),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = ZakievColors.Accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Ouvrir",
-                        color = ZakievColors.TextPrimary,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                }
             }
         }
 
@@ -1221,24 +2390,27 @@ private fun LibraryTopBar(
 @Composable
 private fun TabAndFolderHeader(
     activeTab: LibraryTab,
+    localFilter: LocalFilter,
     folders: List<VideoFolder>,
     selectedFolderPath: String?,
-    totalVideos: Int,
+    totalEntries: Int,
     onSelectTab: (LibraryTab) -> Unit,
+    onSetLocalFilter: (LocalFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "tab_videos") {
+        item(key = "tab_all") {
             FilterChip(
-                selected = activeTab == LibraryTab.VIDEOS && selectedFolderPath == null,
+                selected = activeTab == LibraryTab.VIDEOS && selectedFolderPath == null && localFilter == LocalFilter.ALL,
                 onClick = {
                     onSelectTab(LibraryTab.VIDEOS)
                     onSelectFolder(null)
+                    onSetLocalFilter(LocalFilter.ALL)
                 },
-                label = { Text("Toutes ($totalVideos)") },
+                label = { Text("Tout ($totalEntries)") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.VideoLibrary,
@@ -1246,6 +2418,22 @@ private fun TabAndFolderHeader(
                         modifier = Modifier.size(16.dp),
                     )
                 },
+                colors = chipColors(),
+            )
+        }
+        item(key = "tab_movies") {
+            FilterChip(
+                selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.MOVIES,
+                onClick = { onSetLocalFilter(LocalFilter.MOVIES) },
+                label = { Text("Films") },
+                colors = chipColors(),
+            )
+        }
+        item(key = "tab_series") {
+            FilterChip(
+                selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.SERIES,
+                onClick = { onSetLocalFilter(LocalFilter.SERIES) },
+                label = { Text("Séries") },
                 colors = chipColors(),
             )
         }
@@ -1294,15 +2482,14 @@ private fun ContinueWatchingSection(
     onOpenRecord: (PlaybackRecord) -> Unit,
     onRemoveRecord: (String) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)) {
+    Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
         Text(
             text = "Reprendre la lecture",
             color = ZakievColors.TextPrimary,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(records, key = { it.mediaKey }) { record ->
@@ -1391,21 +2578,11 @@ private fun ContinueWatchingCard(
                     .background(Color(0xB8000000))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color(0x55FFFFFF)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(record.progressFraction)
-                        .height(3.dp)
-                        .background(ZakievColors.Accent),
-                )
-            }
         }
+        ThumbnailWatchProgressBar(
+            positionMs = record.positionMs,
+            durationMs = record.durationMs,
+        )
         Text(
             text = metadata?.playerDisplayTitle ?: record.title,
             color = ZakievColors.TextPrimary,
@@ -1414,129 +2591,6 @@ private fun ContinueWatchingCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
         )
-    }
-}
-
-@Composable
-private fun VideoListRow(
-    video: VideoItem,
-    record: PlaybackRecord?,
-    metadata: MediaMetadata?,
-    thumbnailCache: VideoThumbnailCache,
-    remoteImageCache: RemoteImageCache,
-    onClick: () -> Unit,
-    onInfoClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(136.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(ZakievColors.SurfaceElevated),
-        ) {
-            SmartMediaImage(
-                remoteUrl = metadata?.preferredCardImageUrl,
-                localCacheKey = video.mediaKey,
-                localUri = video.uri,
-                localFilePath = video.filePath,
-                durationMs = video.durationMs,
-                remoteImageCache = remoteImageCache,
-                thumbnailCache = thumbnailCache,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Text(
-                text = video.extension,
-                color = Color.White,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xB8000000))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-            )
-            if (video.durationMs > 0L) {
-                Text(
-                    text = TimeFormatter.formatDuration(video.durationMs),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xCC000000))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            }
-            if (record != null && record.progressFraction > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color(0x44FFFFFF)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(record.progressFraction)
-                            .height(3.dp)
-                            .background(ZakievColors.Accent),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = metadata?.playerDisplayTitle ?: video.title,
-                color = ZakievColors.TextPrimary,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            val metaParts = buildList {
-                metadata?.year?.let { add(it) }
-                metadata?.formattedRating?.let { add("★ $it") }
-                video.resolutionLabel?.let { add(it) }
-                add(TimeFormatter.formatFileSize(video.sizeBytes))
-            }
-            Text(
-                text = metaParts.joinToString(" • "),
-                color = ZakievColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (record != null && ResumePolicy.shouldResume(record.positionMs, record.durationMs)) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "Reprise à ${TimeFormatter.formatDuration(record.positionMs)}",
-                    color = ZakievColors.Accent,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-
-        IconButton(onClick = onInfoClick) {
-            Icon(
-                imageVector = Icons.Outlined.Info,
-                contentDescription = "Fiche TMDB",
-                tint = if (metadata != null) ZakievColors.TextSecondary else ZakievColors.TextMuted,
-                modifier = Modifier.size(20.dp),
-            )
-        }
     }
 }
 
@@ -1773,10 +2827,13 @@ private fun VideoDetailsModalSheet(
 
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val playLabel = if (record != null && ResumePolicy.shouldResume(record.positionMs, record.durationMs)) {
-                    "Reprendre à ${TimeFormatter.formatDuration(record.positionMs)}"
-                } else {
-                    "Lire maintenant"
+                val playLabel = when {
+                    record != null && ResumePolicy.shouldResume(record.positionMs, record.durationMs) ->
+                        "Reprendre à ${TimeFormatter.formatDuration(record.positionMs)}"
+                    record != null && ResumePolicy.isCompleted(record.positionMs, record.durationMs) ->
+                        "Regarder à nouveau"
+                    else ->
+                        "Lire maintenant"
                 }
                 Button(
                     onClick = onPlay,
@@ -1873,7 +2930,9 @@ private fun PartialAccessBanner(onGrantFullClick: () -> Unit) {
 private fun EmptyVideosState(
     hasPermission: Boolean,
     hasSearch: Boolean,
+    hiddenByDurationCount: Int = 0,
     onPickFile: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -1887,6 +2946,7 @@ private fun EmptyVideosState(
             text = when {
                 hasSearch -> "Aucune vidéo ne correspond à ta recherche."
                 !hasPermission -> "Aucun fichier affiché pour le moment."
+                hiddenByDurationCount > 0 -> "$hiddenByDurationCount vidéo(s) masquée(s) par le filtre de durée."
                 else -> "Aucune vidéo locale détectée."
             },
             color = ZakievColors.TextPrimary,
@@ -1894,22 +2954,60 @@ private fun EmptyVideosState(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Tu peux ouvrir un fichier MP4 ou MKV depuis ton téléphone, ou connecter ton PC via Zakiev Bridge.",
+            text = if (hiddenByDurationCount > 0 && !hasSearch) {
+                "Ajuste ou désactive le filtre de durée dans les Paramètres (⚙️), ou ouvre directement un fichier."
+            } else {
+                "Tu peux ouvrir un fichier MP4 ou MKV depuis ton téléphone, ou connecter ton PC via Zakiev Bridge."
+            },
             color = ZakievColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onPickFile, colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent)) {
-            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Ouvrir un fichier vidéo")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (hiddenByDurationCount > 0 && onOpenSettings != null) {
+                OutlinedButton(onClick = onOpenSettings) {
+                    Text("Régler le filtre", color = ZakievColors.TextPrimary)
+                }
+            }
+            Button(onClick = onPickFile, colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent)) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Ouvrir un fichier")
+            }
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerBarHost(
+    playerStateFlow: StateFlow<PlayerUiState>,
+    playerProgressFlow: StateFlow<PlaybackProgress>,
+    metadataMap: Map<String, MediaMetadata>,
+    thumbnailCache: VideoThumbnailCache,
+    remoteImageCache: RemoteImageCache,
+    onClick: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val playerState by playerStateFlow.collectAsStateWithLifecycle()
+    AnimatedVisibility(visible = playerState.hasMedia) {
+        MiniPlayerBar(
+            playerState = playerState,
+            playerProgressFlow = playerProgressFlow,
+            metadata = metadataMap[playerState.mediaKey],
+            thumbnailCache = thumbnailCache,
+            remoteImageCache = remoteImageCache,
+            onClick = onClick,
+            onTogglePlayPause = onTogglePlayPause,
+            onClose = onClose,
+        )
     }
 }
 
 @Composable
 private fun MiniPlayerBar(
     playerState: PlayerUiState,
+    playerProgressFlow: StateFlow<PlaybackProgress>,
     metadata: MediaMetadata?,
     thumbnailCache: VideoThumbnailCache,
     remoteImageCache: RemoteImageCache,
@@ -1925,9 +3023,10 @@ private fun MiniPlayerBar(
             .navigationBarsPadding()
             .clickable(onClick = onClick),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(ZakievColors.Divider)) {
-            Box(modifier = Modifier.fillMaxWidth(playerState.progressFraction).height(2.dp).background(ZakievColors.Accent))
-        }
+        MiniPlayerProgressRail(
+            progressFlow = playerProgressFlow,
+            fallbackDurationMs = playerState.durationMs,
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1959,10 +3058,9 @@ private fun MiniPlayerBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = "${TimeFormatter.formatDuration(playerState.positionMs)} / ${TimeFormatter.formatDuration(playerState.durationMs)}",
-                    color = ZakievColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                MiniPlayerTimeText(
+                    progressFlow = playerProgressFlow,
+                    fallbackDurationMs = playerState.durationMs,
                 )
             }
             IconButton(onClick = onTogglePlayPause) {
@@ -1977,4 +3075,31 @@ private fun MiniPlayerBar(
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressRail(
+    progressFlow: StateFlow<PlaybackProgress>,
+    fallbackDurationMs: Long,
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val duration = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+    val fraction = if (duration > 0L) (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(ZakievColors.Divider)) {
+        Box(modifier = Modifier.fillMaxWidth(fraction).height(2.dp).background(ZakievColors.Accent))
+    }
+}
+
+@Composable
+private fun MiniPlayerTimeText(
+    progressFlow: StateFlow<PlaybackProgress>,
+    fallbackDurationMs: Long,
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val duration = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+    Text(
+        text = "${TimeFormatter.formatDuration(progress.positionMs)} / ${TimeFormatter.formatDuration(duration)}",
+        color = ZakievColors.TextSecondary,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }

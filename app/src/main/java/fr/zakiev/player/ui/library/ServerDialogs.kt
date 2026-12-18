@@ -1,6 +1,5 @@
 package fr.zakiev.player.ui.library
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Computer
@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UsbOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -43,12 +44,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -78,8 +83,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.data.AppUpdateInfo
+import fr.zakiev.player.data.DurationFilterConfig
+import fr.zakiev.player.data.DurationFilterSteps
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
+import kotlin.math.roundToInt
 import fr.zakiev.player.model.DiscoveredServer
 import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.RemoteMediaItem
@@ -89,7 +97,7 @@ import fr.zakiev.player.ui.theme.ZakievColors
 import fr.zakiev.player.util.TimeFormatter
 
 /**
- * Icon 3A (Hi-Fi Monolithe Noir) miniature badge rendered cleanly in Canvas.
+ * Icon 3A (Hi-Fi Monolithe Noir) miniature badge rendered cleanly with cached Brush/Stroke/Path.
  */
 @Composable
 fun ZakievBrandBadge(
@@ -98,53 +106,56 @@ fun ZakievBrandBadge(
     modifier: Modifier = Modifier,
 ) {
     val ledColor = if (isBridge) ZakievColors.BridgeGreen else ZakievColors.Accent
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val corner = CornerRadius(w * 0.24f, h * 0.24f)
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val w = this.size.width
+                val h = this.size.height
+                val corner = CornerRadius(w * 0.24f, h * 0.24f)
+                val bgBrush = Brush.verticalGradient(
+                    listOf(Color(0xFF1B1D23), Color(0xFF121418), Color(0xFF0B0C0F))
+                )
+                val borderStroke = Stroke(width = w * 0.035f)
+                val ledCenter = Offset(w * 0.79f, h * 0.21f)
+                val ledHaloColor = ledColor.copy(alpha = 0.28f)
+                val diagPath = Path().apply {
+                    moveTo(w * 0.65f, h * 0.29f)
+                    lineTo(w * 0.77f, h * 0.29f)
+                    lineTo(w * 0.35f, h * 0.71f)
+                    lineTo(w * 0.23f, h * 0.71f)
+                    close()
+                }
+                val barCorner = CornerRadius(w * 0.03f, h * 0.03f)
+                val topBarTopLeft = Offset(w * 0.23f, h * 0.255f)
+                val bottomBarTopLeft = Offset(w * 0.23f, h * 0.635f)
+                val barSize = Size(w * 0.54f, h * 0.11f)
 
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                listOf(Color(0xFF1B1D23), Color(0xFF121418), Color(0xFF0B0C0F))
-            ),
-            cornerRadius = corner,
-        )
-        drawRoundRect(
-            color = Color(0xFF2C303A),
-            cornerRadius = corner,
-            style = Stroke(width = w * 0.035f),
-        )
-
-        // Status LED top-right
-        val ledCenter = Offset(w * 0.79f, h * 0.21f)
-        drawCircle(color = ledColor.copy(alpha = 0.28f), radius = w * 0.11f, center = ledCenter)
-        drawCircle(color = ledColor, radius = w * 0.055f, center = ledCenter)
-
-        // Vermilion diagonal
-        val diagPath = Path().apply {
-            moveTo(w * 0.65f, h * 0.29f)
-            lineTo(w * 0.77f, h * 0.29f)
-            lineTo(w * 0.35f, h * 0.71f)
-            lineTo(w * 0.23f, h * 0.71f)
-            close()
-        }
-        drawPath(path = diagPath, color = ZakievColors.Accent)
-
-        // Off-white horizontal Z bars
-        val barCorner = CornerRadius(w * 0.03f, h * 0.03f)
-        drawRoundRect(
-            color = Color(0xFFF3F3EE),
-            topLeft = Offset(w * 0.23f, h * 0.255f),
-            size = Size(w * 0.54f, h * 0.11f),
-            cornerRadius = barCorner,
-        )
-        drawRoundRect(
-            color = Color(0xFFF3F3EE),
-            topLeft = Offset(w * 0.23f, h * 0.635f),
-            size = Size(w * 0.54f, h * 0.11f),
-            cornerRadius = barCorner,
-        )
-    }
+                onDrawBehind {
+                    drawRoundRect(brush = bgBrush, cornerRadius = corner)
+                    drawRoundRect(
+                        color = Color(0xFF2C303A),
+                        cornerRadius = corner,
+                        style = borderStroke,
+                    )
+                    drawCircle(color = ledHaloColor, radius = w * 0.11f, center = ledCenter)
+                    drawCircle(color = ledColor, radius = w * 0.055f, center = ledCenter)
+                    drawPath(path = diagPath, color = ZakievColors.Accent)
+                    drawRoundRect(
+                        color = Color(0xFFF3F3EE),
+                        topLeft = topBarTopLeft,
+                        size = barSize,
+                        cornerRadius = barCorner,
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFF3F3EE),
+                        topLeft = bottomBarTopLeft,
+                        size = barSize,
+                        cornerRadius = barCorner,
+                    )
+                }
+            }
+    )
 }
 
 /**
@@ -431,25 +442,210 @@ fun ServerConnectionDialog(
 }
 
 @Composable
+fun DurationRangeSliderSection(
+    enabled: Boolean,
+    minStepIndex: Int,
+    maxStepIndex: Int,
+    onRangeChange: (minIdx: Int, maxIdx: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val previewCfg = DurationFilterConfig(
+        enabled = enabled,
+        minStepIndex = minStepIndex,
+        maxStepIndex = maxStepIndex,
+    )
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                color = ZakievColors.SurfaceElevated,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    if (enabled) ZakievColors.Accent.copy(alpha = 0.55f) else ZakievColors.Divider,
+                    RoundedCornerShape(8.dp),
+                ),
+            ) {
+                Text(
+                    text = "Min : ${previewCfg.minLabel}",
+                    color = if (enabled) Color.White else ZakievColors.TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+            Text("—", color = ZakievColors.TextMuted, fontSize = 12.sp)
+            Surface(
+                color = ZakievColors.SurfaceElevated,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(
+                    1.dp,
+                    if (enabled) ZakievColors.Accent.copy(alpha = 0.55f) else ZakievColors.Divider,
+                    RoundedCornerShape(8.dp),
+                ),
+            ) {
+                Text(
+                    text = "Max : ${previewCfg.maxLabel}",
+                    color = if (enabled) Color.White else ZakievColors.TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        RangeSlider(
+            value = minStepIndex.toFloat()..maxStepIndex.toFloat(),
+            onValueChange = { range ->
+                val rawMin = range.start.roundToInt()
+                val rawMax = range.endInclusive.roundToInt()
+                val (safeMin, safeMax) = DurationFilterSteps.clampRange(rawMin, rawMax)
+                onRangeChange(safeMin, safeMax)
+            },
+            valueRange = 0f..DurationFilterSteps.lastIndex.toFloat(),
+            steps = (DurationFilterSteps.lastIndex - 1).coerceAtLeast(0),
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = ZakievColors.Accent,
+                activeTrackColor = ZakievColors.Accent,
+                inactiveTrackColor = ZakievColors.SurfaceHighlight,
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Text(
+            text = previewCfg.summaryText(),
+            color = ZakievColors.TextSecondary,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+        )
+    }
+}
+
+@Composable
+fun DurationFilterOnboardingDialog(
+    initialConfig: DurationFilterConfig,
+    onApplyFilter: (minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onDisableFilter: (minStepIndex: Int, maxStepIndex: Int) -> Unit,
+) {
+    var minIdx by remember(initialConfig) { mutableStateOf(initialConfig.minStepIndex) }
+    var maxIdx by remember(initialConfig) { mutableStateOf(initialConfig.maxStepIndex) }
+
+    AlertDialog(
+        onDismissRequest = { onApplyFilter(minIdx, maxIdx) },
+        containerColor = ZakievColors.Surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ZakievBrandBadge(isBridge = false, size = 30.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Filtrer la durée des vidéos ?",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Tu peux exclure automatiquement les vidéos trop courtes (TikTok, captures d'écran, clips WhatsApp…) ou trop longues dans l'onglet Téléphone :",
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                DurationRangeSliderSection(
+                    enabled = true,
+                    minStepIndex = minIdx,
+                    maxStepIndex = maxIdx,
+                    onRangeChange = { newMin, newMax ->
+                        minIdx = newMin
+                        maxIdx = newMax
+                    },
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                Button(
+                    onClick = { onApplyFilter(minIdx, maxIdx) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Appliquer ce filtre", fontWeight = FontWeight.SemiBold)
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = { onDisableFilter(minIdx, maxIdx) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Désactiver la fonctionnalité (tout afficher)",
+                        color = ZakievColors.TextPrimary,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Surface(
+                    color = ZakievColors.SurfaceElevated,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp)),
+                ) {
+                    Text(
+                        text = "Rappel : tu pourras modifier ces durées ou activer/désactiver cette option à tout moment dans les Paramètres (⚙️).",
+                        color = ZakievColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+@Composable
 fun AppSettingsDialog(
     customTmdbKey: String,
     hasBuiltInTmdbKey: Boolean,
     cachedTmdbCount: Int,
+    durationFilter: DurationFilterConfig,
+    totalLocalVideos: Int,
+    hiddenByDurationCount: Int,
     officialGithubRepo: String,
+    officialReleasesUrl: String,
     updateInfo: AppUpdateInfo?,
     isCheckingUpdate: Boolean,
-    updateDownloadProgress: Float?,
-    updateDownloadError: String?,
     onDismiss: () -> Unit,
-    onSaveCustomTmdbKey: (tmdbKey: String) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
     onCheckUpdate: () -> Unit,
-    onInstallUpdate: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     var keyInput by remember(customTmdbKey) { mutableStateOf(customTmdbKey) }
     var showKey by remember { mutableStateOf(false) }
+    var filterEnabled by remember(durationFilter) { mutableStateOf(durationFilter.enabled) }
+    var minStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.minStepIndex) }
+    var maxStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.maxStepIndex) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -457,6 +653,70 @@ fun AppSettingsDialog(
         title = { Text("Paramètres", color = Color.White) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                // Duration filter section (min/max slider + disable toggle underneath)
+                Text(
+                    text = "Filtre de durée (vidéos du téléphone)",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                if (totalLocalVideos > 0 && filterEnabled && hiddenByDurationCount > 0) {
+                    Text(
+                        text = "${totalLocalVideos - hiddenByDurationCount} / $totalLocalVideos affichées ($hiddenByDurationCount masquées)",
+                        color = ZakievColors.Accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                DurationRangeSliderSection(
+                    enabled = filterEnabled,
+                    minStepIndex = minStepIdx,
+                    maxStepIndex = maxStepIdx,
+                    onRangeChange = { newMin, newMax ->
+                        minStepIdx = newMin
+                        maxStepIdx = newMax
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ZakievColors.SurfaceElevated)
+                        .clickable { filterEnabled = !filterEnabled }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (filterEnabled) "Filtre de durée activé" else "Filtre de durée désactivé",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (filterEnabled) "Désactiver pour afficher toutes les vidéos" else "Activer pour masquer les vidéos hors plage",
+                            color = ZakievColors.TextSecondary,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Switch(
+                        checked = filterEnabled,
+                        onCheckedChange = { filterEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ZakievColors.Accent,
+                        ),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
                 Text(
                     text = "Métadonnées TMDB ($cachedTmdbCount fiches en cache)",
                     color = Color.White,
@@ -519,7 +779,7 @@ fun AppSettingsDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Source officielle vérifiée : $officialGithubRepo (SHA-256 + signature APK, aucun token).",
+                    text = "Vérification sur $officialGithubRepo (aucun token) — ouvre GitHub dans ton navigateur pour télécharger les nouvelles versions.",
                     color = ZakievColors.TextSecondary,
                     fontSize = 11.5.sp,
                 )
@@ -555,33 +815,30 @@ fun AppSettingsDialog(
                         color = if (updateInfo.hasUpdate) Color(0xFF4ADE80) else ZakievColors.TextSecondary,
                         fontSize = 12.sp,
                     )
-                    if (updateInfo.hasUpdate && updateInfo.apkDownloadUrl != null) {
+                    if (updateInfo.hasUpdate) {
                         Spacer(Modifier.height(6.dp))
-                        if (updateDownloadProgress != null) {
-                            LinearProgressIndicator(
-                                progress = { updateDownloadProgress },
-                                color = ZakievColors.Accent,
-                                modifier = Modifier.fillMaxWidth(),
+                        Button(
+                            onClick = { onOpenUrl(updateInfo.releasePageUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Ouvrir GitHub (${updateInfo.latestVersion})")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
                             )
-                        } else {
-                            Button(
-                                onClick = onInstallUpdate,
-                                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Télécharger et installer ${updateInfo.latestVersion}")
-                            }
                         }
                     }
-                }
-
-                if (!updateDownloadError.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = updateDownloadError,
-                        color = Color(0xFFFF6B78),
-                        fontSize = 12.sp,
-                    )
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { onOpenUrl(officialReleasesUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Voir les versions sur GitHub", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -630,7 +887,7 @@ fun AppSettingsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSaveCustomTmdbKey(keyInput) },
+                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx) },
                 colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
             ) {
                 Text("Enregistrer")
@@ -896,12 +1153,18 @@ fun RemoteVideoDetailsModalSheet(
             Spacer(Modifier.height(14.dp))
 
             if (item.isAvailable) {
-                val resumePos = localRecord?.takeIf { ResumePolicy.shouldResume(it.positionMs, it.durationMs) }?.positionMs
-                    ?: item.progressPositionMs.takeIf { ResumePolicy.shouldResume(it, item.progressDurationMs) }
-                val playLabel = if (resumePos != null && resumePos > 0L) {
-                    "Reprendre à ${TimeFormatter.formatDuration(resumePos)}"
+                val (watchPos, watchDur) = if (localRecord != null && localRecord.durationMs > 0L) {
+                    localRecord.positionMs to localRecord.durationMs
                 } else {
-                    "Lire depuis Zakiev Bridge"
+                    item.progressPositionMs to item.progressDurationMs
+                }
+                val playLabel = when {
+                    ResumePolicy.shouldResume(watchPos, watchDur) ->
+                        "Reprendre à ${TimeFormatter.formatDuration(watchPos)}"
+                    ResumePolicy.isCompleted(watchPos, watchDur) ->
+                        "Regarder à nouveau"
+                    else ->
+                        "Lire depuis Zakiev Bridge"
                 }
                 Button(
                     onClick = onPlay,

@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -43,6 +44,15 @@ class PlaybackService : Service() {
     private var lastNotifiedPlaying: Boolean? = null
     private var lastNotifiedTitle: String? = null
     private var lastNotifiedDuration: Long = -1L
+    private var lastMetaKey: String? = null
+    private var lastMetaTitle: String? = null
+    private var lastMetaDuration: Long = -1L
+    private var lastMetaArtwork: Bitmap? = null
+    private var lastSessionPlaybackState: Int = -1
+    private var lastSessionSpeed: Float = -1f
+    private var lastSessionMediaKey: String? = null
+    private var lastSessionPosSyncMs: Long = -1L
+    private var lastSessionSyncElapsedMs: Long = 0L
     private var isForegroundStarted: Boolean = false
 
     private val app: ZakievApp
@@ -100,6 +110,9 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        currentArtwork = null
+        lastArtworkKey = null
+        lastMetaArtwork = null
         releaseWakeLock()
         serviceScope.cancel()
         mediaSession.isActive = false
@@ -179,6 +192,10 @@ class PlaybackService : Service() {
             app.playerController.state.collectLatest { state ->
                 if (!state.hasMedia) {
                     updateWakeLock(false)
+                    currentArtwork = null
+                    lastArtworkKey = null
+                    lastMetaKey = null
+                    lastMetaArtwork = null
                     if (isForegroundStarted) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         isForegroundStarted = false
@@ -258,42 +275,86 @@ class PlaybackService : Service() {
             state.isEnded -> PlaybackStateCompat.STATE_STOPPED
             else -> PlaybackStateCompat.STATE_PAUSED
         }
+        val speed = if (state.isPlaying) state.effectiveSpeed else 0f
+        val posMs = app.playerController.progress.value.positionMs
+        val nowElapsed = SystemClock.elapsedRealtime()
 
-        val actions = PlaybackStateCompat.ACTION_PLAY or
-            PlaybackStateCompat.ACTION_PAUSE or
-            PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_SEEK_TO or
-            PlaybackStateCompat.ACTION_REWIND or
-            PlaybackStateCompat.ACTION_FAST_FORWARD or
-            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackStateCompat.ACTION_STOP
+        // Android interpolates playback position from (position, speed, updateTime),
+        // so only push PlaybackState on state/speed/media/seek changes or periodic 15s resync.
+        val posJumped = lastSessionPosSyncMs < 0L || kotlin.math.abs(posMs - lastSessionPosSyncMs) > 2500L
+        val shouldPushPlaybackState = playbackState != lastSessionPlaybackState ||
+            speed != lastSessionSpeed ||
+            state.mediaKey != lastSessionMediaKey ||
+            posJumped ||
+            (nowElapsed - lastSessionSyncElapsedMs >= 15_000L)
 
-        mediaSession.setPlaybackState(
-            PlaybackStateCompat.Builder()
-                .setActions(actions)
-                .setState(playbackState, state.positionMs, if (state.isPlaying) state.effectiveSpeed else 0f)
-                .build()
-        )
+        if (shouldPushPlaybackState) {
+            lastSessionPlaybackState = playbackState
+            lastSessionSpeed = speed
+            lastSessionMediaKey = state.mediaKey
+            lastSessionPosSyncMs = posMs
+            lastSessionSyncElapsedMs = nowElapsed
+
+            val actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_REWIND or
+                PlaybackStateCompat.ACTION_FAST_FORWARD or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_STOP
+
+            mediaSession.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(actions)
+                    .setState(playbackState, posMs, speed)
+                    .build()
+            )
+        }
 
         val displayTitle = app.tmdbRepository.getCached(state.mediaKey)?.playerDisplayTitle
             ?: state.title.ifBlank { getString(R.string.app_name) }
+        val safeDuration = state.durationMs.coerceAtLeast(0L)
 
-        val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, getString(R.string.app_name))
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
-        currentArtwork?.let {
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+        // Only serialize & send MediaMetadataCompat (with Bitmap artwork) over Binder when metadata actually changes!
+        val metadataChanged = state.mediaKey != lastMetaKey ||
+            displayTitle != lastMetaTitle ||
+            safeDuration != lastMetaDuration ||
+            currentArtwork !== lastMetaArtwork
+
+        if (metadataChanged) {
+            lastMetaKey = state.mediaKey
+            lastMetaTitle = displayTitle
+            lastMetaDuration = safeDuration
+            lastMetaArtwork = currentArtwork
+
+            val metadataBuilder = MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, getString(R.string.app_name))
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, safeDuration)
+            currentArtwork?.let {
+                metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+            }
+            mediaSession.setMetadata(metadataBuilder.build())
         }
-        mediaSession.setMetadata(metadataBuilder.build())
     }
 
     private fun postForegroundNotification(state: PlayerUiState) {
         val notification = buildNotification(state)
-        if (!isForegroundStarted) {
-            startForegroundCompat(notification)
+        if (state.isPlaying) {
+            if (!isForegroundStarted) {
+                startForegroundCompat(notification)
+            } else {
+                notificationManager.notify(NOTIFICATION_ID, notification)
+            }
         } else {
+            if (!isForegroundStarted) {
+                // Satisfy startForegroundService contract first, then detach cleanly so paused notif is swipeable
+                startForegroundCompat(notification)
+            }
+            stopForeground(STOP_FOREGROUND_DETACH)
+            isForegroundStarted = false
             notificationManager.notify(NOTIFICATION_ID, notification)
         }
     }

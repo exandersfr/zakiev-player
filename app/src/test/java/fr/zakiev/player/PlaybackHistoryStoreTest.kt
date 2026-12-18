@@ -3,6 +3,7 @@ package fr.zakiev.player
 import fr.zakiev.player.data.HistoryCodec
 import fr.zakiev.player.data.PlaybackHistoryStore
 import fr.zakiev.player.data.ResumePolicy
+import fr.zakiev.player.data.WatchStatus
 import fr.zakiev.player.model.PlaybackRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,13 +14,26 @@ import java.io.File
 class PlaybackHistoryStoreTest {
 
     @Test
-    fun resumePolicy_respectsStartAndEndThresholds() {
-        assertFalse(ResumePolicy.shouldResume(positionMs = 3_000L, durationMs = 600_000L))
-        assertTrue(ResumePolicy.shouldResume(positionMs = 45_000L, durationMs = 600_000L))
-        // Within last 15s -> completed, do not resume
-        assertFalse(ResumePolicy.shouldResume(positionMs = 590_000L, durationMs = 600_000L))
-        // Over 96% watched -> completed, do not resume
-        assertFalse(ResumePolicy.shouldResume(positionMs = 970_000L, durationMs = 1_000_000L))
+    fun resumePolicy_respectsMinOf5PercentOr3MinutesAnd95PercentCompleted() {
+        // 40-min episode (2,400,000 ms): 5% = 2 min (120s) < 3 min (180s) -> threshold is 2 min
+        val epDuration = 40 * 60_000L
+        assertFalse(ResumePolicy.shouldResume(positionMs = 90_000L, durationMs = epDuration))
+        assertEquals(WatchStatus.UNWATCHED, ResumePolicy.watchStatus(90_000L, epDuration))
+        assertTrue(ResumePolicy.shouldResume(positionMs = 120_000L, durationMs = epDuration))
+        assertEquals(WatchStatus.IN_PROGRESS, ResumePolicy.watchStatus(120_000L, epDuration))
+
+        // 2-hour movie (7,200,000 ms): 5% = 6 min > 3 min (180s) -> threshold is 3 min (first reached!)
+        val movieDuration = 120 * 60_000L
+        assertFalse(ResumePolicy.shouldResume(positionMs = 179_000L, durationMs = movieDuration))
+        assertTrue(ResumePolicy.shouldResume(positionMs = 180_000L, durationMs = movieDuration))
+        assertEquals(WatchStatus.IN_PROGRESS, ResumePolicy.watchStatus(180_000L, movieDuration))
+
+        // 94.9% -> still IN_PROGRESS; 95.0% -> COMPLETED (green bar, no resume!)
+        assertTrue(ResumePolicy.shouldResume(positionMs = 949_000L, durationMs = 1_000_000L))
+        assertEquals(WatchStatus.IN_PROGRESS, ResumePolicy.watchStatus(949_000L, 1_000_000L))
+        assertFalse(ResumePolicy.shouldResume(positionMs = 950_000L, durationMs = 1_000_000L))
+        assertTrue(ResumePolicy.isCompleted(positionMs = 950_000L, durationMs = 1_000_000L))
+        assertEquals(WatchStatus.COMPLETED, ResumePolicy.watchStatus(950_000L, 1_000_000L))
     }
 
     @Test

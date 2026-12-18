@@ -123,21 +123,25 @@ fun PlayerSeekBar(
                         dragFraction = fraction
                         onScrubMove((fraction * durationMs).toLong())
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                dragFraction = fraction
+                                onScrubMove((fraction * durationMs).toLong())
                                 change.consume()
-                                break
                             }
-                            fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            dragFraction = fraction
-                            onScrubMove((fraction * durationMs).toLong())
-                            change.consume()
+                        } finally {
+                            if (isDragging) {
+                                isDragging = false
+                                onScrubEnd((dragFraction * durationMs).toLong())
+                            }
                         }
-
-                        isDragging = false
-                        onScrubEnd((dragFraction * durationMs).toLong())
                     }
                 },
         ) {

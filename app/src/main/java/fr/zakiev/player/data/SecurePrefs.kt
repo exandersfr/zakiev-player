@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -13,54 +14,79 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Hardware-backed Android Keystore AES-256-GCM wrapper for sensitive SharedPreferences values
  * (Zakiev Bridge PIN, session token, user TMDB API key).
+ * Caches decrypted values & Keystore key handle in memory to avoid repeated Binder/TEE IPC on the UI thread.
  */
 class SecurePrefs(context: Context, prefsName: String) {
 
     private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val keyLock = Any()
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
+    private val valueCache = ConcurrentHashMap<String, String>()
+
+    fun hasKey(key: String): Boolean {
+        val raw = prefs.getString(key, null)
+        return !raw.isNullOrEmpty() && raw.startsWith(PREFIX_ENC)
+    }
 
     fun getString(key: String): String {
-        val raw = prefs.getString(key, null) ?: return ""
-        if (raw.isEmpty()) return ""
-        if (!raw.startsWith(PREFIX_ENC)) {
-            // Never accept legacy plaintext if somehow injected; return empty or migrate safely
+        valueCache[key]?.let { return it }
+        val raw = prefs.getString(key, null)
+        if (raw.isNullOrEmpty() || !raw.startsWith(PREFIX_ENC)) {
+            valueCache[key] = ""
             return ""
         }
-        return decrypt(raw.removePrefix(PREFIX_ENC)).orEmpty()
+        val decrypted = decrypt(raw.removePrefix(PREFIX_ENC)).orEmpty()
+        valueCache[key] = decrypted
+        return decrypted
     }
 
     fun putString(key: String, value: String) {
         if (value.isEmpty()) {
+            valueCache[key] = ""
             prefs.edit().remove(key).apply()
             return
         }
         val encrypted = encrypt(value) ?: return
+        valueCache[key] = value
         prefs.edit().putString(key, PREFIX_ENC + encrypted).apply()
     }
 
     fun remove(key: String) {
+        valueCache.remove(key)
         prefs.edit().remove(key).apply()
     }
 
     fun clear() {
+        valueCache.clear()
         prefs.edit().clear().apply()
     }
 
-    private fun getOrCreateKey(): SecretKey? = runCatching {
-        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+    private fun getOrCreateKey(): SecretKey? {
+        cachedSecretKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedSecretKey?.let { return@synchronized it }
+            runCatching {
+                val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let {
+                    cachedSecretKey = it
+                    return@runCatching it
+                }
 
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        keyGen.generateKey()
-    }.getOrNull()
+                val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+                val spec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                keyGen.init(spec)
+                keyGen.generateKey().also { cachedSecretKey = it }
+            }.getOrNull()
+        }
+    }
 
     private fun encrypt(plainText: String): String? = runCatching {
         val key = getOrCreateKey() ?: return@runCatching null

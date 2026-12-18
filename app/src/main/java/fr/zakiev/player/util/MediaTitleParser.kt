@@ -1,5 +1,8 @@
 package fr.zakiev.player.util
 
+import java.text.Normalizer
+import java.util.Locale
+
 data class ParsedMediaQuery(
     val cleanTitle: String,
     val year: Int? = null,
@@ -11,7 +14,7 @@ data class ParsedMediaQuery(
 
     val episodeCode: String?
         get() = if (season != null && episode != null) {
-            "S%02dE%02d".format(season, episode)
+            "S%02dE%02d".format(Locale.US, season, episode)
         } else {
             null
         }
@@ -28,11 +31,11 @@ object MediaTitleParser {
     // French/English "Episode 05" / "Ep 5" / "Ep.05" / "E05"
     private val REGEX_EP_ONLY = Regex("""(?i)(?:^|[\s._\-\[\(])(?:[ée]pisode|ep\.?|e)[\s._\-]*(\d{1,3})(?:$|[\s._\-\]\)])""")
 
-    // Leading episode number like "03 - Lord Snow"
+    // Leading episode number like "03 - Lord Snow" or "01. Rose"
     private val REGEX_LEADING_NUM = Regex("""^\s*(\d{1,3})\s*[-._]\s+.+""")
 
-    // Season marker in folder name like "Saison 2", "Season 01", "S02"
-    private val REGEX_FOLDER_SEASON = Regex("""(?i)(?:saison|season|s)[\s._\-]*(\d{1,2})(?:$|[\s._\-\]\)])""")
+    // Season marker in folder name like "Saison 2", "Season 01", "S02", "S1"
+    private val REGEX_FOLDER_SEASON = Regex("""(?i)(?:^|[\s._\-\[\(])(?:saison|season|s)[\s._\-]*(\d{1,2})(?:$|[\s._\-\]\)])""")
 
     // Release year 1920..2035
     private val REGEX_YEAR = Regex("""(?<!\d)(19[2-9]\d|20[0-3]\d)(?!\d)""")
@@ -46,14 +49,29 @@ object MediaTitleParser {
     private val REGEX_PUNCT = Regex("""[\(\)\[\]]""")
     private val REGEX_TRAILING_SEP = Regex("""\s+[-–—:]\s*$""")
     private val REGEX_MULTI_SPACE = Regex("""\s{2,}""")
+    private val REGEX_COMBINING_MARKS = Regex("""\p{Mn}+""")
 
     private val GENERIC_FOLDERS = setOf(
         "movies", "films", "film", "video", "videos", "vidéos", "download", "downloads",
-        "téléchargements", "dcim", "camera", "series", "séries", "tv", "anime", "animes",
-        "internal storage", "stockage interne", "0", "emulated",
+        "téléchargements", "dcim", "camera", "series", "séries", "serie", "série", "tv",
+        "tv shows", "anime", "animes", "internal storage", "stockage interne", "0", "emulated", "pc",
     )
 
-    fun parse(fileNameOrTitle: String, folderName: String? = null): ParsedMediaQuery {
+    fun extractParentFolderName(folderPath: String?): String? {
+        if (folderPath.isNullOrBlank()) return null
+        val trimmed = folderPath.trimEnd('/', '\\')
+        val lastSep = trimmed.lastIndexOfAny(charArrayOf('/', '\\'))
+        if (lastSep <= 0) return null
+        val parentPath = trimmed.substring(0, lastSep)
+        val parentName = parentPath.substringAfterLast('/').substringAfterLast('\\').trim()
+        return parentName.takeIf { it.isNotBlank() && it.lowercase(Locale.ROOT) !in GENERIC_FOLDERS }
+    }
+
+    fun parse(
+        fileNameOrTitle: String,
+        folderName: String? = null,
+        parentFolderName: String? = null,
+    ): ParsedMediaQuery {
         val raw = stripPairedDelimiters(
             stripPairedDelimiters(UriMetaResolver.stripExtension(fileNameOrTitle), '[', ']'),
             '{',
@@ -66,7 +84,7 @@ object MediaTitleParser {
             val season = seMatch.groupValues[1].toIntOrNull()
             val episode = seMatch.groupValues[2].toIntOrNull()
             val titlePart = raw.substring(0, seMatch.range.first)
-            val (title, year) = extractCleanTitleAndYear(titlePart, folderName)
+            val (title, year) = extractCleanTitleAndYear(titlePart, folderName, parentFolderName)
             return ParsedMediaQuery(
                 cleanTitle = title,
                 year = year,
@@ -80,7 +98,7 @@ object MediaTitleParser {
             val season = xMatch.groupValues[1].toIntOrNull()
             val episode = xMatch.groupValues[2].toIntOrNull()
             val titlePart = raw.substring(0, xMatch.range.first)
-            val (title, year) = extractCleanTitleAndYear(titlePart, folderName)
+            val (title, year) = extractCleanTitleAndYear(titlePart, folderName, parentFolderName)
             return ParsedMediaQuery(
                 cleanTitle = title,
                 year = year,
@@ -93,9 +111,9 @@ object MediaTitleParser {
         val epOnlyMatch = REGEX_EP_ONLY.find(raw)
         if (epOnlyMatch != null) {
             val episode = epOnlyMatch.groupValues[1].toIntOrNull()
-            val folderSeason = folderName?.let { REGEX_FOLDER_SEASON.find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
+            val folderSeason = findFolderSeason(folderName) ?: findFolderSeason(parentFolderName) ?: 1
             val titlePart = raw.substring(0, epOnlyMatch.range.first)
-            val (title, year) = extractCleanTitleAndYear(titlePart, folderName)
+            val (title, year) = extractCleanTitleAndYear(titlePart, folderName, parentFolderName)
             return ParsedMediaQuery(
                 cleanTitle = title,
                 year = year,
@@ -105,44 +123,144 @@ object MediaTitleParser {
         }
 
         val leadingNumMatch = REGEX_LEADING_NUM.find(raw)
-        if (leadingNumMatch != null && !folderName.isNullOrBlank() && folderName.lowercase() !in GENERIC_FOLDERS) {
-            val episode = leadingNumMatch.groupValues[1].toIntOrNull()
-            val folderSeason = REGEX_FOLDER_SEASON.find(folderName)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-            val (title, year) = extractCleanTitleAndYear("", folderName)
-            if (title.isNotBlank()) {
+        if (leadingNumMatch != null) {
+            val folderSeason = findFolderSeason(folderName)
+            val (title, year) = recoverShowFromFolders(folderName, parentFolderName)
+            if (title.isNotBlank() && (folderSeason != null || (!folderName.isNullOrBlank() && folderName.lowercase(Locale.ROOT) !in GENERIC_FOLDERS))) {
+                val episode = leadingNumMatch.groupValues[1].toIntOrNull()
                 return ParsedMediaQuery(
                     cleanTitle = title,
                     year = year,
-                    season = folderSeason,
+                    season = folderSeason ?: 1,
                     episode = episode,
                 )
             }
         }
 
         // 3. Otherwise treat as movie
-        val (title, year) = extractCleanTitleAndYear(raw, null)
+        val (title, rawYear) = cleanNoise(raw)
+        val year = rawYear ?: recoverYearFromFolders(title, folderName, parentFolderName)
         return ParsedMediaQuery(
             cleanTitle = title.ifBlank { UriMetaResolver.stripExtension(fileNameOrTitle) },
             year = year,
         )
     }
 
-    private fun extractCleanTitleAndYear(primaryRaw: String, fallbackFolder: String?): Pair<String, Int?> {
-        val candidate = primaryRaw.trim()
-        val chosen = if (cleanNoise(candidate).first.length >= 2) {
-            candidate
-        } else if (!fallbackFolder.isNullOrBlank() && fallbackFolder.lowercase() !in GENERIC_FOLDERS) {
-            // Strip "Season 1" / "Saison 2" / "S01" from folder name to recover the show title
-            fallbackFolder.replace(REGEX_FOLDER_SEASON, " ").trim()
-        } else {
-            candidate
+    fun findFolderSeason(folderName: String?): Int? {
+        if (folderName.isNullOrBlank()) return null
+        return REGEX_FOLDER_SEASON.find(folderName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    fun normalizeForMatch(input: String): String {
+        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+        val noAccents = REGEX_COMBINING_MARKS.replace(decomposed, "")
+        val sb = StringBuilder(noAccents.length)
+        var prevSpace = true
+        for (ch in noAccents) {
+            when {
+                ch == '&' -> {
+                    if (!prevSpace) sb.append(' ')
+                    sb.append("and")
+                    prevSpace = false
+                }
+                ch.isLetterOrDigit() -> {
+                    sb.append(ch.lowercaseChar())
+                    prevSpace = false
+                }
+                else -> {
+                    if (!prevSpace) {
+                        sb.append(' ')
+                        prevSpace = true
+                    }
+                }
+            }
         }
-        return cleanNoise(chosen)
+        return sb.toString().trim()
+    }
+
+    fun expandCommonAbbreviations(norm: String): String {
+        val tokens = norm.split(' ').filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return ""
+        return tokens.mapIndexed { idx, tok ->
+            if (idx == 0) {
+                when (tok) {
+                    "dr" -> "doctor"
+                    "mr" -> "mister"
+                    "st" -> "saint"
+                    else -> tok
+                }
+            } else {
+                tok
+            }
+        }.joinToString(" ")
+    }
+
+    fun expandedSearchQueryIfAbbreviated(cleanTitle: String): String? {
+        val trimmed = cleanTitle.trim()
+        val low = trimmed.lowercase(Locale.ROOT)
+        return when {
+            low.startsWith("dr ") && trimmed.length > 3 -> "Doctor ${trimmed.substring(3).trim()}"
+            low.startsWith("dr.") && trimmed.length > 3 -> "Doctor ${trimmed.substring(3).trim()}"
+            else -> null
+        }
+    }
+
+    private fun extractCleanTitleAndYear(
+        primaryRaw: String,
+        folderName: String?,
+        parentFolderName: String?,
+    ): Pair<String, Int?> {
+        val primaryClean = cleanNoise(primaryRaw.trim())
+        if (primaryClean.first.length >= 2) {
+            val year = primaryClean.second
+                ?: recoverYearFromFolders(primaryClean.first, folderName, parentFolderName)
+            return primaryClean.first to year
+        }
+        val fromFolders = recoverShowFromFolders(folderName, parentFolderName)
+        if (fromFolders.first.length >= 2) {
+            return fromFolders
+        }
+        return primaryClean
+    }
+
+    private fun recoverShowFromFolders(
+        folderName: String?,
+        parentFolderName: String?,
+    ): Pair<String, Int?> {
+        for (cand in listOfNotNull(folderName, parentFolderName)) {
+            if (cand.trim().lowercase(Locale.ROOT) in GENERIC_FOLDERS) continue
+            val stripped = cand.replace(REGEX_FOLDER_SEASON, " ").trim()
+            val cleaned = cleanNoise(stripped)
+            if (cleaned.first.length >= 2) {
+                return cleaned
+            }
+        }
+        return "" to null
+    }
+
+    private fun recoverYearFromFolders(
+        cleanTitle: String,
+        folderName: String?,
+        parentFolderName: String?,
+    ): Int? {
+        if (cleanTitle.isBlank()) return null
+        val targetNorm = expandCommonAbbreviations(normalizeForMatch(cleanTitle))
+        for (cand in listOfNotNull(folderName, parentFolderName)) {
+            if (cand.trim().lowercase(Locale.ROOT) in GENERIC_FOLDERS) continue
+            val stripped = cand.replace(REGEX_FOLDER_SEASON, " ").trim()
+            val (ft, fy) = cleanNoise(stripped)
+            if (fy != null) {
+                val fNorm = expandCommonAbbreviations(normalizeForMatch(ft))
+                if (fNorm.isNotBlank() && (fNorm == targetNorm || fNorm.contains(targetNorm) || targetNorm.contains(fNorm))) {
+                    return fy
+                }
+            }
+        }
+        return null
     }
 
     private fun cleanNoise(input: String): Pair<String, Int?> {
         var working = input
-        // Find year first (prefer parenthesized year or year right before quality tags)
         var detectedYear: Int? = null
         val parenYear = REGEX_PAREN_YEAR.find(working)
         if (parenYear != null) {
@@ -154,7 +272,6 @@ object MediaTitleParser {
                 working = working.substring(0, cutoffMatch.range.first)
             }
             val yearMatches = REGEX_YEAR.findAll(working).toList()
-            // Only treat a trailing year as release year if title still has words before it
             val trailingYear = yearMatches.lastOrNull()
             if (trailingYear != null && trailingYear.range.first >= 3) {
                 detectedYear = trailingYear.groupValues[1].toIntOrNull()
@@ -162,7 +279,6 @@ object MediaTitleParser {
             }
         }
 
-        // Run release cutoff again in case tags appeared before parenthesized year
         val cutoffAfter = REGEX_RELEASE_CUTOFF.find(working)
         if (cutoffAfter != null && cutoffAfter.range.first >= 2) {
             working = working.substring(0, cutoffAfter.range.first)

@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.data.DiscoveredSubtitle
 import fr.zakiev.player.util.NetBounds
@@ -32,6 +33,7 @@ import fr.zakiev.player.util.UriMetaResolver
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +46,11 @@ import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
+
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+)
 
 class ZakievPlayerController(
     private val appContext: Context,
@@ -60,10 +67,20 @@ class ZakievPlayerController(
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    // Dedicated high-frequency flow for TimeChanged (~3-4 Hz) so full PlayerScreen / LibraryScreen never recompose on ticks
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
+
     private var libVlc: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
     private var attachedLayout: VLCVideoLayout? = null
+    private var isLayoutAttachedToPlayer: Boolean = false
     private var activePfd: ParcelFileDescriptor? = null
+
+    private var mediaGeneration: Long = 0L
+    private var openJob: Job? = null
+    private var remoteSubsJob: Job? = null
+    private var playlistJob: Job? = null
 
     private var currentUri: Uri? = null
     private var currentFilePath: String? = null
@@ -142,17 +159,28 @@ class ZakievPlayerController(
         _state.update { it.copy(resumedFromMs = null) }
     }
 
+    private val refreshTracksRunnable = Runnable {
+        refreshTracks()
+    }
+
+    private val restoreTracksRunnable = Runnable {
+        restoreSavedTracksIfPresent()
+    }
+
+    private val coalescedTrackUpdateRunnable = Runnable {
+        updateVideoDimensions()
+        refreshTracks()
+    }
+
     private fun ensurePlayerInitialized(): MediaPlayer {
         mediaPlayer?.let { return it }
 
-        // LibVLC options tuned for low-latency startup, hardware decoding, and quasi-instant seeking.
+        // LibVLC options tuned for low-latency startup, hardware decoding, and low CPU/thermal footprint.
         val options = arrayListOf(
             "--file-caching=150",
             "--network-caching=800",
             "--avcodec-hw=any",
             "--avcodec-fast",
-            "--no-drop-late-frames",
-            "--no-skip-frames",
             "--audio-time-stretch",
             "--sub-text-scale=100",
             "--freetype-rel-fontsize=18",
@@ -168,6 +196,12 @@ class ZakievPlayerController(
         }
         libVlc = vlc
         mediaPlayer = player
+        isLayoutAttachedToPlayer = false
+        attachedLayout?.let { layout ->
+            player.attachViews(layout, null, true, false)
+            player.videoScale = _state.value.scaleMode.toVlcScaleType()
+            isLayoutAttachedToPlayer = true
+        }
         return player
     }
 
@@ -196,6 +230,12 @@ class ZakievPlayerController(
                 null
             }
 
+            mediaGeneration += 1L
+            val gen = mediaGeneration
+            openJob?.cancel()
+            remoteSubsJob?.cancel()
+            playlistJob?.cancel()
+
             _state.update {
                 it.copy(
                     hasMedia = true,
@@ -209,10 +249,11 @@ class ZakievPlayerController(
                 )
             }
 
-            ioScope.launch {
+            openJob = ioScope.launch {
                 val streamToken = remoteServerClient.requestStreamToken(item.id)
                 if (streamToken.isNullOrBlank()) {
                     runOnMain {
+                        if (mediaGeneration != gen) return@runOnMain
                         _state.update {
                             it.copy(
                                 isBuffering = false,
@@ -224,6 +265,7 @@ class ZakievPlayerController(
                 }
                 val streamUri = Uri.parse(item.streamUrl(baseUrl, streamToken))
                 runOnMain {
+                    if (mediaGeneration != gen) return@runOnMain
                     openMedia(
                         uri = streamUri,
                         explicitTitle = item.displayTitle,
@@ -235,6 +277,7 @@ class ZakievPlayerController(
                         remoteSubtitleUrls = item.subtitleUrls(baseUrl),
                         remoteItemId = item.id,
                         initialSeekMs = resumeSeekMs,
+                        showResumeBannerOnInitialSeek = resumeSeekMs != null,
                     )
                 }
             }
@@ -256,72 +299,136 @@ class ZakievPlayerController(
         explicitFolderName: String? = null,
         remoteSubtitleUrls: List<Pair<String, String>> = emptyList(),
         remoteItemId: String? = null,
+        showResumeBannerOnInitialSeek: Boolean = false,
     ) {
         runOnMain {
-            val resolvedBase = UriMetaResolver.resolve(appContext, uri, explicitTitle, explicitPath)
-            val resolved = if (!explicitMediaKey.isNullOrBlank()) {
-                resolvedBase.copy(mediaKey = explicitMediaKey)
-            } else {
-                resolvedBase
-            }
-            val isSameActiveMedia = currentMediaKey == resolved.mediaKey &&
+            // Fast-path check if caller already supplied the same active media key
+            val preKey = explicitMediaKey?.takeIf { it.isNotBlank() } ?: explicitPath?.takeIf { it.isNotBlank() }
+            if (preKey != null &&
+                currentMediaKey == preKey &&
                 _state.value.hasMedia &&
                 !_state.value.isEnded &&
                 !startFromBeginning &&
                 initialSeekMs == null
-
-            if (isSameActiveMedia) {
-                if (!_state.value.isPlaying) {
-                    play()
-                }
+            ) {
+                if (!_state.value.isPlaying) play()
                 return@runOnMain
             }
 
-            // Persist previous video's position before switching
-            persistCurrentProgress(force = true)
+            mediaGeneration += 1L
+            val gen = mediaGeneration
+            openJob?.cancel()
+            remoteSubsJob?.cancel()
+            playlistJob?.cancel()
+            mainHandler.removeCallbacks(refreshTracksRunnable)
+            mainHandler.removeCallbacks(restoreTracksRunnable)
+            mainHandler.removeCallbacks(coalescedTrackUpdateRunnable)
 
-            val player = ensurePlayerInitialized()
-            val vlc = libVlc ?: return@runOnMain
+            // Resolve ContentResolver metadata & sibling subtitles off the Main Thread
+            openJob = ioScope.launch {
+                val resolvedBase = UriMetaResolver.resolve(appContext, uri, explicitTitle, explicitPath)
+                val resolved = if (!explicitMediaKey.isNullOrBlank()) {
+                    resolvedBase.copy(mediaKey = explicitMediaKey)
+                } else {
+                    resolvedBase
+                }
+                val siblings = SubtitleFinder.findSiblingSubtitles(resolved.filePath)
 
-            closeActivePfd()
-            player.stop()
-
-            currentUri = resolved.uri
-            currentFilePath = resolved.filePath
-            currentMediaKey = resolved.mediaKey
-            currentTitle = resolved.title
-            currentRemoteItemId = remoteItemId
-
-            val savedRecord = historyStore.getRecord(resolved.mediaKey)
-            pendingResumePositionMs = when {
-                initialSeekMs != null -> initialSeekMs.coerceAtLeast(0L)
-                startFromBeginning -> 0L
-                else -> ResumePolicy.computeResumePosition(savedRecord)
-            }
-            pendingSavedAudioTrackId = savedRecord?.audioTrackId
-            pendingSavedSubtitleTrackId = savedRecord?.subtitleTrackId
-            pendingSavedSubtitleDelayMs = savedRecord?.subtitleDelayMs ?: 0L
-            hasAppliedInitialRestore = false
-            hasAutoSelectedSiblingSub = false
-            externalSubtitleNames.clear()
-            normalSpeed = 1.0f
-
-            // Auto-discover external sibling subtitles (.srt, .ass, .ssa, .vtt) in the same folder
-            discoveredSiblingSubtitles = SubtitleFinder.findSiblingSubtitles(resolved.filePath)
-            discoveredSiblingSubtitles.forEach { externalSubtitleNames += it.displayName }
-
-            val media = createConfiguredMedia(vlc, resolved.uri, resolved.filePath)
-            if (media == null) {
-                _state.update {
-                    it.copy(
-                        hasMedia = false,
-                        errorMessage = "Impossible d'ouvrir ce fichier vidéo.",
+                runOnMain {
+                    if (mediaGeneration != gen) return@runOnMain
+                    openResolvedMediaOnMain(
+                        resolved = resolved,
+                        siblings = siblings,
+                        hintWidth = hintWidth,
+                        hintHeight = hintHeight,
+                        startFromBeginning = startFromBeginning,
+                        initialSeekMs = initialSeekMs,
+                        keepCurrentPlaylist = keepCurrentPlaylist,
+                        explicitPlaylist = explicitPlaylist,
+                        explicitPlaylistIndex = explicitPlaylistIndex,
+                        explicitFolderName = explicitFolderName,
+                        remoteSubtitleUrls = remoteSubtitleUrls,
+                        remoteItemId = remoteItemId,
+                        showResumeBannerOnInitialSeek = showResumeBannerOnInitialSeek,
                     )
                 }
-                return@runOnMain
             }
+        }
+    }
 
-            // Attach discovered sibling subtitles directly onto the Media before playback starts
+    private fun openResolvedMediaOnMain(
+        resolved: fr.zakiev.player.util.ResolvedMediaMeta,
+        siblings: List<DiscoveredSubtitle>,
+        hintWidth: Int,
+        hintHeight: Int,
+        startFromBeginning: Boolean,
+        initialSeekMs: Long?,
+        keepCurrentPlaylist: Boolean,
+        explicitPlaylist: List<PlaylistItem>?,
+        explicitPlaylistIndex: Int,
+        explicitFolderName: String?,
+        remoteSubtitleUrls: List<Pair<String, String>>,
+        remoteItemId: String?,
+        showResumeBannerOnInitialSeek: Boolean,
+    ) {
+        val isSameActiveMedia = currentMediaKey == resolved.mediaKey &&
+            _state.value.hasMedia &&
+            !_state.value.isEnded &&
+            !startFromBeginning &&
+            initialSeekMs == null
+
+        if (isSameActiveMedia) {
+            if (!_state.value.isPlaying) {
+                play()
+            }
+            return
+        }
+
+        // Persist previous video's position before switching
+        persistCurrentProgress(force = true)
+
+        val player = ensurePlayerInitialized()
+        val vlc = libVlc ?: return
+
+        closeActivePfd()
+        player.stop()
+
+        currentUri = resolved.uri
+        currentFilePath = resolved.filePath
+        currentMediaKey = resolved.mediaKey
+        currentTitle = resolved.title
+        currentRemoteItemId = remoteItemId
+
+        val savedRecord = historyStore.getRecord(resolved.mediaKey)
+        pendingResumePositionMs = when {
+            initialSeekMs != null -> initialSeekMs.coerceAtLeast(0L)
+            startFromBeginning -> 0L
+            else -> ResumePolicy.computeResumePosition(savedRecord)
+        }
+        pendingSavedAudioTrackId = savedRecord?.audioTrackId
+        pendingSavedSubtitleTrackId = savedRecord?.subtitleTrackId
+        pendingSavedSubtitleDelayMs = savedRecord?.subtitleDelayMs ?: 0L
+        hasAppliedInitialRestore = false
+        hasAutoSelectedSiblingSub = false
+        externalSubtitleNames.clear()
+        normalSpeed = 1.0f
+
+        discoveredSiblingSubtitles = siblings
+        discoveredSiblingSubtitles.forEach { externalSubtitleNames += it.displayName }
+
+        val media = createConfiguredMedia(vlc, resolved.uri, resolved.filePath)
+        if (media == null) {
+            _state.update {
+                it.copy(
+                    hasMedia = false,
+                    errorMessage = "Impossible d'ouvrir ce fichier vidéo.",
+                )
+            }
+            return
+        }
+
+        // Guarantee native Media release even if addSlave or player.media throws
+        try {
             discoveredSiblingSubtitles.forEachIndexed { index, sub ->
                 val priority = if (index == 0) 4 else 2
                 media.addSlave(
@@ -332,144 +439,154 @@ class ZakievPlayerController(
                     )
                 )
             }
-
             player.media = media
-            media.release()
+        } finally {
+            runCatching { media.release() }
+        }
 
-            player.videoScale = _state.value.scaleMode.toVlcScaleType()
-            player.rate = normalSpeed
-            player.volume = 100
+        player.videoScale = _state.value.scaleMode.toVlcScaleType()
+        player.rate = normalSpeed
+        player.volume = 100
 
-            val hasHintDims = hintWidth > 0 && hintHeight > 0
-            _state.update {
-                it.copy(
-                    hasMedia = true,
-                    mediaKey = resolved.mediaKey,
-                    title = resolved.title,
-                    uriString = resolved.uri.toString(),
-                    filePath = resolved.filePath,
-                    isPlaying = false,
-                    isBuffering = true,
-                    isEnded = false,
-                    positionMs = pendingResumePositionMs,
-                    durationMs = savedRecord?.durationMs ?: 0L,
-                    videoWidth = if (hasHintDims) hintWidth else 16,
-                    videoHeight = if (hasHintDims) hintHeight else 9,
-                    hasKnownVideoDimensions = hasHintDims,
-                    playbackSpeed = normalSpeed,
-                    isTempFastSpeed = false,
-                    audioTracks = emptyList(),
-                    subtitleTracks = emptyList(),
-                    activeAudioTrackId = -1,
-                    activeSubtitleTrackId = -1,
-                    subtitleDelayMs = pendingSavedSubtitleDelayMs,
-                    folderName = explicitFolderName ?: if (keepCurrentPlaylist) it.folderName else "",
-                    playlist = explicitPlaylist ?: if (keepCurrentPlaylist) it.playlist else emptyList(),
-                    currentPlaylistIndex = when {
-                        explicitPlaylist != null -> explicitPlaylistIndex
-                        keepCurrentPlaylist -> it.currentPlaylistIndex
-                        else -> -1
-                    },
-                    resumedFromMs = pendingResumePositionMs.takeIf { pos -> pos > 0L && initialSeekMs == null },
-                    errorMessage = null,
-                )
+        val initialDuration = savedRecord?.durationMs ?: 0L
+        _progress.value = PlaybackProgress(
+            positionMs = pendingResumePositionMs,
+            durationMs = initialDuration,
+        )
+
+        val hasHintDims = hintWidth > 0 && hintHeight > 0
+        _state.update {
+            it.copy(
+                hasMedia = true,
+                mediaKey = resolved.mediaKey,
+                title = resolved.title,
+                uriString = NetBounds.stripQueryAndFragment(resolved.uri.toString()),
+                filePath = resolved.filePath,
+                isPlaying = false,
+                isBuffering = true,
+                isEnded = false,
+                positionMs = pendingResumePositionMs,
+                durationMs = initialDuration,
+                videoWidth = if (hasHintDims) hintWidth else 16,
+                videoHeight = if (hasHintDims) hintHeight else 9,
+                hasKnownVideoDimensions = hasHintDims,
+                playbackSpeed = normalSpeed,
+                isTempFastSpeed = false,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                activeAudioTrackId = -1,
+                activeSubtitleTrackId = -1,
+                subtitleDelayMs = pendingSavedSubtitleDelayMs,
+                folderName = explicitFolderName ?: if (keepCurrentPlaylist) it.folderName else "",
+                playlist = explicitPlaylist ?: if (keepCurrentPlaylist) it.playlist else emptyList(),
+                currentPlaylistIndex = when {
+                    explicitPlaylist != null -> explicitPlaylistIndex
+                    keepCurrentPlaylist -> it.currentPlaylistIndex
+                    else -> -1
+                },
+                resumedFromMs = pendingResumePositionMs.takeIf { pos ->
+                    pos > 0L && (initialSeekMs == null || showResumeBannerOnInitialSeek)
+                },
+                errorMessage = null,
+            )
+        }
+
+        if (pendingResumePositionMs > 0L && (initialSeekMs == null || showResumeBannerOnInitialSeek)) {
+            scheduleResumeBannerClear()
+        }
+
+        if (discoveredSiblingSubtitles.isNotEmpty()) {
+            val count = discoveredSiblingSubtitles.size
+            val label = if (count == 1) {
+                "Sous-titres détectés : ${discoveredSiblingSubtitles.first().displayName}"
+            } else {
+                "$count fichiers de sous-titres détectés"
             }
+            showBanner(label)
+        }
 
-            if (pendingResumePositionMs > 0L && initialSeekMs == null) {
-                scheduleResumeBannerClear()
-            }
+        requestAudioFocus()
+        registerNoisyReceiver()
+        PlaybackService.startOrUpdate(appContext)
+        player.play()
 
-            if (discoveredSiblingSubtitles.isNotEmpty()) {
-                val count = discoveredSiblingSubtitles.size
-                val label = if (count == 1) {
-                    "Sous-titres détectés : ${discoveredSiblingSubtitles.first().displayName}"
-                } else {
-                    "$count fichiers de sous-titres détectés"
-                }
-                showBanner(label)
-            }
-
-            requestAudioFocus()
-            registerNoisyReceiver()
-            PlaybackService.startOrUpdate(appContext)
-            player.play()
-
-            // Fetch remote sibling subtitles from PC server asynchronously if present
-            if (remoteSubtitleUrls.isNotEmpty()) {
-                val activeKeyForSubs = resolved.mediaKey
-                ioScope.launch {
-                    remoteSubtitleUrls.forEachIndexed { idx, (subName, subUrl) ->
-                        val cached = remoteServerClient.downloadRemoteSubtitleToCache(subUrl, subName)
-                        if (cached != null) {
-                            runOnMain {
-                                if (currentMediaKey == activeKeyForSubs) {
-                                    externalSubtitleNames += cached.name
-                                    val shouldSelect = idx == 0 && pendingSavedSubtitleTrackId == null
-                                    mediaPlayer?.addSlave(
-                                        IMedia.Slave.Type.Subtitle,
-                                        Uri.fromFile(cached),
-                                        shouldSelect,
-                                    )
-                                    mainHandler.postDelayed({ refreshTracks() }, 250L)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            val isHttpStream = resolved.uri.scheme.equals("http", ignoreCase = true) ||
-                resolved.uri.scheme.equals("https", ignoreCase = true)
-
-            if (!isHttpStream) {
-                val folderHint = resolved.filePath?.let { File(it).parentFile?.name }
-                tmdbRepository.prefetchAsync(
-                    mediaKey = resolved.mediaKey,
-                    fileNameOrTitle = resolved.filePath?.let { File(it).name } ?: resolved.title,
-                    folderName = folderHint,
-                )
-            }
-
-            if (explicitPlaylist != null) {
-                // Playlist already supplied (e.g. PC server folder/series)
-            } else if (keepCurrentPlaylist) {
-                _state.update { cur ->
-                    val idx = cur.playlist.indexOfFirst {
-                        it.mediaKey == resolved.mediaKey || it.uri == resolved.uri
-                    }
-                    if (idx >= 0) cur.copy(currentPlaylistIndex = idx) else cur
-                }
-            } else if (!isHttpStream) {
-                val targetKey = resolved.mediaKey
-                ioScope.launch {
-                    val resolvedPlaylist = playlistResolver.resolve(
-                        currentMediaKey = resolved.mediaKey,
-                        currentUri = resolved.uri,
-                        currentTitle = resolved.title,
-                        currentFilePath = resolved.filePath,
-                    )
-                    runOnMain {
-                        if (currentMediaKey == targetKey) {
-                            _state.update {
-                                it.copy(
-                                    folderName = resolvedPlaylist.folderName,
-                                    playlist = resolvedPlaylist.items,
-                                    currentPlaylistIndex = resolvedPlaylist.currentIndex,
+        val activeGen = mediaGeneration
+        // Fetch remote sibling subtitles from PC server asynchronously if present
+        if (remoteSubtitleUrls.isNotEmpty()) {
+            val activeKeyForSubs = resolved.mediaKey
+            remoteSubsJob = ioScope.launch {
+                remoteSubtitleUrls.forEachIndexed { idx, (subName, subUrl) ->
+                    val cached = remoteServerClient.downloadRemoteSubtitleToCache(subUrl, subName)
+                    if (cached != null) {
+                        runOnMain {
+                            if (mediaGeneration == activeGen && currentMediaKey == activeKeyForSubs) {
+                                externalSubtitleNames += cached.name
+                                val shouldSelect = idx == 0 && pendingSavedSubtitleTrackId == null
+                                mediaPlayer?.addSlave(
+                                    IMedia.Slave.Type.Subtitle,
+                                    Uri.fromFile(cached),
+                                    shouldSelect,
                                 )
+                                mainHandler.removeCallbacks(refreshTracksRunnable)
+                                mainHandler.postDelayed(refreshTracksRunnable, 250L)
                             }
                         }
                     }
-                    // Prefetch TMDB info for current + upcoming items in the folder
-                    val startIdx = (resolvedPlaylist.currentIndex - 1).coerceAtLeast(0)
-                    val endIdx = (resolvedPlaylist.currentIndex + 10).coerceAtMost(resolvedPlaylist.items.lastIndex)
-                    for (i in startIdx..endIdx) {
-                        val item = resolvedPlaylist.items[i]
-                        tmdbRepository.prefetchAsync(
-                            mediaKey = item.mediaKey,
-                            fileNameOrTitle = item.displayName,
-                            folderName = item.folderName.ifBlank { resolvedPlaylist.folderName },
-                        )
+                }
+            }
+        }
+
+        val isHttpStream = resolved.uri.scheme.equals("http", ignoreCase = true) ||
+            resolved.uri.scheme.equals("https", ignoreCase = true)
+
+        if (!isHttpStream) {
+            val folderHint = resolved.filePath?.let { File(it).parentFile?.name }
+            tmdbRepository.prefetchAsync(
+                mediaKey = resolved.mediaKey,
+                fileNameOrTitle = resolved.filePath?.let { File(it).name } ?: resolved.title,
+                folderName = folderHint,
+            )
+        }
+
+        if (explicitPlaylist != null) {
+            // Playlist already supplied (e.g. PC server folder/series)
+        } else if (keepCurrentPlaylist) {
+            _state.update { cur ->
+                val idx = cur.playlist.indexOfFirst {
+                    it.mediaKey == resolved.mediaKey || it.uri == resolved.uri
+                }
+                if (idx >= 0) cur.copy(currentPlaylistIndex = idx) else cur
+            }
+        } else if (!isHttpStream) {
+            val targetKey = resolved.mediaKey
+            playlistJob = ioScope.launch {
+                val resolvedPlaylist = playlistResolver.resolve(
+                    currentMediaKey = resolved.mediaKey,
+                    currentUri = resolved.uri,
+                    currentTitle = resolved.title,
+                    currentFilePath = resolved.filePath,
+                )
+                runOnMain {
+                    if (mediaGeneration == activeGen && currentMediaKey == targetKey) {
+                        _state.update {
+                            it.copy(
+                                folderName = resolvedPlaylist.folderName,
+                                playlist = resolvedPlaylist.items,
+                                currentPlaylistIndex = resolvedPlaylist.currentIndex,
+                            )
+                        }
                     }
+                }
+                // Prefetch TMDB info for current + upcoming items in the folder
+                val startIdx = (resolvedPlaylist.currentIndex - 1).coerceAtLeast(0)
+                val endIdx = (resolvedPlaylist.currentIndex + 10).coerceAtMost(resolvedPlaylist.items.lastIndex)
+                for (i in startIdx..endIdx) {
+                    val item = resolvedPlaylist.items[i]
+                    tmdbRepository.prefetchAsync(
+                        mediaKey = item.mediaKey,
+                        fileNameOrTitle = item.displayName,
+                        folderName = item.folderName.ifBlank { resolvedPlaylist.folderName },
+                    )
                 }
             }
         }
@@ -494,11 +611,15 @@ class ZakievPlayerController(
                     showBanner("Zakiev Bridge non connecté")
                     return@runOnMain
                 }
+                mediaGeneration += 1L
+                val gen = mediaGeneration
+                openJob?.cancel()
                 _state.update { it.copy(isBuffering = true, currentPlaylistIndex = index, errorMessage = null) }
-                ioScope.launch {
+                openJob = ioScope.launch {
                     val token = remoteServerClient.requestStreamToken(remoteId)
                     if (token.isNullOrBlank()) {
                         runOnMain {
+                            if (mediaGeneration != gen) return@runOnMain
                             _state.update {
                                 it.copy(
                                     isBuffering = false,
@@ -510,6 +631,7 @@ class ZakievPlayerController(
                     }
                     val streamUri = Uri.parse("${baseUrl.trimEnd('/')}/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
                     runOnMain {
+                        if (mediaGeneration != gen) return@runOnMain
                         openMedia(
                             uri = streamUri,
                             explicitTitle = item.title,
@@ -544,8 +666,9 @@ class ZakievPlayerController(
 
     fun playPreviousInPlaylist(): Boolean {
         val current = _state.value
+        val currentPos = _progress.value.positionMs
         // If more than 5s in, restart current episode; otherwise jump to previous episode
-        if (current.positionMs > 5_000L || !current.hasPreviousInPlaylist) {
+        if (currentPos > 5_000L || !current.hasPreviousInPlaylist) {
             seekTo(0L, fast = false)
             if (!current.isPlaying) play()
             return true
@@ -555,10 +678,11 @@ class ZakievPlayerController(
     }
 
     private fun createConfiguredMedia(vlc: LibVLC, uri: Uri, filePath: String?): Media? {
-        return runCatching {
+        var media: Media? = null
+        return try {
             val isHttp = uri.scheme.equals("http", ignoreCase = true) ||
                 uri.scheme.equals("https", ignoreCase = true)
-            val media = when {
+            media = when {
                 isHttp -> Media(vlc, uri)
                 !filePath.isNullOrBlank() && File(filePath).canRead() -> {
                     Media(vlc, filePath)
@@ -583,19 +707,27 @@ class ZakievPlayerController(
             media.addOption(":input-fast-seek")
             media.addOption(":avcodec-fast")
             media
-        }.getOrNull()
+        } catch (_: Throwable) {
+            runCatching { media?.release() }
+            closeActivePfd()
+            null
+        }
     }
 
     fun attachVideoLayout(layout: VLCVideoLayout) {
         runOnMain {
-            val player = ensurePlayerInitialized()
-            if (attachedLayout === layout) return@runOnMain
-            if (attachedLayout != null) {
-                runCatching { player.detachViews() }
+            if (attachedLayout === layout && isLayoutAttachedToPlayer && mediaPlayer != null) return@runOnMain
+            if (attachedLayout != null && isLayoutAttachedToPlayer) {
+                runCatching { mediaPlayer?.detachViews() }
+                isLayoutAttachedToPlayer = false
             }
             attachedLayout = layout
-            player.attachViews(layout, null, true, false)
-            player.videoScale = _state.value.scaleMode.toVlcScaleType()
+            val player = mediaPlayer ?: if (_state.value.hasMedia) ensurePlayerInitialized() else return@runOnMain
+            if (!isLayoutAttachedToPlayer) {
+                player.attachViews(layout, null, true, false)
+                player.videoScale = _state.value.scaleMode.toVlcScaleType()
+                isLayoutAttachedToPlayer = true
+            }
             updateVideoDimensions()
         }
     }
@@ -604,7 +736,10 @@ class ZakievPlayerController(
         runOnMain {
             if (attachedLayout !== layout) return@runOnMain
             attachedLayout = null
-            runCatching { mediaPlayer?.detachViews() }
+            if (isLayoutAttachedToPlayer) {
+                runCatching { mediaPlayer?.detachViews() }
+                isLayoutAttachedToPlayer = false
+            }
             persistCurrentProgress(force = true)
         }
     }
@@ -640,6 +775,7 @@ class ZakievPlayerController(
             if (abandonFocus) {
                 abandonAudioFocus()
             }
+            unregisterNoisyReceiver()
             persistCurrentProgress(force = true)
             _state.update { it.copy(isPlaying = false, isTempFastSpeed = false) }
         }
@@ -659,7 +795,7 @@ class ZakievPlayerController(
         runOnMain {
             val player = mediaPlayer ?: return@runOnMain
             if (!_state.value.hasMedia) return@runOnMain
-            val duration = _state.value.durationMs
+            val duration = _progress.value.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
             val clamped = if (duration > 0L) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
 
             if (_state.value.isEnded) {
@@ -669,6 +805,7 @@ class ZakievPlayerController(
             }
 
             lastSeekElapsedMs = SystemClock.elapsedRealtime()
+            _progress.value = PlaybackProgress(positionMs = clamped, durationMs = duration)
             _state.update { it.copy(positionMs = clamped, isEnded = false) }
             runCatching {
                 player.setTime(clamped, fast)
@@ -683,7 +820,7 @@ class ZakievPlayerController(
 
     fun seekBy(deltaMs: Long, fast: Boolean = true) {
         runOnMain {
-            val currentPos = _state.value.positionMs
+            val currentPos = _progress.value.positionMs
             seekTo(currentPos + deltaMs, fast = fast)
         }
     }
@@ -795,7 +932,8 @@ class ZakievPlayerController(
                 ) ?: false
                 if (added) {
                     showBanner("Sous-titres chargés : ${cached.name}")
-                    mainHandler.postDelayed({ refreshTracks() }, 250L)
+                    mainHandler.removeCallbacks(refreshTracksRunnable)
+                    mainHandler.postDelayed(refreshTracksRunnable, 250L)
                 } else {
                     showBanner("Format de sous-titres non pris en charge")
                 }
@@ -825,15 +963,45 @@ class ZakievPlayerController(
 
     fun stopAndClose() {
         runOnMain {
+            mediaGeneration += 1L
+            openJob?.cancel()
+            openJob = null
+            remoteSubsJob?.cancel()
+            remoteSubsJob = null
+            playlistJob?.cancel()
+            playlistJob = null
+            mainHandler.removeCallbacksAndMessages(null)
+
             persistCurrentProgress(force = true)
             abandonAudioFocus()
             unregisterNoisyReceiver()
-            runCatching { mediaPlayer?.stop() }
+
+            if (isLayoutAttachedToPlayer) {
+                runCatching { mediaPlayer?.detachViews() }
+                isLayoutAttachedToPlayer = false
+            }
+            attachedLayout = null
+
+            // Release native LibVLC & MediaPlayer memory/threads completely when closed
+            runCatching {
+                mediaPlayer?.stop()
+                mediaPlayer?.setEventListener(null)
+                mediaPlayer?.media = null
+                mediaPlayer?.release()
+            }
+            mediaPlayer = null
+            runCatching { libVlc?.release() }
+            libVlc = null
+
             closeActivePfd()
             currentUri = null
             currentFilePath = null
             currentMediaKey = ""
             currentTitle = ""
+            currentRemoteItemId = null
+            discoveredSiblingSubtitles = emptyList()
+            externalSubtitleNames.clear()
+            _progress.value = PlaybackProgress()
             _state.value = PlayerUiState(autoPipEnabled = _state.value.autoPipEnabled)
             PlaybackService.stop(appContext)
         }
@@ -859,11 +1027,16 @@ class ZakievPlayerController(
             }
             MediaPlayer.Event.Buffering -> {
                 val buffering = event.buffering < 100f
-                _state.update { it.copy(isBuffering = buffering) }
+                if (_state.value.isBuffering != buffering) {
+                    _state.update { it.copy(isBuffering = buffering) }
+                }
             }
             MediaPlayer.Event.Playing -> {
                 val player = mediaPlayer
                 val length = player?.length?.takeIf { it > 0L } ?: _state.value.durationMs
+                if (length > 0L && _progress.value.durationMs != length) {
+                    _progress.value = _progress.value.copy(durationMs = length)
+                }
                 _state.update {
                     it.copy(
                         isPlaying = true,
@@ -873,18 +1046,19 @@ class ZakievPlayerController(
                     )
                 }
                 applyInitialRestoreIfReady(length)
-                refreshTracks()
-                updateVideoDimensions()
+                scheduleCoalescedTrackUpdate()
             }
             MediaPlayer.Event.Paused -> {
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                unregisterNoisyReceiver()
                 persistCurrentProgress(force = true)
             }
             MediaPlayer.Event.Stopped -> {
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
             }
             MediaPlayer.Event.EndReached -> {
-                val duration = _state.value.durationMs
+                val duration = _progress.value.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
+                _progress.value = PlaybackProgress(positionMs = duration, durationMs = duration)
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -896,8 +1070,10 @@ class ZakievPlayerController(
                 }
                 persistCurrentProgress(force = true, overridePositionMs = duration)
                 abandonAudioFocus()
+                unregisterNoisyReceiver()
             }
             MediaPlayer.Event.EncounteredError -> {
+                unregisterNoisyReceiver()
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -910,13 +1086,16 @@ class ZakievPlayerController(
                 val elapsedSinceSeek = SystemClock.elapsedRealtime() - lastSeekElapsedMs
                 if (elapsedSinceSeek >= 280L) {
                     val newTime = event.timeChanged.coerceAtLeast(0L)
-                    val playerLen = mediaPlayer?.length?.takeIf { it > 0L }
-                    _state.update { current ->
-                        current.copy(
-                            positionMs = newTime,
-                            durationMs = playerLen ?: current.durationMs,
-                            isBuffering = false,
-                        )
+                    val curState = _state.value
+                    val playerLen = mediaPlayer?.length?.takeIf { it > 0L } ?: curState.durationMs
+                    _progress.value = PlaybackProgress(positionMs = newTime, durationMs = playerLen)
+                    if (curState.isBuffering || (playerLen > 0L && curState.durationMs != playerLen)) {
+                        _state.update { current ->
+                            current.copy(
+                                durationMs = playerLen.takeIf { it > 0L } ?: current.durationMs,
+                                isBuffering = false,
+                            )
+                        }
                     }
                     persistCurrentProgress(force = false)
                 }
@@ -924,21 +1103,23 @@ class ZakievPlayerController(
             MediaPlayer.Event.LengthChanged -> {
                 val length = event.lengthChanged.coerceAtLeast(0L)
                 if (length > 0L) {
+                    _progress.value = _progress.value.copy(durationMs = length)
                     _state.update { it.copy(durationMs = length) }
                     applyInitialRestoreIfReady(length)
                 }
             }
             MediaPlayer.Event.ESAdded,
             MediaPlayer.Event.ESDeleted,
-            MediaPlayer.Event.ESSelected -> {
-                refreshTracks()
-                updateVideoDimensions()
-            }
+            MediaPlayer.Event.ESSelected,
             MediaPlayer.Event.Vout -> {
-                updateVideoDimensions()
-                refreshTracks()
+                scheduleCoalescedTrackUpdate()
             }
         }
+    }
+
+    private fun scheduleCoalescedTrackUpdate() {
+        mainHandler.removeCallbacks(coalescedTrackUpdateRunnable)
+        mainHandler.postDelayed(coalescedTrackUpdateRunnable, 60L)
     }
 
     private fun applyInitialRestoreIfReady(durationMs: Long) {
@@ -955,6 +1136,7 @@ class ZakievPlayerController(
             if (target > 0L) {
                 lastSeekElapsedMs = SystemClock.elapsedRealtime()
                 runCatching { player.setTime(target, true) }.onFailure { player.time = target }
+                _progress.value = PlaybackProgress(positionMs = target, durationMs = durationMs)
                 _state.update { it.copy(positionMs = target) }
             }
         }
@@ -964,9 +1146,8 @@ class ZakievPlayerController(
         }
 
         // Delay track preference restoration slightly so LibVLC finishes enumerating MKV tracks
-        mainHandler.postDelayed({
-            restoreSavedTracksIfPresent()
-        }, 350L)
+        mainHandler.removeCallbacks(restoreTracksRunnable)
+        mainHandler.postDelayed(restoreTracksRunnable, 350L)
     }
 
     private fun restoreSavedTracksIfPresent() {
@@ -1087,19 +1268,34 @@ class ZakievPlayerController(
         val uri = currentUri
         if (key.isBlank() || uri == null) return
         val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastPersistElapsedMs < 4000L) return
+        if (!force && now - lastPersistElapsedMs < PERIODIC_PERSIST_INTERVAL_MS) return
         lastPersistElapsedMs = now
 
         val snapshot = _state.value
-        val position = (overridePositionMs ?: snapshot.positionMs).coerceAtLeast(0L)
-        val duration = snapshot.durationMs.coerceAtLeast(0L)
+        val prog = _progress.value
+        val rawPosition = (overridePositionMs ?: prog.positionMs).coerceAtLeast(0L)
+        val duration = prog.durationMs.takeIf { it > 0L } ?: snapshot.durationMs.coerceAtLeast(0L)
+        // Preserve already-completed (>= 95%) green state if the user briefly re-opens a watched video
+        // without crossing the start threshold (min(5%, 3 min)).
+        val existing = historyStore.getRecord(key)
+        val effectivePosition = if (
+            overridePositionMs == null &&
+            existing != null &&
+            ResumePolicy.isCompleted(existing.positionMs, existing.durationMs) &&
+            duration > 0L &&
+            rawPosition < ResumePolicy.startThresholdMs(duration)
+        ) {
+            existing.positionMs
+        } else {
+            rawPosition
+        }
         val record = PlaybackRecord(
             mediaKey = key,
             uriString = NetBounds.stripQueryAndFragment(uri.toString()),
             filePath = currentFilePath,
             title = currentTitle,
-            positionMs = position,
-            durationMs = duration,
+            positionMs = effectivePosition,
+            durationMs = duration.takeIf { it > 0L } ?: (existing?.durationMs ?: 0L),
             lastPlayedAt = System.currentTimeMillis(),
             audioTrackId = snapshot.activeAudioTrackId.takeIf { it != -1 },
             subtitleTrackId = snapshot.activeSubtitleTrackId,
@@ -1109,7 +1305,7 @@ class ZakievPlayerController(
         ioScope.launch {
             historyStore.saveRecord(record)
             if (!remoteId.isNullOrBlank()) {
-                remoteServerClient.reportProgress(remoteId, position, duration)
+                remoteServerClient.reportProgress(remoteId, record.positionMs, record.durationMs)
             }
         }
     }
@@ -1125,9 +1321,11 @@ class ZakievPlayerController(
     private fun registerNoisyReceiver() {
         if (noisyReceiverRegistered) return
         runCatching {
-            appContext.registerReceiver(
+            ContextCompat.registerReceiver(
+                appContext,
                 becomingNoisyReceiver,
                 IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             noisyReceiverRegistered = true
         }
@@ -1150,5 +1348,9 @@ class ZakievPlayerController(
         } else {
             mainHandler.post { block() }
         }
+    }
+
+    companion object {
+        private const val PERIODIC_PERSIST_INTERVAL_MS = 15_000L
     }
 }

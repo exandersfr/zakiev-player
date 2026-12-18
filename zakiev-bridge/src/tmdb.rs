@@ -1,7 +1,10 @@
 use crate::models::TmdbMetadata;
+use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 const MAX_TMDB_JSON_BYTES: usize = 2 * 1024 * 1024;
@@ -30,6 +33,39 @@ pub struct TmdbSearchCandidate {
     pub rating: Option<f64>,
     pub overview: String,
     pub poster_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedSeasonEpisode {
+    pub name: Option<String>,
+    pub overview: Option<String>,
+    pub rating: Option<f64>,
+    pub runtime: Option<i32>,
+    pub still_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct CachedShowDetail {
+    pub tmdb_id: i64,
+    pub show_name: String,
+    pub original_name: Option<String>,
+    pub year: Option<String>,
+    pub rating: Option<f64>,
+    pub genres: Vec<String>,
+    pub overview: String,
+    pub cast: Vec<String>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub available_seasons: HashSet<i32>,
+    pub number_of_seasons: i32,
+}
+
+#[derive(Default)]
+pub struct TmdbBatchCache {
+    pub shows: HashMap<i64, CachedShowDetail>,
+    pub seasons: HashMap<(i64, i32), HashMap<i32, CachedSeasonEpisode>>,
+    pub query_to_tv_id: HashMap<String, i64>,
 }
 
 pub fn strip_extension(file_name: &str) -> String {
@@ -143,10 +179,27 @@ fn is_generic_folder(name: &str) -> bool {
             | "téléchargements"
             | "series"
             | "séries"
+            | "serie"
+            | "série"
             | "tv"
+            | "tv shows"
             | "anime"
             | "animes"
+            | "pc"
     )
+}
+
+pub fn extract_ancestor_folders(path: &Path) -> (Option<String>, Option<String>) {
+    let parent = path
+        .parent()
+        .and_then(|d| d.file_name())
+        .map(|s| s.to_string_lossy().to_string());
+    let grandparent = path
+        .parent()
+        .and_then(|d| d.parent())
+        .and_then(|d| d.file_name())
+        .map(|s| s.to_string_lossy().to_string());
+    (parent, grandparent)
 }
 
 fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
@@ -208,22 +261,80 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
     None
 }
 
-fn find_folder_season(folder: &str) -> Option<i32> {
+pub fn find_folder_season(folder: &str) -> Option<i32> {
     let low = folder.to_lowercase();
     for marker in ["saison", "season"] {
         if let Some(pos) = low.find(marker) {
             let rest = &low[pos + marker.len()..];
             let digits: String = rest
                 .chars()
-                .skip_while(|c| !c.is_ascii_digit())
+                .skip_while(|c| matches!(c, ' ' | '.' | '_' | '-' | ':'))
                 .take_while(|c| c.is_ascii_digit())
                 .collect();
             if let Ok(n) = digits.parse::<i32>() {
+                if (0..=99).contains(&n) {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    // Standalone S1 / S01 / S12 token
+    let bytes = low.as_bytes();
+    for (i, ch) in low.char_indices() {
+        if ch != 's' {
+            continue;
+        }
+        let prev_ok = i == 0 || low[..i].chars().next_back().map(is_sep).unwrap_or(false);
+        if !prev_ok {
+            continue;
+        }
+        let mut j = i + 1;
+        let d_start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() && j - d_start < 2 {
+            j += 1;
+        }
+        let next_ok = j == bytes.len() || low[j..].chars().next().map(is_sep).unwrap_or(false);
+        if j > d_start && next_ok {
+            if let Ok(n) = low[d_start..j].parse::<i32>() {
                 return Some(n);
             }
         }
     }
     None
+}
+
+fn strip_season_marker_from_folder(folder: &str) -> String {
+    let normalized = folder.replace(['.', '_'], " ");
+    let mut out_tokens: Vec<&str> = Vec::new();
+    let tokens: Vec<&str> = normalized.split_whitespace().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let low = tokens[i].to_lowercase();
+        let trimmed = low.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '-' | ':'));
+        if trimmed == "saison" || trimmed == "season" {
+            // Skip "Saison" and following number if present
+            i += 1;
+            if i < tokens.len() && tokens[i].chars().all(|c| c.is_ascii_digit()) {
+                i += 1;
+            }
+            continue;
+        }
+        if (trimmed.starts_with("saison") || trimmed.starts_with("season"))
+            && trimmed.chars().any(|c| c.is_ascii_digit())
+        {
+            i += 1;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('s') {
+            if !rest.is_empty() && rest.len() <= 2 && rest.chars().all(|c| c.is_ascii_digit()) {
+                i += 1;
+                continue;
+            }
+        }
+        out_tokens.push(tokens[i]);
+        i += 1;
+    }
+    out_tokens.join(" ")
 }
 
 /// Safe UTF-8 episode finder: slices directly on `low` so Unicode case-folding length changes
@@ -242,6 +353,46 @@ fn find_episode_only(s: &str) -> Option<(String, i32)> {
                 return Some((low[..pos].to_string(), ep));
             }
         }
+    }
+    // Standalone E05 / E12 token
+    let bytes = low.as_bytes();
+    for (i, ch) in low.char_indices() {
+        if ch != 'e' {
+            continue;
+        }
+        let prev_ok = i == 0 || low[..i].chars().next_back().map(is_sep).unwrap_or(false);
+        if !prev_ok {
+            continue;
+        }
+        let mut j = i + 1;
+        let d_start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() && j - d_start < 3 {
+            j += 1;
+        }
+        let next_ok = j == bytes.len() || low[j..].chars().next().map(is_sep).unwrap_or(false);
+        if j > d_start && next_ok {
+            if let Ok(ep) = low[d_start..j].parse::<i32>() {
+                return Some((low[..i].to_string(), ep));
+            }
+        }
+    }
+    None
+}
+
+fn find_leading_episode(s: &str) -> Option<i32> {
+    let trimmed = s.trim_start();
+    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() || digits.len() > 3 {
+        return None;
+    }
+    let rest = &trimmed[digits.len()..];
+    let after_space = rest.trim_start();
+    if after_space.starts_with('-')
+        || after_space.starts_with('.')
+        || after_space.starts_with('_')
+        || rest.is_empty()
+    {
+        return digits.parse::<i32>().ok();
     }
     None
 }
@@ -273,19 +424,74 @@ fn clean_title_and_year(raw: &str) -> (String, Option<u32>) {
     (words.join(" ").trim().to_string(), year)
 }
 
+fn recover_show_from_folders(
+    folder_name: Option<&str>,
+    parent_folder_name: Option<&str>,
+) -> (String, Option<u32>) {
+    for cand in [folder_name, parent_folder_name].into_iter().flatten() {
+        if is_generic_folder(cand) {
+            continue;
+        }
+        let stripped = strip_season_marker_from_folder(cand);
+        let (title, year) = clean_title_and_year(&stripped);
+        if title.len() >= 2 {
+            return (title, year);
+        }
+    }
+    (String::new(), None)
+}
+
+fn recover_year_from_folders(
+    clean_title: &str,
+    folder_name: Option<&str>,
+    parent_folder_name: Option<&str>,
+) -> Option<u32> {
+    let target_norm = expand_common_abbreviations(&normalize_for_match(clean_title));
+    for cand in [folder_name, parent_folder_name].into_iter().flatten() {
+        if is_generic_folder(cand) {
+            continue;
+        }
+        let stripped = strip_season_marker_from_folder(cand);
+        let (ft, fy) = clean_title_and_year(&stripped);
+        if let Some(y) = fy {
+            let f_norm = expand_common_abbreviations(&normalize_for_match(&ft));
+            if !f_norm.is_empty()
+                && (f_norm == target_norm
+                    || f_norm.contains(&target_norm)
+                    || target_norm.contains(&f_norm))
+            {
+                return Some(y);
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
 pub fn parse_media_query(file_name: &str, folder_name: Option<&str>) -> ParsedQuery {
+    parse_media_query_with_ancestors(file_name, folder_name, None)
+}
+
+pub fn parse_media_query_with_ancestors(
+    file_name: &str,
+    folder_name: Option<&str>,
+    parent_folder_name: Option<&str>,
+) -> ParsedQuery {
     let stem = strip_extension(file_name);
     let cleaned_raw = strip_paired(&strip_paired(&stem, '[', ']'), '{', '}');
 
     if let Some((idx, season, episode)) = find_sxxexx(&cleaned_raw) {
-        let (mut title, year) = clean_title_and_year(&cleaned_raw[..idx]);
+        let (mut title, mut year) = clean_title_and_year(&cleaned_raw[..idx]);
         if title.len() < 2 {
-            if let Some(f) = folder_name.filter(|f| !is_generic_folder(f)) {
-                let (ft, _) = clean_title_and_year(f);
-                if !ft.is_empty() {
-                    title = ft;
-                }
+            let (ft, fy) = recover_show_from_folders(folder_name, parent_folder_name);
+            if !ft.is_empty() {
+                title = ft;
             }
+            if year.is_none() {
+                year = fy;
+            }
+        } else if year.is_none() {
+            year = recover_year_from_folders(&title, folder_name, parent_folder_name);
         }
         return ParsedQuery {
             clean_title: title,
@@ -296,20 +502,21 @@ pub fn parse_media_query(file_name: &str, folder_name: Option<&str>) -> ParsedQu
     }
 
     if let Some((prefix_low, episode)) = find_episode_only(&cleaned_raw) {
-        let season = folder_name.and_then(find_folder_season).unwrap_or(1);
-        let (mut title, year) = clean_title_and_year(&prefix_low);
+        let season = folder_name
+            .and_then(find_folder_season)
+            .or_else(|| parent_folder_name.and_then(find_folder_season))
+            .unwrap_or(1);
+        let (mut title, mut year) = clean_title_and_year(&prefix_low);
         if title.len() < 2 {
-            if let Some(f) = folder_name.filter(|f| !is_generic_folder(f)) {
-                let cleaned_folder = f
-                    .replace("Saison", "")
-                    .replace("saison", "")
-                    .replace("Season", "")
-                    .replace("season", "");
-                let (ft, _) = clean_title_and_year(&cleaned_folder);
-                if !ft.is_empty() {
-                    title = ft;
-                }
+            let (ft, fy) = recover_show_from_folders(folder_name, parent_folder_name);
+            if !ft.is_empty() {
+                title = ft;
             }
+            if year.is_none() {
+                year = fy;
+            }
+        } else if year.is_none() {
+            year = recover_year_from_folders(&title, folder_name, parent_folder_name);
         }
         return ParsedQuery {
             clean_title: title,
@@ -319,13 +526,223 @@ pub fn parse_media_query(file_name: &str, folder_name: Option<&str>) -> ParsedQu
         };
     }
 
-    let (title, year) = clean_title_and_year(&cleaned_raw);
+    // Leading episode number like "01 - Rose.mkv" inside a show or season folder
+    let folder_season = folder_name.and_then(find_folder_season);
+    if let Some(episode) = find_leading_episode(&cleaned_raw) {
+        let (ft, fy) = recover_show_from_folders(folder_name, parent_folder_name);
+        if !ft.is_empty() && (folder_season.is_some() || folder_name.map(|f| !is_generic_folder(f)).unwrap_or(false)) {
+            return ParsedQuery {
+                clean_title: ft,
+                year: fy,
+                season: Some(folder_season.unwrap_or(1)),
+                episode: Some(episode),
+            };
+        }
+    }
+
+    let (title, mut year) = clean_title_and_year(&cleaned_raw);
+    if year.is_none() {
+        year = recover_year_from_folders(&title, folder_name, parent_folder_name);
+    }
     ParsedQuery {
         clean_title: if title.is_empty() { stem } else { title },
         year,
         season: None,
         episode: None,
     }
+}
+
+/// Normalizes a media title for resilient exact/fuzzy matching across punctuation and accents.
+pub fn normalize_for_match(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_space = true;
+    for ch in input.chars() {
+        let mapped = match ch {
+            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => Some('a'),
+            'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë' => Some('e'),
+            'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï' => Some('i'),
+            'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => Some('o'),
+            'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => Some('u'),
+            'Ç' | 'ç' => Some('c'),
+            'Ñ' | 'ñ' => Some('n'),
+            'Ý' | 'Ÿ' | 'ý' | 'ÿ' => Some('y'),
+            '&' => {
+                if !prev_space {
+                    out.push(' ');
+                }
+                out.push_str("and");
+                prev_space = false;
+                None
+            }
+            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            _ => {
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+                None
+            }
+        };
+        if let Some(c) = mapped {
+            out.push(c);
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+pub fn expand_common_abbreviations(norm: &str) -> String {
+    let tokens: Vec<&str> = norm.split_whitespace().collect();
+    if tokens.is_empty() {
+        return String::new();
+    }
+    let expanded: Vec<&str> = tokens
+        .into_iter()
+        .enumerate()
+        .map(|(idx, tok)| match (idx, tok) {
+            (0, "dr") => "doctor",
+            (0, "mr") => "mister",
+            (0, "st") => "saint",
+            _ => tok,
+        })
+        .collect();
+    expanded.join(" ")
+}
+
+fn expanded_search_query_if_abbreviated(clean_title: &str) -> Option<String> {
+    let trimmed = clean_title.trim();
+    let low = trimmed.to_ascii_lowercase();
+    if let Some(rest) = low.strip_prefix("dr ") {
+        if !rest.trim().is_empty() {
+            return Some(format!("Doctor {}", trimmed[3..].trim()));
+        }
+    } else if let Some(rest) = low.strip_prefix("dr.") {
+        if !rest.trim().is_empty() {
+            return Some(format!("Doctor {}", trimmed[3..].trim()));
+        }
+    }
+    None
+}
+
+fn parse_year_u32(val: &Value, field: &str) -> Option<u32> {
+    val.get(field)
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.get(..4))
+        .and_then(|y| y.parse::<u32>().ok())
+}
+
+/// Scores a TMDB search candidate so popular modern matches (e.g. Doctor Who 2005 vs 1963)
+/// naturally beat old low-vote homonyms unless an explicit year was specified.
+pub fn score_tmdb_candidate(
+    item: &Value,
+    query: &ParsedQuery,
+    is_tv: bool,
+    result_idx: usize,
+) -> f64 {
+    let title_field = if is_tv { "name" } else { "title" };
+    let orig_field = if is_tv { "original_name" } else { "original_title" };
+    let date_field = if is_tv { "first_air_date" } else { "release_date" };
+
+    let title_raw = item.get(title_field).and_then(|v| v.as_str()).unwrap_or("");
+    let orig_raw = item.get(orig_field).and_then(|v| v.as_str()).unwrap_or("");
+
+    let q_norm = normalize_for_match(&query.clean_title);
+    let q_exp = expand_common_abbreviations(&q_norm);
+
+    let t_norm = normalize_for_match(title_raw);
+    let t_exp = expand_common_abbreviations(&t_norm);
+    let o_norm = normalize_for_match(orig_raw);
+    let o_exp = expand_common_abbreviations(&o_norm);
+
+    let mut score = 0.0f64;
+
+    if !q_norm.is_empty()
+        && (t_norm == q_norm || o_norm == q_norm || t_exp == q_exp || o_exp == q_exp)
+    {
+        score += 100.0;
+    } else if !q_exp.is_empty()
+        && (t_exp.starts_with(&q_exp) || o_exp.starts_with(&q_exp))
+    {
+        score += 45.0;
+    } else if !q_exp.is_empty()
+        && (t_exp.contains(&q_exp) || o_exp.contains(&q_exp) || q_exp.contains(&t_exp) && t_exp.len() >= 4)
+    {
+        score += 20.0;
+    }
+
+    score += (10usize.saturating_sub(result_idx) as f64) * 1.2;
+
+    let cand_year = parse_year_u32(item, date_field);
+    match (query.year, cand_year) {
+        (Some(target), Some(cy)) => {
+            if cy == target {
+                score += 85.0;
+            } else if cy.abs_diff(target) == 1 {
+                score += 40.0;
+            } else {
+                score -= 25.0;
+            }
+        }
+        (None, Some(cy)) => {
+            if cy >= 2000 {
+                score += 14.0;
+            } else if cy >= 1990 {
+                score += 6.0;
+            } else if cy < 1985 {
+                score -= 12.0;
+            }
+        }
+        _ => {}
+    }
+
+    let vote_count = item
+        .get("vote_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as f64;
+    let popularity = item
+        .get("popularity")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+        .max(0.0);
+
+    score += (vote_count + 1.0).ln() * 12.0;
+    score += (popularity + 1.0).ln() * 3.0;
+
+    if item
+        .get("poster_path")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false)
+    {
+        score += 5.0;
+    }
+    if item
+        .get("overview")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        score += 3.0;
+    }
+
+    score
+}
+
+pub fn rank_tmdb_candidates(candidates: &[Value], query: &ParsedQuery, is_tv: bool) -> Vec<(i64, f64)> {
+    let mut seen = HashSet::new();
+    let mut scored: Vec<(i64, f64)> = Vec::new();
+    for (idx, item) in candidates.iter().enumerate() {
+        let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        if id <= 0 || !seen.insert(id) {
+            continue;
+        }
+        let s = score_tmdb_candidate(item, query, is_tv, idx);
+        scored.push((id, s));
+    }
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    scored
 }
 
 fn image_url(path: Option<&str>, size: &str) -> Option<String> {
@@ -387,30 +804,52 @@ async fn fetch_json(client: &Client, url: &str) -> Option<Value> {
             return None;
         }
     }
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.len() > MAX_TMDB_JSON_BYTES {
-        return None;
+    let mut buf = Vec::with_capacity(
+        resp.content_length()
+            .map(|l| (l as usize).min(MAX_TMDB_JSON_BYTES))
+            .unwrap_or(16 * 1024),
+    );
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.ok()?;
+        if buf.len().saturating_add(chunk.len()) > MAX_TMDB_JSON_BYTES {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
     }
-    serde_json::from_slice::<Value>(&bytes).ok()
+    serde_json::from_slice::<Value>(&buf).ok()
 }
 
+#[allow(dead_code)]
 pub async fn fetch_tmdb_auto(
     client: &Client,
     api_key: &str,
     file_name: &str,
     folder_name: Option<&str>,
 ) -> Option<TmdbMetadata> {
+    let mut cache = TmdbBatchCache::default();
+    fetch_tmdb_auto_cached(client, api_key, file_name, folder_name, None, &mut cache).await
+}
+
+pub async fn fetch_tmdb_auto_cached(
+    client: &Client,
+    api_key: &str,
+    file_name: &str,
+    folder_name: Option<&str>,
+    parent_folder_name: Option<&str>,
+    cache: &mut TmdbBatchCache,
+) -> Option<TmdbMetadata> {
     let key = api_key.trim();
     if key.is_empty() {
         return None;
     }
-    let query = parse_media_query(file_name, folder_name);
+    let query = parse_media_query_with_ancestors(file_name, folder_name, parent_folder_name);
     if query.clean_title.len() < 2 {
         return None;
     }
 
     if query.is_episode() {
-        if let Some(ep) = fetch_episode_by_query(client, key, &query).await {
+        if let Some(ep) = fetch_episode_by_query_cached(client, key, &query, cache).await {
             return Some(ep);
         }
         fetch_movie_by_query(client, key, &query).await
@@ -418,7 +857,7 @@ pub async fn fetch_tmdb_auto(
         if let Some(movie) = fetch_movie_by_query(client, key, &query).await {
             return Some(movie);
         }
-        fetch_tv_fallback(client, key, &query).await
+        fetch_tv_fallback_cached(client, key, &query, cache).await
     }
 }
 
@@ -430,22 +869,33 @@ async fn fetch_movie_by_query(client: &Client, api_key: &str, query: &ParsedQuer
         url.push_str(&format!("&year={y}"));
     }
 
-    let mut json = fetch_json(client, &url).await;
-    let empty = json
-        .as_ref()
-        .and_then(|j| j.get("results"))
-        .and_then(|r| r.as_array())
-        .map(|a| a.is_empty())
-        .unwrap_or(true);
+    let mut results = fetch_json(client, &url)
+        .await
+        .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+        .unwrap_or_default();
 
-    if empty && query.year.is_some() {
+    if results.is_empty() && query.year.is_some() {
         let fallback_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language=fr-FR&query={encoded}");
-        json = fetch_json(client, &fallback_url).await;
+        results = fetch_json(client, &fallback_url)
+            .await
+            .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+            .unwrap_or_default();
     }
 
-    let first = json?.get("results")?.as_array()?.first()?.clone();
-    let movie_id = first.get("id")?.as_i64()?;
-    fetch_movie_by_id(client, api_key, movie_id).await
+    if let Some(expanded) = expanded_search_query_if_abbreviated(&query.clean_title) {
+        let enc_exp = urlencoding::encode(&expanded);
+        let exp_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        if let Some(extra) = fetch_json(client, &exp_url)
+            .await
+            .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+        {
+            results.extend(extra);
+        }
+    }
+
+    let ranked = rank_tmdb_candidates(&results, query, false);
+    let (movie_id, _) = ranked.first()?;
+    fetch_movie_by_id(client, api_key, *movie_id).await
 }
 
 pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) -> Option<TmdbMetadata> {
@@ -515,26 +965,242 @@ pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) ->
     })
 }
 
-async fn fetch_episode_by_query(client: &Client, api_key: &str, query: &ParsedQuery) -> Option<TmdbMetadata> {
-    let season = query.season?;
-    let episode = query.episode?;
+async fn resolve_best_tv_id_cached(
+    client: &Client,
+    api_key: &str,
+    query: &ParsedQuery,
+    cache: &mut TmdbBatchCache,
+) -> Option<i64> {
+    let norm_title = expand_common_abbreviations(&normalize_for_match(&query.clean_title));
+    let cache_key = format!(
+        "{}|{}|{}",
+        norm_title,
+        query.year.map(|y| y.to_string()).unwrap_or_default(),
+        query.season.map(|s| if s > 10 { s.to_string() } else { "std".to_string() }).unwrap_or_default(),
+    );
+    if let Some(&cached_id) = cache.query_to_tv_id.get(&cache_key) {
+        return Some(cached_id);
+    }
+
     let enc_key = urlencoding::encode(api_key);
     let encoded = urlencoding::encode(&query.clean_title);
-    let url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
-    let json = fetch_json(client, &url).await?;
-    let first = json.get("results")?.as_array()?.first()?;
-    let tv_id = first.get("id")?.as_i64()?;
-    fetch_tv_by_id(client, api_key, tv_id, Some(season), Some(episode)).await
+    let mut url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
+    if let Some(y) = query.year {
+        url.push_str(&format!("&first_air_date_year={y}"));
+    }
+
+    let mut results = fetch_json(client, &url)
+        .await
+        .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+        .unwrap_or_default();
+
+    if results.is_empty() && query.year.is_some() {
+        let fallback_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
+        results = fetch_json(client, &fallback_url)
+            .await
+            .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+            .unwrap_or_default();
+    }
+
+    // Expand leading abbreviations like "Dr Who" -> also search "Doctor Who"
+    if let Some(expanded) = expanded_search_query_if_abbreviated(&query.clean_title) {
+        let enc_exp = urlencoding::encode(&expanded);
+        let mut exp_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        if let Some(y) = query.year {
+            exp_url.push_str(&format!("&first_air_date_year={y}"));
+        }
+        if let Some(extra) = fetch_json(client, &exp_url)
+            .await
+            .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
+        {
+            results.extend(extra);
+        }
+    }
+
+    let ranked = rank_tmdb_candidates(&results, query, true);
+    if ranked.is_empty() {
+        return None;
+    }
+
+    // If a specific season is requested and no explicit year was given, verify the top candidate
+    // actually has that season (e.g. Doctor Who S05 won't pick 2-season 2023 reboot, S15 picks 1963)
+    let mut chosen_id = ranked[0].0;
+    if let Some(req_season) = query.season.filter(|s| *s >= 1) {
+        if query.year.is_none() && ranked.len() > 1 {
+            let top_score = ranked[0].1;
+            for &(cand_id, cand_score) in ranked.iter().take(3) {
+                if top_score - cand_score > 65.0 {
+                    break;
+                }
+                if let Some(detail) = fetch_tv_detail_cached(client, api_key, cand_id, cache).await {
+                    let has_season = detail.available_seasons.contains(&req_season)
+                        || detail.number_of_seasons >= req_season;
+                    if has_season {
+                        chosen_id = cand_id;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    cache.query_to_tv_id.insert(cache_key, chosen_id);
+    Some(chosen_id)
 }
 
-async fn fetch_tv_fallback(client: &Client, api_key: &str, query: &ParsedQuery) -> Option<TmdbMetadata> {
-    let enc_key = urlencoding::encode(api_key);
-    let encoded = urlencoding::encode(&query.clean_title);
-    let url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
-    let json = fetch_json(client, &url).await?;
-    let first = json.get("results")?.as_array()?.first()?;
-    let tv_id = first.get("id")?.as_i64()?;
-    fetch_tv_by_id(client, api_key, tv_id, None, None).await
+async fn fetch_episode_by_query_cached(
+    client: &Client,
+    api_key: &str,
+    query: &ParsedQuery,
+    cache: &mut TmdbBatchCache,
+) -> Option<TmdbMetadata> {
+    let season = query.season?;
+    let episode = query.episode?;
+    let tv_id = resolve_best_tv_id_cached(client, api_key, query, cache).await?;
+    fetch_tv_by_id_cached(client, api_key, tv_id, Some(season), Some(episode), cache).await
+}
+
+async fn fetch_tv_fallback_cached(
+    client: &Client,
+    api_key: &str,
+    query: &ParsedQuery,
+    cache: &mut TmdbBatchCache,
+) -> Option<TmdbMetadata> {
+    let tv_id = resolve_best_tv_id_cached(client, api_key, query, cache).await?;
+    fetch_tv_by_id_cached(client, api_key, tv_id, None, None, cache).await
+}
+
+async fn fetch_tv_detail_cached(
+    client: &Client,
+    api_key: &str,
+    tv_id: i64,
+    cache: &mut TmdbBatchCache,
+) -> Option<CachedShowDetail> {
+    if let Some(existing) = cache.shows.get(&tv_id) {
+        return Some(existing.clone());
+    }
+    let enc_key = urlencoding::encode(api_key.trim());
+    let detail_url = format!(
+        "{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language=fr-FR&append_to_response=credits"
+    );
+    let detail = fetch_json(client, &detail_url).await?;
+
+    let mut overview = detail
+        .get("overview")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if overview.is_empty() {
+        let en_url = format!("{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language=en-US");
+        if let Some(en) = fetch_json(client, &en_url).await {
+            overview = en
+                .get("overview")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+    }
+
+    let mut available_seasons = HashSet::new();
+    if let Some(seasons_arr) = detail.get("seasons").and_then(|v| v.as_array()) {
+        for s in seasons_arr {
+            if let Some(num) = s.get("season_number").and_then(|v| v.as_i64()) {
+                available_seasons.insert(num as i32);
+            }
+        }
+    }
+    let number_of_seasons = detail
+        .get("number_of_seasons")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(available_seasons.len() as i64) as i32;
+
+    let cached = CachedShowDetail {
+        tmdb_id: tv_id,
+        show_name: detail
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Série")
+            .to_string(),
+        original_name: detail
+            .get("original_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        year: detail
+            .get("first_air_date")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.get(..4))
+            .map(|s| s.to_string()),
+        rating: detail
+            .get("vote_average")
+            .and_then(|v| v.as_f64())
+            .filter(|r| *r > 0.0),
+        genres: extract_genres(&detail),
+        overview,
+        cast: extract_cast(&detail),
+        poster_url: image_url(detail.get("poster_path").and_then(|v| v.as_str()), "w500"),
+        backdrop_url: image_url(detail.get("backdrop_path").and_then(|v| v.as_str()), "w780"),
+        available_seasons,
+        number_of_seasons,
+    };
+    cache.shows.insert(tv_id, cached.clone());
+    Some(cached)
+}
+
+async fn fetch_season_episode_cached(
+    client: &Client,
+    api_key: &str,
+    tv_id: i64,
+    season: i32,
+    episode: i32,
+    cache: &mut TmdbBatchCache,
+) -> Option<CachedSeasonEpisode> {
+    let key = (tv_id, season);
+    if !cache.seasons.contains_key(&key) {
+        let enc_key = urlencoding::encode(api_key.trim());
+        let url = format!("{TMDB_API_BASE}/tv/{tv_id}/season/{season}?api_key={enc_key}&language=fr-FR");
+        let mut map = HashMap::new();
+        if let Some(json) = fetch_json(client, &url).await {
+            if let Some(eps) = json.get("episodes").and_then(|v| v.as_array()) {
+                for ep in eps {
+                    let Some(num) = ep.get("episode_number").and_then(|v| v.as_i64()) else {
+                        continue;
+                    };
+                    map.insert(
+                        num as i32,
+                        CachedSeasonEpisode {
+                            name: ep
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .filter(|v| !v.trim().is_empty())
+                                .map(|v| v.to_string()),
+                            overview: ep
+                                .get("overview")
+                                .and_then(|v| v.as_str())
+                                .filter(|v| !v.trim().is_empty())
+                                .map(|v| v.trim().to_string()),
+                            rating: ep
+                                .get("vote_average")
+                                .and_then(|v| v.as_f64())
+                                .filter(|r| *r > 0.0),
+                            runtime: ep
+                                .get("runtime")
+                                .and_then(|v| v.as_i64())
+                                .filter(|r| *r > 0)
+                                .map(|r| r as i32),
+                            still_url: image_url(ep.get("still_path").and_then(|v| v.as_str()), "w500"),
+                        },
+                    );
+                }
+            }
+        }
+        cache.seasons.insert(key, map);
+    }
+    cache
+        .seasons
+        .get(&key)
+        .and_then(|season_map| season_map.get(&episode).cloned())
 }
 
 pub async fn fetch_tv_by_id(
@@ -544,89 +1210,48 @@ pub async fn fetch_tv_by_id(
     season: Option<i32>,
     episode: Option<i32>,
 ) -> Option<TmdbMetadata> {
-    let enc_key = urlencoding::encode(api_key.trim());
-    let detail_url = format!(
-        "{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language=fr-FR&append_to_response=credits"
-    );
-    let detail = fetch_json(client, &detail_url).await?;
+    let mut cache = TmdbBatchCache::default();
+    fetch_tv_by_id_cached(client, api_key, tv_id, season, episode, &mut cache).await
+}
 
-    let show_name = detail
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Série")
-        .to_string();
-    let show_overview = detail
-        .get("overview")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let year = detail
-        .get("first_air_date")
-        .and_then(|v| v.as_str())
-        .and_then(|s| s.get(..4))
-        .map(|s| s.to_string());
-    let show_rating = detail
-        .get("vote_average")
-        .and_then(|v| v.as_f64())
-        .filter(|r| *r > 0.0);
+pub async fn fetch_tv_by_id_cached(
+    client: &Client,
+    api_key: &str,
+    tv_id: i64,
+    season: Option<i32>,
+    episode: Option<i32>,
+    cache: &mut TmdbBatchCache,
+) -> Option<TmdbMetadata> {
+    let detail = fetch_tv_detail_cached(client, api_key, tv_id, cache).await?;
 
-    let mut ep_title: Option<String> = None;
-    let mut ep_overview: Option<String> = None;
-    let mut ep_rating: Option<f64> = None;
-    let mut ep_runtime: Option<i32> = None;
-    let mut ep_still: Option<String> = None;
-
-    if let (Some(s), Some(e)) = (season, episode) {
-        let ep_url = format!(
-            "{TMDB_API_BASE}/tv/{tv_id}/season/{s}/episode/{e}?api_key={enc_key}&language=fr-FR"
-        );
-        if let Some(ep_json) = fetch_json(client, &ep_url).await {
-            ep_title = ep_json
-                .get("name")
-                .and_then(|v| v.as_str())
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| v.to_string());
-            ep_overview = ep_json
-                .get("overview")
-                .and_then(|v| v.as_str())
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| v.trim().to_string());
-            ep_rating = ep_json
-                .get("vote_average")
-                .and_then(|v| v.as_f64())
-                .filter(|r| *r > 0.0);
-            ep_runtime = ep_json
-                .get("runtime")
-                .and_then(|v| v.as_i64())
-                .filter(|r| *r > 0)
-                .map(|r| r as i32);
-            ep_still = image_url(ep_json.get("still_path").and_then(|v| v.as_str()), "w500");
-        }
-    }
+    let ep_info = if let (Some(s), Some(e)) = (season, episode) {
+        fetch_season_episode_cached(client, api_key, tv_id, s, e, cache).await
+    } else {
+        None
+    };
 
     Some(TmdbMetadata {
         tmdb_id: tv_id,
         media_type: "tv".to_string(),
         is_episode: season.is_some() && episode.is_some(),
-        title: show_name,
-        original_title: detail
-            .get("original_name")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        episode_title: ep_title,
+        title: detail.show_name,
+        original_title: detail.original_name,
+        episode_title: ep_info.as_ref().and_then(|e| e.name.clone()),
         season_number: season,
         episode_number: episode,
-        year,
-        rating: ep_rating.or(show_rating),
-        runtime_minutes: ep_runtime,
-        genres: extract_genres(&detail),
-        overview: ep_overview.unwrap_or(show_overview),
+        year: detail.year,
+        rating: ep_info.as_ref().and_then(|e| e.rating).or(detail.rating),
+        runtime_minutes: ep_info.as_ref().and_then(|e| e.runtime),
+        genres: detail.genres,
+        overview: ep_info
+            .as_ref()
+            .and_then(|e| e.overview.clone())
+            .unwrap_or(detail.overview),
         director: None,
-        cast: extract_cast(&detail),
-        poster_url: image_url(detail.get("poster_path").and_then(|v| v.as_str()), "w500"),
-        backdrop_url: image_url(detail.get("backdrop_path").and_then(|v| v.as_str()), "w780"),
-        still_url: ep_still,
+        cast: detail.cast,
+        poster_url: detail.poster_url,
+        backdrop_url: detail.backdrop_url,
+        still_url: ep_info.and_then(|e| e.still_url),
     })
 }
 
@@ -642,17 +1267,32 @@ pub async fn search_tmdb_multi(
     let enc_key = urlencoding::encode(key);
     let encoded = urlencoding::encode(query.trim());
     let url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language=fr-FR&query={encoded}");
-    let Some(json) = fetch_json(client, &url).await else {
-        return Vec::new();
-    };
-    let Some(arr) = json.get("results").and_then(|v| v.as_array()) else {
-        return Vec::new();
-    };
+    let mut raw_items = fetch_json(client, &url)
+        .await
+        .and_then(|j| j.get("results").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default();
 
-    arr.iter()
+    if let Some(expanded) = expanded_search_query_if_abbreviated(query.trim()) {
+        let enc_exp = urlencoding::encode(&expanded);
+        let exp_url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        if let Some(extra) = fetch_json(client, &exp_url)
+            .await
+            .and_then(|j| j.get("results").and_then(|v| v.as_array()).cloned())
+        {
+            raw_items.extend(extra);
+        }
+    }
+
+    let mut seen = HashSet::new();
+    raw_items
+        .iter()
         .filter_map(|item| {
             let media_type = item.get("media_type")?.as_str()?;
             if media_type != "movie" && media_type != "tv" {
+                return None;
+            }
+            let tmdb_id = item.get("id")?.as_i64()?;
+            if !seen.insert((media_type.to_string(), tmdb_id)) {
                 return None;
             }
             let title = if media_type == "movie" {
@@ -666,7 +1306,7 @@ pub async fn search_tmdb_multi(
                 item.get("first_air_date").and_then(|v| v.as_str())
             };
             Some(TmdbSearchCandidate {
-                tmdb_id: item.get("id")?.as_i64()?,
+                tmdb_id,
                 media_type: media_type.to_string(),
                 title,
                 year: date.and_then(|d| d.get(..4)).map(|s| s.to_string()),
@@ -679,13 +1319,14 @@ pub async fn search_tmdb_multi(
                 poster_url: image_url(item.get("poster_path").and_then(|v| v.as_str()), "w300"),
             })
         })
-        .take(10)
+        .take(12)
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parses_movie_and_year() {
@@ -708,11 +1349,82 @@ mod tests {
     }
 
     #[test]
+    fn parses_nested_season_folder_and_grandparent_show_name() {
+        let q = parse_media_query_with_ancestors(
+            "01 - Rose.mkv",
+            Some("S1"),
+            Some("Doctor Who (2005)"),
+        );
+        assert!(q.is_episode());
+        assert_eq!(q.clean_title, "Doctor Who");
+        assert_eq!(q.year, Some(2005));
+        assert_eq!(q.season, Some(1));
+        assert_eq!(q.episode, Some(1));
+
+        let q2 = parse_media_query_with_ancestors(
+            "Doctor.Who.S02E03.1080p.mkv",
+            Some("Saison 2"),
+            Some("Doctor Who (2005)"),
+        );
+        assert!(q2.is_episode());
+        assert_eq!(q2.clean_title, "Doctor Who");
+        assert_eq!(q2.year, Some(2005));
+        assert_eq!(q2.season, Some(2));
+        assert_eq!(q2.episode, Some(3));
+    }
+
+    #[test]
     fn handles_unicode_case_expansion_without_panic() {
         // Turkish capital I with dot ('İ' U+0130) expands in byte length when lowercased
         let q = parse_media_query("İstanbul Episode 03.mkv", Some("Saison 1"));
         assert!(q.is_episode());
         assert_eq!(q.season, Some(1));
         assert_eq!(q.episode, Some(3));
+    }
+
+    #[test]
+    fn ranks_doctor_who_2005_above_1963_and_2023_when_no_year() {
+        let candidates = vec![
+            json!({
+                "id": 121,
+                "name": "Doctor Who",
+                "original_name": "Doctor Who",
+                "first_air_date": "1963-11-23",
+                "vote_count": 650,
+                "popularity": 120.0,
+                "poster_path": "/classic.jpg",
+                "overview": "Classic 1963 series"
+            }),
+            json!({
+                "id": 57243,
+                "name": "Doctor Who",
+                "original_name": "Doctor Who",
+                "first_air_date": "2005-03-26",
+                "vote_count": 3150,
+                "popularity": 240.0,
+                "poster_path": "/2005.jpg",
+                "overview": "Modern 2005 series"
+            }),
+            json!({
+                "id": 239770,
+                "name": "Doctor Who",
+                "original_name": "Doctor Who",
+                "first_air_date": "2023-11-25",
+                "vote_count": 420,
+                "popularity": 110.0,
+                "poster_path": "/2023.jpg",
+                "overview": "2023 reboot"
+            }),
+        ];
+
+        // "Dr Who" without year -> 2005 wins!
+        let q = parse_media_query("Dr Who S01E01.mkv", None);
+        let ranked = rank_tmdb_candidates(&candidates, &q, true);
+        assert_eq!(ranked[0].0, 57243);
+
+        // Explicit "(1963)" -> 1963 wins!
+        let q_classic = parse_media_query("Doctor Who (1963) S01E01.mkv", None);
+        let ranked_classic = rank_tmdb_candidates(&candidates, &q_classic, true);
+        assert_eq!(ranked_classic[0].0, 121);
     }
 }

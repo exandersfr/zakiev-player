@@ -19,7 +19,7 @@
       --green: #22c55e;
       --green-soft: rgba(34, 197, 94, 0.14);
       --amber: #f59e0b;
-      --amber-soft: rgba(245, 158, 11, 0.16);
+      --amber-soft: rgba(245, 158, 11, 0.18);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -34,7 +34,7 @@
     }
     button, input { font-family: inherit; }
     .app {
-      max-width: 1080px;
+      max-width: 1180px;
       margin: 0 auto;
       padding: 20px 22px 28px;
       min-height: 100vh;
@@ -249,7 +249,7 @@
     .drop-hint {
       border: 1.5px dashed #323846;
       border-radius: 14px;
-      padding: 13px 16px;
+      padding: 12px 16px;
       margin-bottom: 16px;
       background: rgba(19, 21, 27, 0.7);
       display: flex;
@@ -267,7 +267,7 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
     .search-input {
       flex: 1;
@@ -290,18 +290,20 @@
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
     }
+    .chip:hover { border-color: #3c4252; color: var(--text); }
     .chip.active {
       background: var(--accent);
       border-color: var(--accent);
       color: #fff;
     }
 
-    .catalog-list {
+    .catalog-root {
+      flex: 1;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      flex: 1;
+      gap: 16px;
     }
     .empty-state {
       text-align: center;
@@ -313,81 +315,447 @@
     }
     .empty-state h3 { color: var(--text); font-size: 16px; margin-bottom: 6px; }
 
-    .media-card {
+    /* Breadcrumb / Drill-down Bar */
+    .breadcrumb-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 10px 12px;
-      display: flex;
-      align-items: center;
-      gap: 14px;
+      padding: 10px 14px;
     }
-    .media-card.offline { opacity: 0.72; border-color: rgba(245, 158, 11, 0.35); }
-    .poster {
-      width: 58px;
-      height: 84px;
-      border-radius: 9px;
-      background: var(--elevated);
-      border: 1px solid var(--border);
-      overflow: hidden;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--dim);
-      font-size: 11px;
-      font-weight: 700;
-    }
-    .poster img { width: 100%; height: 100%; object-fit: cover; }
-    .media-info { flex: 1; min-width: 0; }
-    .media-title-row {
+    .breadcrumb-trail {
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      font-size: 13.5px;
+      font-weight: 600;
     }
-    .media-title {
-      font-weight: 700;
-      font-size: 14.5px;
+    .crumb-sep { color: var(--dim); }
+    .crumb-current { color: var(--text); font-weight: 700; }
+    .season-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Main Poster Mosaic Grid */
+    .mosaic-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+      gap: 16px;
+    }
+    .poster-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      content-visibility: auto;
+      contain: layout style paint;
+      contain-intrinsic-size: 162px 300px;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .poster-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(255, 59, 29, 0.55);
+    }
+    .poster-card.offline {
+      opacity: 0.76;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .poster-media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      background: linear-gradient(155deg, #1b1e28 0%, #101218 100%);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .poster-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .poster-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 14px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .poster-placeholder-ext {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 1px;
       color: var(--text);
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+    }
+    .poster-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 32%, rgba(11,12,15,0.85) 100%);
+      pointer-events: none;
+    }
+    .card-badges-top {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .card-badges-bottom {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .poster-body {
+      padding: 10px 11px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .poster-title {
+      font-weight: 700;
+      font-size: 13.5px;
+      color: var(--text);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.3;
+    }
+    .poster-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 100%;
     }
+    .watch-progress-track {
+      width: 100%;
+      height: 3.5px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .watch-progress-fill {
+      height: 100%;
+      transition: width 0.2s ease;
+    }
+    .watch-progress-fill.in-progress {
+      background: #e50914;
+    }
+    .watch-progress-fill.completed {
+      background: var(--green);
+      width: 100% !important;
+    }
+
+    /* Series Hero + Season Mosaic */
+    .series-hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      display: flex;
+      gap: 18px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .series-hero-poster {
+      width: 112px;
+      aspect-ratio: 2 / 3;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: var(--dim);
+    }
+    .series-hero-poster img { width: 100%; height: 100%; object-fit: cover; }
+    .series-hero-info { flex: 1; min-width: 240px; }
+    .series-hero-title {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+      margin-bottom: 6px;
+    }
+    .series-hero-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .series-hero-overview {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.55;
+      margin-bottom: 14px;
+      max-width: 760px;
+    }
+    .series-hero-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .season-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 14px;
+    }
+    .season-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      cursor: pointer;
+      contain: layout style paint;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .season-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--accent);
+    }
+    .season-thumb {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      background: linear-gradient(135deg, #1b1e28 0%, #0f1117 100%);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .season-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.52;
+    }
+    .season-big-label {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 36px;
+      font-weight: 900;
+      letter-spacing: -1px;
+      color: #fff;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.8);
+      background: radial-gradient(circle, rgba(11,12,15,0.28) 0%, rgba(11,12,15,0.7) 100%);
+    }
+    .season-body {
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .season-name { font-weight: 700; font-size: 14px; }
+    .season-count { font-size: 12px; color: var(--muted); }
+
+    /* Episodes Mosaic */
+    .episode-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 14px;
+    }
+    .episode-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      content-visibility: auto;
+      contain: layout style paint;
+      contain-intrinsic-size: 240px 230px;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .episode-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(255, 59, 29, 0.55);
+    }
+    .episode-card.offline { opacity: 0.74; border-color: rgba(245, 158, 11, 0.35); }
+    .episode-thumb {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--elevated);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dim);
+      font-weight: 800;
+    }
+    .episode-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .episode-body {
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+    .episode-title {
+      font-weight: 700;
+      font-size: 13.5px;
+      color: var(--text);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .episode-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .episode-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 4px;
+    }
+
+    /* Movie Direct Detail View */
+    .detail-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+    .detail-backdrop {
+      position: relative;
+      width: 100%;
+      height: 210px;
+      background: linear-gradient(135deg, #1b1e28 0%, #0d0f14 100%);
+      overflow: hidden;
+    }
+    .detail-backdrop img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.55;
+    }
+    .detail-backdrop-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(19,21,27,0.15) 0%, rgba(19,21,27,0.96) 100%);
+    }
+    .detail-content {
+      padding: 0 22px 22px;
+      margin-top: -78px;
+      position: relative;
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+    .detail-poster {
+      width: 138px;
+      aspect-ratio: 2 / 3;
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--elevated);
+      border: 2px solid var(--border);
+      flex-shrink: 0;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: var(--dim);
+    }
+    .detail-poster img { width: 100%; height: 100%; object-fit: cover; }
+    .detail-main { flex: 1; min-width: 260px; padding-top: 26px; }
+    .detail-title { font-size: 24px; font-weight: 800; letter-spacing: -0.4px; }
+    .detail-sub { font-size: 13px; color: var(--accent); font-weight: 700; margin-top: 3px; }
+    .detail-badges {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin: 10px 0 12px;
+    }
+    .detail-overview {
+      font-size: 13.5px;
+      color: #c8cfd9;
+      line-height: 1.6;
+      margin-bottom: 14px;
+      max-width: 740px;
+    }
+    .detail-tech {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .detail-path {
+      font-family: Consolas, monospace;
+      color: #d7dde8;
+      word-break: break-all;
+      user-select: text;
+    }
+
     .badge {
       font-size: 10.5px;
       font-weight: 700;
       padding: 2px 7px;
       border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
-    .badge-online { background: var(--green-soft); color: #86efac; }
-    .badge-offline { background: var(--amber-soft); color: #fde68a; }
-    .badge-ext { background: var(--elevated); color: var(--muted); border: 1px solid var(--border); }
-    .badge-rating { background: rgba(250, 204, 21, 0.14); color: #fde047; }
-    .media-meta {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 3px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .media-path {
-      font-family: Consolas, monospace;
-      font-size: 11px;
-      color: var(--dim);
-      margin-top: 2px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      user-select: text;
-    }
-    .media-actions {
-      display: flex;
-      gap: 6px;
-      flex-shrink: 0;
-    }
+    .badge-series { background: rgba(255, 59, 29, 0.9); color: #fff; }
+    .badge-online { background: rgba(11, 12, 15, 0.78); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); }
+    .badge-offline { background: rgba(217, 119, 6, 0.92); color: #fff; }
+    .badge-ext { background: rgba(11, 12, 15, 0.78); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.14); }
+    .badge-rating { background: rgba(11, 12, 15, 0.82); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.35); }
+    .badge-genre { background: var(--elevated); color: var(--text); border: 1px solid var(--border); }
 
     /* Footer at very bottom of scroll */
     .footer {
@@ -427,8 +795,7 @@
     .drop-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(11, 12, 15, 0.88);
-      backdrop-filter: blur(4px);
+      background: rgba(11, 12, 15, 0.94);
       display: none;
       align-items: center;
       justify-content: center;
@@ -461,7 +828,7 @@
     .modal-backdrop.open { display: flex; }
     .modal {
       width: 100%;
-      max-width: 520px;
+      max-width: 540px;
       max-height: 86vh;
       overflow-y: auto;
       background: var(--surface);
@@ -501,7 +868,7 @@
       flex-direction: column;
       gap: 8px;
       margin-top: 10px;
-      max-height: 290px;
+      max-height: 300px;
       overflow-y: auto;
     }
     .tmdb-item {
@@ -542,13 +909,14 @@
       font-weight: 600;
       box-shadow: 0 12px 30px rgba(0,0,0,0.45);
       opacity: 0;
+      visibility: hidden;
       transform: translateY(10px);
-      transition: opacity 0.2s, transform 0.2s;
+      transition: opacity 0.2s, transform 0.2s, visibility 0.2s;
       pointer-events: none;
       z-index: 950;
-      max-width: 400px;
+      max-width: 420px;
     }
-    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.show { opacity: 1; visibility: visible; transform: translateY(0); }
   </style>
 </head>
 <body>
@@ -572,7 +940,7 @@
         <div>
           <div class="brand-title">
             <span id="brandServerName">Zakiev Bridge</span>
-            <span class="version-pill" id="versionPill">v1.3.0</span>
+            <span class="version-pill" id="versionPill">v1.4.0</span>
           </div>
           <div class="brand-sub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
         </div>
@@ -640,18 +1008,22 @@
 
     <section class="drop-hint">
       <div><strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.</div>
-      <button class="btn btn-sm btn-green" id="btnRefreshTmdb">Compléter les infos TMDB manquantes</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-green" id="btnRefreshTmdb">Compléter TMDB</button>
+      </div>
     </section>
 
-    <section class="toolbar">
+    <section class="toolbar" id="toolbar">
       <input class="search-input" id="searchInput" type="search" placeholder="Rechercher un film, une série, un dossier..." />
       <button class="chip active" data-filter="all">Tous</button>
+      <button class="chip" data-filter="movies">Films</button>
+      <button class="chip" data-filter="series">Séries</button>
       <button class="chip" data-filter="online">En ligne</button>
       <button class="chip" data-filter="offline">Hors ligne</button>
       <button class="chip" data-filter="notmdb">Sans TMDB</button>
     </section>
 
-    <main class="catalog-list" id="catalogList"></main>
+    <main class="catalog-root" id="catalogList"></main>
 
     <footer class="footer">
       <div class="footer-links">
@@ -691,6 +1063,9 @@
         <label for="cfgTmdb">Clé API TMDB personnelle (optionnelle)</label>
         <input id="cfgTmdb" type="password" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />
         <div class="field-hint" id="cfgTmdbHint">Chiffrée au repos via Windows DPAPI.</div>
+        <div style="margin-top:8px;">
+          <button class="btn btn-sm" id="btnRefreshAllTmdb">Tout ré-analyser TMDB (corriger anciennes fiches)</button>
+        </div>
       </div>
       <div class="field">
         <label>Mises à jour GitHub (source officielle verrouillée)</label>
@@ -710,13 +1085,13 @@
   <!-- TMDB Manual Match Modal -->
   <div class="modal-backdrop" id="tmdbModal">
     <div class="modal">
-      <h3>Associer une fiche TMDB</h3>
+      <h3 id="tmdbModalHeading">Associer une fiche TMDB</h3>
       <div style="font-size:12px;color:var(--muted);margin-bottom:10px;" id="tmdbTargetName"></div>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         <input class="search-input" id="tmdbSearchInput" type="text" placeholder="Titre du film ou de la série..." />
         <button class="btn btn-primary btn-sm" id="btnTmdbSearch">Chercher</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:8px;">
+      <div id="tmdbSeRow" style="display:flex;gap:8px;margin-bottom:8px;">
         <input class="search-input" id="tmdbSeasonInput" type="number" min="1" placeholder="Saison (optionnel)" style="min-width:0;" />
         <input class="search-input" id="tmdbEpisodeInput" type="number" min="1" placeholder="Épisode (optionnel)" style="min-width:0;" />
       </div>
@@ -740,7 +1115,7 @@
         </svg>
         <div>
           <h3 style="margin:0;">Zakiev Bridge</h3>
-          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 1.3.0</div>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 1.4.0</div>
         </div>
       </div>
 

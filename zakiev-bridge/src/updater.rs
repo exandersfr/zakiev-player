@@ -5,9 +5,10 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use serde_json::Value;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 const MAX_API_BYTES: usize = 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
@@ -64,27 +65,83 @@ pub fn is_allowed_github_url(raw: &str) -> bool {
     )
 }
 
-fn build_github_client() -> Result<Client, String> {
-    let policy = Policy::custom(|attempt| {
-        if attempt.previous().len() >= 5 {
-            return attempt.error("Trop de redirections GitHub.");
+fn shared_github_client() -> Result<&'static Client, String> {
+    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let policy = Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("Trop de redirections GitHub.");
+                }
+                if !is_allowed_github_url(attempt.url().as_str()) {
+                    return attempt.error("Redirection hors domaine GitHub refusée.");
+                }
+                attempt.follow()
+            });
+            Client::builder()
+                .timeout(Duration::from_secs(60))
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(policy)
+                .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
+                .build()
+                .map_err(|_| "Impossible d'initialiser le client HTTPS.".to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+async fn read_bounded_response(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err("Réponse GitHub trop volumineuse.".to_string());
         }
-        if !is_allowed_github_url(attempt.url().as_str()) {
-            return attempt.error("Redirection hors domaine GitHub refusée.");
+    }
+    let mut out = Vec::with_capacity(
+        resp.content_length()
+            .map(|l| (l as usize).min(max_bytes))
+            .unwrap_or(8 * 1024),
+    );
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|_| "Lecture de la réponse GitHub impossible.".to_string())?;
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("Réponse GitHub trop volumineuse.".to_string());
         }
-        attempt.follow()
-    });
-    Client::builder()
-        .timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(policy)
-        .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
-        .build()
-        .map_err(|_| "Impossible d'initialiser le client HTTPS.".to_string())
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+pub fn is_bridge_exe_asset(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    if !low.ends_with(".exe") {
+        return false;
+    }
+    let compact: String = low.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    compact.contains("zakievbridge")
+}
+
+fn normalize_asset_key(name: &str) -> String {
+    name.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if matches!(c, ' ' | '_' | '-') { '.' } else { c })
+        .collect()
+}
+
+pub fn lookup_asset_sha256(sums: &std::collections::HashMap<String, String>, asset_name: &str) -> Option<String> {
+    let exact = asset_name.trim().to_ascii_lowercase();
+    if let Some(h) = sums.get(&exact) {
+        return Some(h.clone());
+    }
+    let norm_target = normalize_asset_key(asset_name);
+    sums.iter()
+        .find(|(k, _)| normalize_asset_key(k) == norm_target)
+        .map(|(_, v)| v.clone())
 }
 
 pub async fn check_github_update() -> UpdateCheckResult {
-    let Ok(client) = build_github_client() else {
+    let Ok(client) = shared_github_client() else {
         return err_result("Erreur client HTTPS.");
     };
 
@@ -121,12 +178,10 @@ pub async fn check_github_update() -> UpdateCheckResult {
         return err_result(&format!("GitHub a répondu HTTP {}.", resp.status().as_u16()));
     }
 
-    let Ok(bytes) = resp.bytes().await else {
-        return err_result("Lecture de la réponse GitHub impossible.");
+    let bytes = match read_bounded_response(resp, MAX_API_BYTES).await {
+        Ok(b) => b,
+        Err(msg) => return err_result(&msg),
     };
-    if bytes.len() > MAX_API_BYTES {
-        return err_result("Réponse GitHub trop volumineuse.");
-    }
 
     let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
         return err_result("Réponse JSON GitHub invalide.");
@@ -169,7 +224,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
             let low = name.to_ascii_lowercase();
             if low == "sha256sums.txt" || low == "checksums.txt" {
                 checksums_url = Some(dl.to_string());
-            } else if low.ends_with(".exe") && low.contains("zakievbridge") {
+            } else if is_bridge_exe_asset(name) {
                 asset_name = Some(name.to_string());
                 download_url = Some(dl.to_string());
             }
@@ -191,9 +246,9 @@ pub async fn check_github_update() -> UpdateCheckResult {
 }
 
 /// Native silent Windows self-update:
-/// - Downloads SHA256SUMS.txt and the new ZakievBridge.exe over validated GitHub HTTPS
+/// - Downloads SHA256SUMS.txt and the new Zakiev Bridge.exe over validated GitHub HTTPS
 /// - Verifies cryptographic SHA-256 digest before touching the installed binary
-/// - Atomically swaps ZakievBridge.exe -> .old and .new -> ZakievBridge.exe in-process
+/// - Atomically swaps the running executable -> .old and .new -> executable in-process
 /// - Spawns the new binary directly with CREATE_NO_WINDOW (zero cmd.exe / zero PowerShell / zero .bat!)
 pub async fn download_and_apply_update<F>(
     info: &UpdateCheckResult,
@@ -221,15 +276,19 @@ where
         .ok_or_else(|| "Fichier SHA256SUMS.txt absent de la release : mise à jour refusée.".to_string())?;
 
     let current_exe = std::env::current_exe()
-        .map_err(|_| "Impossible de localiser ZakievBridge.exe.".to_string())?;
+        .map_err(|_| "Impossible de localiser Zakiev Bridge.exe.".to_string())?;
     if is_reparse_point_or_symlink(&current_exe) {
         return Err("Refus de mise à jour sur un lien symbolique.".to_string());
     }
     let exe_dir = current_exe
         .parent()
         .ok_or_else(|| "Répertoire de l'exécutable invalide.".to_string())?;
+    let exe_name = current_exe
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Zakiev Bridge.exe");
 
-    let client = build_github_client()?;
+    let client = shared_github_client()?;
 
     on_progress(5, "Vérification des empreintes SHA-256...");
     let sums_resp = client
@@ -240,17 +299,12 @@ where
     if !sums_resp.status().is_success() {
         return Err("SHA256SUMS.txt inaccessible sur GitHub.".to_string());
     }
-    let sums_bytes = sums_resp
-        .bytes()
+    let sums_bytes = read_bounded_response(sums_resp, MAX_CHECKSUMS_BYTES)
         .await
-        .map_err(|_| "Lecture de SHA256SUMS.txt impossible.".to_string())?;
-    if sums_bytes.len() > MAX_CHECKSUMS_BYTES {
-        return Err("SHA256SUMS.txt trop volumineux.".to_string());
-    }
+        .map_err(|_| "SHA256SUMS.txt trop volumineux ou illisible.".to_string())?;
     let sums_text = String::from_utf8_lossy(&sums_bytes);
-    let expected_hash = parse_sha256_sums(&sums_text)
-        .get(&asset_name.to_ascii_lowercase())
-        .cloned()
+    let parsed_sums = parse_sha256_sums(&sums_text);
+    let expected_hash = lookup_asset_sha256(&parsed_sums, asset_name)
         .ok_or_else(|| format!("Empreinte SHA-256 absente pour {asset_name}."))?;
 
     on_progress(10, "Téléchargement de la nouvelle version...");
@@ -267,10 +321,11 @@ where
         return Err("Fichier de mise à jour trop volumineux.".to_string());
     }
 
-    let new_path: PathBuf = exe_dir.join(format!("ZakievBridge.exe.{}.new", std::process::id()));
-    let old_path: PathBuf = exe_dir.join("ZakievBridge.exe.old");
+    let new_path: PathBuf = exe_dir.join(format!("{exe_name}.{}.new", std::process::id()));
+    let old_path: PathBuf = exe_dir.join(format!("{exe_name}.old"));
 
-    let mut out_file = fs::File::create(&new_path)
+    let mut out_file = tokio::fs::File::create(&new_path)
+        .await
         .map_err(|_| "Impossible d'écrire dans le dossier de Zakiev Bridge (vérifie les permissions).".to_string())?;
 
     let mut downloaded: u64 = 0;
@@ -281,19 +336,19 @@ where
             Ok(c) => c,
             Err(_) => {
                 drop(out_file);
-                let _ = fs::remove_file(&new_path);
+                let _ = tokio::fs::remove_file(&new_path).await;
                 return Err("Connexion interrompue pendant le téléchargement.".to_string());
             }
         };
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > MAX_EXE_BYTES {
             drop(out_file);
-            let _ = fs::remove_file(&new_path);
+            let _ = tokio::fs::remove_file(&new_path).await;
             return Err("Taille maximale autorisée dépassée.".to_string());
         }
-        if out_file.write_all(&chunk).is_err() {
+        if out_file.write_all(&chunk).await.is_err() {
             drop(out_file);
-            let _ = fs::remove_file(&new_path);
+            let _ = tokio::fs::remove_file(&new_path).await;
             return Err("Erreur d'écriture disque pendant la mise à jour.".to_string());
         }
         if total_len > 0 {
@@ -304,14 +359,18 @@ where
             }
         }
     }
-    let _ = out_file.flush();
+    let _ = out_file.flush().await;
     drop(out_file);
 
     on_progress(92, "Vérification cryptographique SHA-256...");
-    let actual_hash = sha256_hex_file(&new_path).map_err(|e| {
-        let _ = fs::remove_file(&new_path);
-        e
-    })?;
+    let hash_path = new_path.clone();
+    let actual_hash = tokio::task::spawn_blocking(move || sha256_hex_file(&hash_path))
+        .await
+        .map_err(|_| "Erreur tâche de vérification SHA-256.".to_string())?
+        .map_err(|e| {
+            let _ = fs::remove_file(&new_path);
+            e
+        })?;
     if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
         let _ = fs::remove_file(&new_path);
         return Err("Vérification SHA-256 échouée : binaire rejeté par sécurité.".to_string());
@@ -351,7 +410,7 @@ where
     Ok(())
 }
 
-/// Silently removes leftover `ZakievBridge.exe.old` after a self-update restart.
+/// Silently removes leftover `*.exe.old` files after a self-update restart.
 pub fn cleanup_old_binary_if_present() {
     let Ok(current_exe) = std::env::current_exe() else {
         return;
@@ -359,16 +418,31 @@ pub fn cleanup_old_binary_if_present() {
     let Some(exe_dir) = current_exe.parent() else {
         return;
     };
-    let old_path = exe_dir.join("ZakievBridge.exe.old");
-    if !old_path.exists() || is_reparse_point_or_symlink(&old_path) {
+    let mut candidates = Vec::new();
+    if let Some(exe_name) = current_exe.file_name().and_then(|s| s.to_str()) {
+        candidates.push(exe_dir.join(format!("{exe_name}.old")));
+    }
+    for legacy in ["Zakiev Bridge.exe.old", "Zakiev.Bridge.exe.old", "ZakievBridge.exe.old"] {
+        let p = exe_dir.join(legacy);
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+    }
+    let existing: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|p| p.exists() && !is_reparse_point_or_symlink(p))
+        .collect();
+    if existing.is_empty() {
         return;
     }
     std::thread::spawn(move || {
-        for _ in 0..8 {
-            if fs::remove_file(&old_path).is_ok() {
-                break;
+        for old_path in existing {
+            for _ in 0..8 {
+                if fs::remove_file(&old_path).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
             }
-            std::thread::sleep(Duration::from_millis(300));
         }
     });
 }
@@ -402,7 +476,7 @@ mod tests {
     #[test]
     fn github_url_allowlist() {
         assert!(is_allowed_github_url(
-            "https://github.com/exandersfr/zakiev-player/releases/download/v1.3.0/ZakievBridge.exe"
+            "https://github.com/exandersfr/zakiev-player/releases/download/v1.4.0/Zakiev.Bridge.exe"
         ));
         assert!(is_allowed_github_url(
             "https://objects.githubusercontent.com/github-production-release-asset/123"
@@ -410,5 +484,27 @@ mod tests {
         assert!(!is_allowed_github_url("http://github.com/exandersfr/zakiev-player"));
         assert!(!is_allowed_github_url("https://evil.com/ZakievBridge.exe"));
         assert!(!is_allowed_github_url("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn matches_spaced_and_dotted_bridge_exe_assets_and_checksums() {
+        assert!(is_bridge_exe_asset("Zakiev Bridge.exe"));
+        assert!(is_bridge_exe_asset("Zakiev.Bridge.exe"));
+        assert!(is_bridge_exe_asset("ZakievBridge-v1.3.0-windows-x64.exe"));
+        assert!(!is_bridge_exe_asset("OtherApp.exe"));
+        assert!(!is_bridge_exe_asset("Zakiev Bridge.zip"));
+
+        let sums = parse_sha256_sums(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Zakiev Bridge.exe\n",
+        );
+        // GitHub renames spaces to dots on upload -> lookup must still match cleanly!
+        assert_eq!(
+            lookup_asset_sha256(&sums, "Zakiev.Bridge.exe").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+        );
+        assert_eq!(
+            lookup_asset_sha256(&sums, "Zakiev Bridge.exe").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+        );
     }
 }

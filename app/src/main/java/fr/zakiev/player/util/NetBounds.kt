@@ -29,6 +29,19 @@ object NetBounds {
         "release-assets.githubusercontent.com",
     )
 
+    private val ALLOWED_EXTERNAL_HOSTS = setOf(
+        "zakiev.fr",
+        "www.zakiev.fr",
+        "exanders.com",
+        "www.exanders.com",
+        "github.com",
+        "www.github.com",
+        "themoviedb.org",
+        "www.themoviedb.org",
+    )
+
+    private val IPV6_HEX_COLON_REGEX = Regex("^[0-9a-f:]+$")
+
     fun isValidGitHubRepoSlug(repo: String): Boolean {
         if (!GITHUB_REPO_REGEX.matches(repo)) return false
         val parts = repo.split('/')
@@ -45,6 +58,16 @@ object NetBounds {
         if (uri.userInfo != null) return false
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (host !in ALLOWED_GITHUB_DOWNLOAD_HOSTS) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        return true
+    }
+
+    fun isAllowedExternalHttpsUrl(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.userInfo != null) return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        if (host !in ALLOWED_EXTERNAL_HOSTS) return false
         if (uri.port != -1 && uri.port != 443) return false
         return true
     }
@@ -148,7 +171,10 @@ object NetBounds {
                 (o0 == 169 && o1 == 254) ||
                 (o0 == 100 && o1 in 64..127)
         }
-        if (clean == "::1" || clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) {
+        if (clean == "::1") return true
+        if (clean.contains(':') && IPV6_HEX_COLON_REGEX.matches(clean) &&
+            (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd"))
+        ) {
             return true
         }
         return false
@@ -211,6 +237,18 @@ object NetBounds {
         return total
     }
 
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
     fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -221,11 +259,11 @@ object NetBounds {
                 digest.update(buf, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return bytesToHex(digest.digest())
     }
 
     fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        bytesToHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     /**
      * Parses a standard `sha256sum` file (`<64-hex>  <filename>` or `<64-hex> *<filename>`).

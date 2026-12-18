@@ -1,12 +1,12 @@
 use crate::models::{
-    find_sibling_subtitles, opaque_folder_id, CatalogFile, MediaItem, ProgressFile,
-    ProgressRecord, PublicMediaItem, PublicSubtitleEntry, ServerConfig, BRIDGE_VERSION,
-    DISCOVERY_UDP_PORT,
+    default_compiled_tmdb_key, find_sibling_subtitles, opaque_folder_id, CatalogFile, MediaItem,
+    ProgressFile, ProgressRecord, PublicMediaItem, PublicSubtitleEntry, ServerConfig,
+    SubtitleDirIndex, BRIDGE_VERSION, DISCOVERY_UDP_PORT,
 };
 use crate::security::{
-    is_private_lan_ip, is_reparse_point_or_symlink, is_safe_video_file, is_valid_host_header,
+    is_private_lan_ip, is_reparse_point_from_meta, is_safe_video_file_cached, is_valid_host_header,
     is_valid_item_id, unix_now_secs, validate_safe_local_path, verify_pin_argon2,
-    write_bytes_atomic, AuthRateLimiter, TokenManager,
+    write_bytes_atomic, write_bytes_atomic_ex, AuthRateLimiter, TokenManager,
 };
 use axum::{
     body::Body,
@@ -17,35 +17,50 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use bytes::{Bytes, BytesMut};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio::net::UdpSocket;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore};
 use tower::limit::ConcurrencyLimitLayer;
 
 const MAX_SUBTITLE_READ_BYTES: u64 = 5 * 1024 * 1024;
-const STREAM_CHUNK_SIZE: usize = 256 * 1024;
+const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const MAX_CONCURRENT_STREAMS: usize = 24;
+const MAX_CONCURRENT_ARGON2: usize = 4;
 
 pub struct AppState {
     pub data_dir: PathBuf,
+    pub port: u16,
     pub config: RwLock<ServerConfig>,
+    pub cached_display_pin: RwLock<String>,
+    pub cached_custom_tmdb_key: RwLock<String>,
     pub catalog: RwLock<Vec<MediaItem>>,
     pub progress: RwLock<HashMap<String, ProgressRecord>>,
+    pub cached_stats: RwLock<(usize, usize)>,
+    pub ts_magic_cache: Arc<std::sync::Mutex<HashMap<String, (u64, u64, bool)>>>,
     pub http_client: Client,
     pub tokens: TokenManager,
     pub rate_limiter: AuthRateLimiter,
+    pub stream_semaphore: Arc<Semaphore>,
+    pub auth_semaphore: Arc<Semaphore>,
     pub tmdb_refresh_running: AtomicBool,
+    pub update_install_running: AtomicBool,
     pub config_write_lock: Mutex<()>,
     pub catalog_write_lock: Mutex<()>,
     pub progress_write_lock: Mutex<()>,
+    pub progress_pending_ui: std::sync::Mutex<HashMap<String, ProgressRecord>>,
+    pub progress_ui_notify: Arc<Notify>,
+    pub progress_dirty: AtomicBool,
+    pub progress_flush_notify: Arc<Notify>,
 }
 
 impl AppState {
@@ -53,13 +68,29 @@ impl AppState {
         let mut config: ServerConfig = load_json_or_default(&data_dir.join("config.json"));
         let pin_was_created = config.ensure_pin_initialized();
         let catalog_file: CatalogFile = load_json_or_default(&data_dir.join("catalog.json"));
-        let progress_file: ProgressFile = load_json_or_default(&data_dir.join("progress.json"));
+        let mut progress_file: ProgressFile = load_json_or_default(&data_dir.join("progress.json"));
+
+        // Prune orphaned progress records for items no longer in the catalog
+        let valid_ids: HashSet<&str> = catalog_file.items.iter().map(|i| i.id.as_str()).collect();
+        let before_prog = progress_file.records.len();
+        progress_file.records.retain(|k, _| valid_ids.contains(k.as_str()));
+        let pruned_progress = progress_file.records.len() < before_prog;
 
         if pin_was_created || !data_dir.join("config.json").exists() {
             if let Ok(bytes) = serde_json::to_vec_pretty(&config) {
                 let _ = write_bytes_atomic(&data_dir.join("config.json"), &bytes);
             }
         }
+        if pruned_progress {
+            if let Ok(bytes) = serde_json::to_vec(&progress_file) {
+                let _ = write_bytes_atomic_ex(&data_dir.join("progress.json"), &bytes, false);
+            }
+        }
+
+        let display_pin = config.display_pin_for_local_ui();
+        let custom_tmdb = config.custom_tmdb_key();
+        let port = config.port;
+        let initial_total = catalog_file.items.len();
 
         let http_client = Client::builder()
             .timeout(Duration::from_secs(10))
@@ -69,16 +100,37 @@ impl AppState {
 
         Self {
             data_dir,
+            port,
             config: RwLock::new(config),
+            cached_display_pin: RwLock::new(display_pin),
+            cached_custom_tmdb_key: RwLock::new(custom_tmdb),
             catalog: RwLock::new(catalog_file.items),
             progress: RwLock::new(progress_file.records),
+            cached_stats: RwLock::new((initial_total, initial_total)),
+            ts_magic_cache: Arc::new(std::sync::Mutex::new(HashMap::new())),
             http_client,
             tokens: TokenManager::new(),
             rate_limiter: AuthRateLimiter::new(),
+            stream_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS)),
+            auth_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ARGON2)),
             tmdb_refresh_running: AtomicBool::new(false),
+            update_install_running: AtomicBool::new(false),
             config_write_lock: Mutex::new(()),
             catalog_write_lock: Mutex::new(()),
             progress_write_lock: Mutex::new(()),
+            progress_pending_ui: std::sync::Mutex::new(HashMap::new()),
+            progress_ui_notify: Arc::new(Notify::new()),
+            progress_dirty: AtomicBool::new(false),
+            progress_flush_notify: Arc::new(Notify::new()),
+        }
+    }
+
+    pub async fn effective_tmdb_key(&self) -> String {
+        let custom = self.cached_custom_tmdb_key.read().await;
+        if !custom.is_empty() {
+            custom.clone()
+        } else {
+            default_compiled_tmdb_key().to_string()
         }
     }
 
@@ -107,14 +159,14 @@ impl AppState {
         .await;
     }
 
-    pub async fn save_progress(&self) {
+    pub async fn save_progress(&self, write_through: bool) {
         let _guard = self.progress_write_lock.lock().await;
         let records = self.progress.read().await.clone();
         let path = self.data_dir.join("progress.json");
         let _ = tokio::task::spawn_blocking(move || {
             let wrapper = ProgressFile { records };
-            if let Ok(bytes) = serde_json::to_vec_pretty(&wrapper) {
-                let _ = write_bytes_atomic(&path, &bytes);
+            if let Ok(bytes) = serde_json::to_vec(&wrapper) {
+                let _ = write_bytes_atomic_ex(&path, &bytes, write_through);
             }
         })
         .await;
@@ -153,11 +205,12 @@ async fn security_headers_and_host_guard(
     req: Request,
     next: Next,
 ) -> Response {
-    let expected_port = state.config.read().await.port;
-    if let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) {
-        if !is_valid_host_header(host_val, expected_port) {
-            return (StatusCode::FORBIDDEN, "Host non autorisé").into_response();
-        }
+    let expected_port = state.port;
+    let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return (StatusCode::BAD_REQUEST, "En-tête Host requis").into_response();
+    };
+    if !is_valid_host_header(host_val, expected_port) {
+        return (StatusCode::FORBIDDEN, "Host non autorisé").into_response();
     }
 
     let mut resp = next.run(req).await;
@@ -209,23 +262,13 @@ struct PingResponse {
 }
 
 async fn ping_handler(State(state): State<Arc<AppState>>) -> Json<PingResponse> {
-    let cfg = state.config.read().await.clone();
-    let items = state.catalog.read().await.clone();
-    let (total, online) = tokio::task::spawn_blocking(move || {
-        let total = items.len();
-        let online = items
-            .iter()
-            .filter(|i| is_safe_video_file(Path::new(&i.file_path), &i.extension))
-            .count();
-        (total, online)
-    })
-    .await
-    .unwrap_or((0, 0));
+    let server_name = state.config.read().await.server_name.clone();
+    let (total, online) = *state.cached_stats.read().await;
 
     Json(PingResponse {
         app: "ZakievBridge",
         version: BRIDGE_VERSION,
-        server_name: cfg.server_name,
+        server_name,
         requires_pin: true,
         total_items: total,
         online_items: online,
@@ -259,6 +302,10 @@ async fn auth_handler(
             .into_response();
     }
 
+    let _argon_permit = match state.auth_semaphore.clone().acquire_owned().await {
+        Ok(p) => p,
+        Err(_) => return (StatusCode::SERVICE_UNAVAILABLE, "Serveur occupé").into_response(),
+    };
     let pin_hash = state.config.read().await.pin_hash.clone();
     let candidate = req.pin.trim().to_string();
 
@@ -267,6 +314,7 @@ async fn auth_handler(
     })
     .await
     .unwrap_or(false);
+    drop(_argon_permit);
 
     if !verified {
         state.rate_limiter.record_failure(ip);
@@ -298,18 +346,32 @@ async fn library_handler(
         return resp;
     }
 
-    let cfg = state.config.read().await.clone();
+    let server_name = state.config.read().await.server_name.clone();
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
+    let ts_cache = state.ts_magic_cache.clone();
 
-    let public_items = tokio::task::spawn_blocking(move || {
-        items
+    let (public_items, total_count, online_count) = tokio::task::spawn_blocking(move || {
+        let mut sub_index = SubtitleDirIndex::default();
+        let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
+        let total_count = items.len();
+        let mut online_count = 0usize;
+        let out = items
             .into_iter()
             .map(|item| {
                 let p = Path::new(&item.file_path);
-                let is_available = is_safe_video_file(p, &item.extension);
+                let is_available = is_safe_video_file_cached(
+                    p,
+                    &item.extension,
+                    Some(&mut ancestor_cache),
+                    Some((&item.id, &ts_cache)),
+                );
+                if is_available {
+                    online_count += 1;
+                }
                 let subtitles = if is_available {
-                    find_sibling_subtitles(p)
+                    sub_index
+                        .find_for_video(p)
                         .into_iter()
                         .map(|s| PublicSubtitleEntry {
                             index: s.index,
@@ -321,11 +383,30 @@ async fn library_handler(
                     Vec::new()
                 };
                 let prog = progress.get(&item.id).cloned();
+                let display_folder = {
+                    let (parent, grandparent) = crate::tmdb::extract_ancestor_folders(p);
+                    if let (Some(par), Some(gp)) = (parent, grandparent) {
+                        if crate::tmdb::find_folder_season(&par).is_some()
+                            && !gp.eq_ignore_ascii_case("series")
+                            && !gp.eq_ignore_ascii_case("séries")
+                            && !gp.eq_ignore_ascii_case("films")
+                            && !gp.eq_ignore_ascii_case("movies")
+                            && !gp.eq_ignore_ascii_case("videos")
+                            && !gp.eq_ignore_ascii_case("vidéos")
+                        {
+                            format!("{gp} • {par}")
+                        } else {
+                            item.folder_name
+                        }
+                    } else {
+                        item.folder_name
+                    }
+                };
                 PublicMediaItem {
                     id: item.id,
                     file_name: item.file_name,
                     title: item.title,
-                    folder_name: item.folder_name,
+                    folder_name: display_folder,
                     folder_id: opaque_folder_id(&item.folder_path),
                     size_bytes: item.size_bytes,
                     extension: item.extension,
@@ -336,13 +417,16 @@ async fn library_handler(
                     progress: prog,
                 }
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (out, total_count, online_count)
     })
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(|_| (Vec::new(), 0, 0));
+
+    *state.cached_stats.write().await = (total_count, online_count);
 
     Json(LibraryResponse {
-        server_name: cfg.server_name,
+        server_name,
         version: BRIDGE_VERSION,
         items: public_items,
     })
@@ -457,11 +541,26 @@ async fn stream_handler(
         return (StatusCode::NOT_FOUND, "Média introuvable").into_response();
     };
 
+    let stream_permit = match state.stream_semaphore.clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Trop de flux vidéo simultanés sur Zakiev Bridge",
+            )
+                .into_response();
+        }
+    };
+
     let path_buf = PathBuf::from(&item.file_path);
     let ext_clone = item.extension.clone();
-    let safe_check = tokio::task::spawn_blocking(move || is_safe_video_file(&path_buf, &ext_clone))
-        .await
-        .unwrap_or(false);
+    let item_id_clone = item.id.clone();
+    let ts_cache = state.ts_magic_cache.clone();
+    let safe_check = tokio::task::spawn_blocking(move || {
+        is_safe_video_file_cached(&path_buf, &ext_clone, None, Some((&item_id_clone, &ts_cache)))
+    })
+    .await
+    .unwrap_or(false);
     if !safe_check {
         let drive = item.drive_label.unwrap_or_else(|| "Disque externe".to_string());
         return (
@@ -502,7 +601,7 @@ async fn stream_handler(
         }
 
         let limited = file.take(chunk_len);
-        let stream = async_reader_stream(limited);
+        let stream = async_reader_stream(limited, stream_permit);
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, content_type)
@@ -516,7 +615,7 @@ async fn stream_handler(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let stream = async_reader_stream(file);
+    let stream = async_reader_stream(file, stream_permit);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
@@ -528,18 +627,30 @@ async fn stream_handler(
 
 fn async_reader_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     reader: R,
-) -> impl futures_util::Stream<Item = Result<Vec<u8>, std::io::Error>> + Send + 'static {
-    futures_util::stream::unfold(reader, |mut r| async move {
-        let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
-        match r.read(&mut buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok(buf), r))
+    permit: OwnedSemaphorePermit,
+) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
+    let initial_buf = BytesMut::with_capacity(STREAM_CHUNK_SIZE);
+    futures_util::stream::unfold(
+        (Some(reader), initial_buf, permit),
+        |(mut reader_opt, mut buf, permit)| async move {
+            let r = reader_opt.as_mut()?;
+            buf.clear();
+            if buf.capacity() < STREAM_CHUNK_SIZE {
+                buf.reserve(STREAM_CHUNK_SIZE);
             }
-            Err(e) => Some((Err(e), r)),
-        }
-    })
+            match r.read_buf(&mut buf).await {
+                Ok(0) => None,
+                Ok(_) => {
+                    let chunk = buf.split().freeze();
+                    Some((Ok(chunk), (reader_opt, buf, permit)))
+                }
+                Err(e) => {
+                    // Drop the reader so the stream terminates cleanly on the next poll
+                    Some((Err(e), (None, buf, permit)))
+                }
+            }
+        },
+    )
 }
 
 async fn subtitle_handler(
@@ -560,36 +671,43 @@ async fn subtitle_handler(
     };
 
     let video_path = PathBuf::from(&item.file_path);
-    let sub_path_opt = tokio::task::spawn_blocking(move || {
-        find_sibling_subtitles(&video_path)
-            .into_iter()
-            .nth(sub_index)
-            .map(|s| PathBuf::from(s.path))
-    })
-    .await
-    .ok()
-    .flatten();
-
-    let Some(sub_path) = sub_path_opt else {
-        return (StatusCode::NOT_FOUND, "Sous-titre introuvable").into_response();
-    };
-
-    let check_path = sub_path.clone();
-    let valid_sub = tokio::task::spawn_blocking(move || {
-        validate_safe_local_path(&check_path).is_ok() && !is_reparse_point_or_symlink(&check_path)
-    })
-    .await
-    .unwrap_or(false);
-    if !valid_sub {
-        return (StatusCode::FORBIDDEN, "Sous-titre refusé").into_response();
+    enum SubCheck {
+        NotFound,
+        Forbidden,
+        TooLarge,
+        Ok(PathBuf),
     }
 
-    let Ok(meta) = tokio::fs::metadata(&sub_path).await else {
-        return (StatusCode::NOT_FOUND, "Sous-titre inaccessible").into_response();
+    let check_res = tokio::task::spawn_blocking(move || {
+        let Some(sub) = find_sibling_subtitles(&video_path).into_iter().nth(sub_index) else {
+            return SubCheck::NotFound;
+        };
+        let p = PathBuf::from(sub.path);
+        if validate_safe_local_path(&p).is_err() {
+            return SubCheck::Forbidden;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            return SubCheck::NotFound;
+        };
+        if is_reparse_point_from_meta(&meta) || !meta.is_file() {
+            return SubCheck::Forbidden;
+        }
+        if meta.len() > MAX_SUBTITLE_READ_BYTES {
+            return SubCheck::TooLarge;
+        }
+        SubCheck::Ok(p)
+    })
+    .await
+    .unwrap_or(SubCheck::NotFound);
+
+    let sub_path = match check_res {
+        SubCheck::NotFound => return (StatusCode::NOT_FOUND, "Sous-titre introuvable").into_response(),
+        SubCheck::Forbidden => return (StatusCode::FORBIDDEN, "Sous-titre refusé").into_response(),
+        SubCheck::TooLarge => {
+            return (StatusCode::PAYLOAD_TOO_LARGE, "Sous-titre trop volumineux").into_response()
+        }
+        SubCheck::Ok(p) => p,
     };
-    if meta.len() > MAX_SUBTITLE_READ_BYTES {
-        return (StatusCode::PAYLOAD_TOO_LARGE, "Sous-titre trop volumineux").into_response();
-    }
 
     match tokio::fs::read(&sub_path).await {
         Ok(bytes) => (
@@ -628,18 +746,30 @@ async fn save_progress_handler(
         return (StatusCode::NOT_FOUND, "Média inconnu").into_response();
     }
 
+    let record = ProgressRecord {
+        position_ms: req.position_ms,
+        duration_ms: req.duration_ms,
+        updated_at: unix_now_secs(),
+    };
+    let is_completed = req.duration_ms > 0 && req.position_ms.saturating_mul(100) >= req.duration_ms.saturating_mul(95);
+
     {
         let mut prog = state.progress.write().await;
-        prog.insert(
-            id,
-            ProgressRecord {
-                position_ms: req.position_ms,
-                duration_ms: req.duration_ms,
-                updated_at: unix_now_secs(),
-            },
-        );
+        prog.insert(id.clone(), record.clone());
     }
-    state.save_progress().await;
+
+    // Queue lightweight delta UI update (never triggers a full disk scan or DOM rebuild!)
+    if let Ok(mut pending) = state.progress_pending_ui.lock() {
+        pending.insert(id, record);
+    }
+    state.progress_ui_notify.notify_one();
+
+    // Debounced disk persistence (flush promptly when episode/movie reaches >= 95% completion)
+    state.progress_dirty.store(true, Ordering::Release);
+    if is_completed {
+        state.progress_flush_notify.notify_one();
+    }
+
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -647,6 +777,7 @@ async fn save_progress_handler(
 /// - Responds ONLY to `ZAKIEV_BRIDGE_DISCOVER`
 /// - Rejects non-private source IPs
 /// - Global rate limit (max 20 responses/sec) to prevent UDP amplification
+/// - Backoff on persistent socket errors (e.g., sleep/Wi-Fi reset) so it never busy-spins CPU
 pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
     let Ok(socket) = UdpSocket::bind(("0.0.0.0", DISCOVERY_UDP_PORT)).await else {
         return;
@@ -654,10 +785,25 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
     let mut buf = [0u8; 256];
     let mut window_start = Instant::now();
     let mut responses_in_window: u32 = 0;
+    let mut consecutive_errors: u32 = 0;
 
     loop {
-        let Ok((n, peer)) = socket.recv_from(&mut buf).await else {
-            continue;
+        let (n, peer) = match socket.recv_from(&mut buf).await {
+            Ok(v) => {
+                consecutive_errors = 0;
+                v
+            }
+            Err(e) => {
+                // Ignore harmless Windows ICMP port-unreachable (10054) / oversized datagram (10040)
+                let raw_code = e.raw_os_error();
+                if matches!(raw_code, Some(10054) | Some(10040)) {
+                    continue;
+                }
+                consecutive_errors = consecutive_errors.saturating_add(1);
+                let backoff_ms = (250u64 << consecutive_errors.min(3)).min(2000);
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                continue;
+            }
         };
         if !is_private_lan_ip(peer.ip()) {
             continue;
@@ -677,13 +823,19 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
         }
         responses_in_window += 1;
 
-        let cfg = state.config.read().await.clone();
-        let safe_name: String = cfg.server_name.chars().take(48).collect();
+        let safe_name: String = state
+            .config
+            .read()
+            .await
+            .server_name
+            .chars()
+            .take(48)
+            .collect();
         let payload = serde_json::json!({
             "app": "ZakievBridge",
             "version": BRIDGE_VERSION,
             "serverName": safe_name,
-            "port": cfg.port,
+            "port": state.port,
             "requiresPin": true,
         });
         if let Ok(bytes) = serde_json::to_vec(&payload) {

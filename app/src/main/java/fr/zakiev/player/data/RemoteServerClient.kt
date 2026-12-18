@@ -58,12 +58,12 @@ class RemoteServerClient(private val context: Context) {
     val config: StateFlow<ServerConnectionConfig> = _config.asStateFlow()
 
     @Volatile
-    private var cachedSessionToken: String = secretPrefs.getString(KEY_SESSION_TOKEN)
+    private var cachedSessionToken: String? = null
 
     private fun loadConfig(): ServerConnectionConfig {
         val rawUrl = plainPrefs.getString(KEY_BASE_URL, "").orEmpty()
         val validUrl = NetBounds.normalizeAndValidateServerBaseUrl(rawUrl).orEmpty()
-        val hasPin = secretPrefs.getString(KEY_PIN).isNotBlank()
+        val hasPin = secretPrefs.hasKey(KEY_PIN)
         return ServerConnectionConfig(
             baseUrl = validUrl,
             hasPin = hasPin,
@@ -213,8 +213,11 @@ class RemoteServerClient(private val context: Context) {
     private fun ensureSessionToken(baseUrl: String, explicitPin: String? = null, forceRefresh: Boolean = false): AuthTokenResult {
         val currentCfg = _config.value
         val sameServer = baseUrl == currentCfg.baseUrl
-        if (!forceRefresh && explicitPin == null && sameServer && cachedSessionToken.isNotBlank()) {
-            return AuthTokenResult.Ok(cachedSessionToken)
+        val existingToken = cachedSessionToken ?: secretPrefs.getString(KEY_SESSION_TOKEN).also {
+            cachedSessionToken = it
+        }
+        if (!forceRefresh && explicitPin == null && sameServer && existingToken.isNotBlank()) {
+            return AuthTokenResult.Ok(existingToken)
         }
         val pinToUse = (explicitPin ?: if (sameServer) secretPrefs.getString(KEY_PIN) else "").trim()
         val authRes = authenticateForToken(baseUrl, pinToUse)
@@ -351,7 +354,14 @@ class RemoteServerClient(private val context: Context) {
                     .put("durationMs", durationMs.coerceAtLeast(0L))
                     .toString()
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                conn.responseCode
+                val code = conn.responseCode
+                // Drain response body so HttpURLConnection can reuse the keep-alive TCP socket
+                runCatching {
+                    (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { stream ->
+                        val drain = ByteArray(1024)
+                        while (stream.read(drain) > 0) { /* drain */ }
+                    }
+                }
             } finally {
                 conn.disconnect()
             }

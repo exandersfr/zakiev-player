@@ -2,9 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Réseau (métadonnées TMDB, Zakiev Bridge LAN & mises à jour GitHub) -->
+    <!-- Réseau (métadonnées TMDB, Zakiev Bridge LAN & vérification mises à jour GitHub) -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Stockage moderne Android 13+ / Android 14+ accès sélectif / Android <= 12 -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -30,16 +29,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Zakiev"
         tools:targetApi="35">
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
 
         <activity
             android:name=".MainActivity"

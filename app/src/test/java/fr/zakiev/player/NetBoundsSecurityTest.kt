@@ -69,13 +69,26 @@ class NetBoundsSecurityTest {
             "https://bridge.zakiev.fr",
             NetBounds.normalizeAndValidateServerBaseUrl("https://bridge.zakiev.fr"),
         )
-        // Public cleartext HTTP must be rejected
+        // Public cleartext HTTP must be rejected (including public domains starting with fc/fd)
         assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://example.com:8765"))
+        assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://fd-example.com:8765"))
+        assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://fc-cdn.org:8765"))
+        assertEquals(
+            "http://[fd7a:115c:a1e0::1]:8765",
+            NetBounds.normalizeAndValidateServerBaseUrl("http://[fd7a:115c:a1e0::1]:8765"),
+        )
         // Userinfo, paths, queries, invalid ports must be rejected
         assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://user:pass@192.168.1.1:8765"))
         assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://192.168.1.1:8765/evil"))
         assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://192.168.1.1:8765?a=1"))
         assertNull(NetBounds.normalizeAndValidateServerBaseUrl("http://192.168.1.1:99999"))
+
+        // External HTTPS allowlist
+        assertTrue(NetBounds.isAllowedExternalHttpsUrl("https://github.com/exandersfr/zakiev-player/releases/latest"))
+        assertTrue(NetBounds.isAllowedExternalHttpsUrl("https://zakiev.fr"))
+        assertTrue(NetBounds.isAllowedExternalHttpsUrl("https://exanders.com"))
+        assertFalse(NetBounds.isAllowedExternalHttpsUrl("https://evil.example/zakiev"))
+        assertFalse(NetBounds.isAllowedExternalHttpsUrl("http://github.com/exandersfr/zakiev-player"))
     }
 
     @Test

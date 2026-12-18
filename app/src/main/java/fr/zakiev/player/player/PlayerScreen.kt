@@ -56,7 +56,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,8 +71,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.VideoThumbnailCache
+import fr.zakiev.player.engine.PlaybackProgress
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.PlayerUiState
@@ -82,8 +83,18 @@ import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
 import fr.zakiev.player.util.TimeFormatter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.roundToInt
+
+private val ControlsScrimBrush = Brush.verticalGradient(
+    0.0f to Color(0xB3000000),
+    0.26f to Color(0x28000000),
+    0.68f to Color(0x28000000),
+    1.0f to Color(0xCC000000),
+)
 
 private data class DoubleTapHud(
     val isForward: Boolean,
@@ -99,8 +110,9 @@ private data class HorizontalScrubHud(
 @Composable
 fun PlayerScreen(
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
     metadataMap: Map<String, MediaMetadata>,
-    historyMap: Map<String, PlaybackRecord>,
+    historyFlow: StateFlow<Map<String, PlaybackRecord>>,
     remoteImageCache: RemoteImageCache,
     thumbnailCache: VideoThumbnailCache,
     isInPipMode: Boolean,
@@ -134,7 +146,6 @@ fun PlayerScreen(
     onVolumeDelta: (Float) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val latestState by rememberUpdatedState(state)
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -251,6 +262,12 @@ fun PlayerScreen(
                     onAttachVideoLayout(layout)
                 }
             },
+            onRelease = { layout ->
+                if (videoLayoutRef === layout) {
+                    videoLayoutRef = null
+                }
+                onDetachVideoLayout(layout)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -260,9 +277,8 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .playerGestures(
                     enabled = gesturesEnabled,
-                    scope = scope,
-                    getDurationMs = { latestState.durationMs },
-                    getCurrentPositionMs = { latestState.positionMs },
+                    getDurationMs = { progressFlow.value.durationMs.takeIf { it > 0L } ?: latestState.durationMs },
+                    getCurrentPositionMs = { progressFlow.value.positionMs },
                     onSingleTap = {
                         controlsVisible = !controlsVisible
                         if (controlsVisible) pokeAutoHide()
@@ -425,6 +441,7 @@ fun PlayerScreen(
         ) {
             PlayerControlsOverlay(
                 state = state,
+                progressFlow = progressFlow,
                 displayTitle = displayTitle,
                 isLandscape = isLandscape,
                 metadataMap = metadataMap,
@@ -481,7 +498,12 @@ fun PlayerScreen(
         }
 
         // 9. Right-side sliding panel ("Plus d'épisodes" & "Infos TMDB") — playback continues!
-        if (!isInPipMode) {
+        if (!isInPipMode && sidePanel != PlayerSidePanelType.NONE) {
+            val panelHistoryMap by if (sidePanel == PlayerSidePanelType.EPISODES) {
+                historyFlow.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf(emptyMap()) }
+            }
             PlayerSidePanelOverlay(
                 panelType = sidePanel,
                 folderName = state.folderName,
@@ -490,7 +512,7 @@ fun PlayerScreen(
                 currentMediaKey = state.mediaKey,
                 currentRawTitle = state.title,
                 metadataMap = metadataMap,
-                historyMap = historyMap,
+                historyMap = panelHistoryMap,
                 remoteImageCache = remoteImageCache,
                 thumbnailCache = thumbnailCache,
                 onSelectEpisode = { index ->
@@ -719,6 +741,7 @@ fun PlayerScreen(
 @Composable
 private fun PlayerControlsOverlay(
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
     displayTitle: String,
     isLandscape: Boolean,
     metadataMap: Map<String, MediaMetadata>,
@@ -746,14 +769,7 @@ private fun PlayerControlsOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to Color(0xB3000000),
-                    0.26f to Color(0x28000000),
-                    0.68f to Color(0x28000000),
-                    1.0f to Color(0xCC000000),
-                )
-            )
+            .background(ControlsScrimBrush)
             .safeDrawingPadding(),
     ) {
         // TOP BAR — Chevron down + clean title (tappable for TMDB info) + outline [CC] + outline Gear
@@ -828,19 +844,11 @@ private fun PlayerControlsOverlay(
             horizontalArrangement = Arrangement.spacedBy(52.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val prevEnabled = state.hasPreviousInPlaylist || state.positionMs > 5_000L
-            IconButton(
+            PreviousTransportButton(
+                hasPreviousInPlaylist = state.hasPreviousInPlaylist,
+                progressFlow = progressFlow,
                 onClick = onPreviousEpisode,
-                enabled = prevEnabled,
-                modifier = Modifier.size(52.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Précédent",
-                    tint = if (prevEnabled) Color.White else Color(0x55FFFFFF),
-                    modifier = Modifier.size(36.dp),
-                )
-            }
+            )
 
             Box(
                 modifier = Modifier
@@ -895,70 +903,16 @@ private fun PlayerControlsOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 8.dp),
         ) {
-            // Row directly above the seek bar: Timestamp (left) + Fullscreen/Collapse (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable(onClick = onToggleRemainingTime),
-                    ) {
-                        val rightTime = if (showRemainingTime && state.durationMs > 0L) {
-                            "-${TimeFormatter.formatDuration((state.durationMs - state.positionMs).coerceAtLeast(0L))}"
-                        } else {
-                            TimeFormatter.formatDuration(state.durationMs)
-                        }
-                        Text(
-                            text = TimeFormatter.formatDuration(state.positionMs),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = " / $rightTime",
-                            color = Color(0xB3FFFFFF),
-                            fontSize = 13.sp,
-                        )
-                    }
-
-                    if (kotlin.math.abs(state.playbackSpeed - 1.0f) >= 0.01f) {
-                        Text(
-                            text = formatSpeedLabel(state.playbackSpeed),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFF0033))
-                                .clickable(onClick = onOpenSpeed)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onToggleOrientation,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                        contentDescription = "Plein écran / Pivoter",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-
-            // Sleek Zakiev seek bar
-            PlayerSeekBar(
-                positionMs = state.positionMs,
-                durationMs = state.durationMs,
+            // Isolated high-frequency progress leaf: ONLY this row + seekbar recomposes on TimeChanged!
+            PlayerTimeAndSeekBar(
+                progressFlow = progressFlow,
+                fallbackDurationMs = state.durationMs,
+                playbackSpeed = state.playbackSpeed,
+                isLandscape = isLandscape,
+                showRemainingTime = showRemainingTime,
+                onToggleRemainingTime = onToggleRemainingTime,
+                onOpenSpeed = onOpenSpeed,
+                onToggleOrientation = onToggleOrientation,
                 onScrubStart = onScrubStart,
                 onScrubMove = onScrubMove,
                 onScrubEnd = onScrubEnd,
@@ -1011,6 +965,116 @@ private fun PlayerControlsOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun PreviousTransportButton(
+    hasPreviousInPlaylist: Boolean,
+    progressFlow: StateFlow<PlaybackProgress>,
+    onClick: () -> Unit,
+) {
+    val pastFiveSeconds by remember(progressFlow) {
+        progressFlow.map { it.positionMs > 5_000L }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = progressFlow.value.positionMs > 5_000L)
+    val prevEnabled = hasPreviousInPlaylist || pastFiveSeconds
+    IconButton(
+        onClick = onClick,
+        enabled = prevEnabled,
+        modifier = Modifier.size(52.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.SkipPrevious,
+            contentDescription = "Précédent",
+            tint = if (prevEnabled) Color.White else Color(0x55FFFFFF),
+            modifier = Modifier.size(36.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlayerTimeAndSeekBar(
+    progressFlow: StateFlow<PlaybackProgress>,
+    fallbackDurationMs: Long,
+    playbackSpeed: Float,
+    isLandscape: Boolean,
+    showRemainingTime: Boolean,
+    onToggleRemainingTime: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onScrubStart: () -> Unit,
+    onScrubMove: (Long) -> Unit,
+    onScrubEnd: (Long) -> Unit,
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val durationMs = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+    val positionMs = progress.positionMs
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable(onClick = onToggleRemainingTime),
+            ) {
+                val rightTime = if (showRemainingTime && durationMs > 0L) {
+                    "-${TimeFormatter.formatDuration((durationMs - positionMs).coerceAtLeast(0L))}"
+                } else {
+                    TimeFormatter.formatDuration(durationMs)
+                }
+                Text(
+                    text = TimeFormatter.formatDuration(positionMs),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = " / $rightTime",
+                    color = Color(0xB3FFFFFF),
+                    fontSize = 13.sp,
+                )
+            }
+
+            if (kotlin.math.abs(playbackSpeed - 1.0f) >= 0.01f) {
+                Text(
+                    text = formatSpeedLabel(playbackSpeed),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFF0033))
+                        .clickable(onClick = onOpenSpeed)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onToggleOrientation,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                contentDescription = "Plein écran / Pivoter",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+
+    PlayerSeekBar(
+        positionMs = positionMs,
+        durationMs = durationMs,
+        onScrubStart = onScrubStart,
+        onScrubMove = onScrubMove,
+        onScrubEnd = onScrubEnd,
+    )
 }
 
 @Composable

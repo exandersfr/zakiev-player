@@ -232,6 +232,15 @@ impl AuthRateLimiter {
             Err(_) => return,
         };
         let now = Instant::now();
+        if !map.contains_key(&ip) && map.len() >= MAX_RATE_LIMIT_IPS {
+            if let Some(oldest_ip) = map
+                .iter()
+                .min_by_key(|(_, v)| v.last_seen)
+                .map(|(k, _)| *k)
+            {
+                map.remove(&oldest_ip);
+            }
+        }
         let entry = map.entry(ip).or_insert(RateEntry {
             failures: 0,
             locked_until: None,
@@ -325,9 +334,24 @@ pub fn is_valid_item_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Rejects UNC paths (`\\server\share`), Windows device namespaces (`\\.\`, `\\?\`), relative paths,
-/// parent traversal, sensitive system directories, and symlinks/NTFS junctions.
-pub fn validate_safe_local_path(path: &Path) -> Result<(), String> {
+/// Checks whether a `fs::Metadata` (from `symlink_metadata`) represents a symlink or Windows NTFS reparse point.
+pub fn is_reparse_point_from_meta(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates path syntax and blocked system folders without hitting the filesystem.
+fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     if raw.is_empty()
         || raw.starts_with("\\\\")
@@ -358,11 +382,46 @@ pub fn validate_safe_local_path(path: &Path) -> Result<(), String> {
     if blocked_fragments.iter().any(|frag| lower.contains(frag)) {
         return Err("Répertoire système ou sensible refusé.".to_string());
     }
+    Ok(())
+}
 
+/// Rejects symlinks/NTFS junctions on ancestor directories using an optional per-batch cache.
+pub fn validate_ancestors_safe(
+    path: &Path,
+    mut ancestor_cache: Option<&mut HashMap<PathBuf, bool>>,
+) -> Result<(), String> {
+    for ancestor in path.ancestors().skip(1) {
+        if ancestor.parent().is_none() {
+            break;
+        }
+        if let Some(cache) = ancestor_cache.as_deref_mut() {
+            if let Some(&is_safe) = cache.get(ancestor) {
+                if !is_safe {
+                    return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
+                }
+                // All ancestors above this cached directory were already verified safe.
+                break;
+            }
+            let safe = !is_reparse_point_or_symlink(ancestor);
+            cache.insert(ancestor.to_path_buf(), safe);
+            if !safe {
+                return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
+            }
+        } else if is_reparse_point_or_symlink(ancestor) {
+            return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Rejects UNC paths (`\\server\share`), Windows device namespaces (`\\.\`, `\\?\`), relative paths,
+/// parent traversal, sensitive system directories, and symlinks/NTFS junctions.
+pub fn validate_safe_local_path(path: &Path) -> Result<(), String> {
+    validate_path_syntax_and_blocklist(path)?;
     if is_reparse_point_or_symlink(path) {
         return Err("Lien symbolique ou jonction NTFS refusé.".to_string());
     }
-    Ok(())
+    validate_ancestors_safe(path, None)
 }
 
 /// Returns true if `path` is a symlink or a Windows NTFS reparse point / junction.
@@ -370,18 +429,7 @@ pub fn is_reparse_point_or_symlink(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
+    is_reparse_point_from_meta(&meta)
 }
 
 /// Verifies MPEG-TS binary sync byte (`0x47`) at offset 0 and 188 (or 192 for M2TS)
@@ -402,18 +450,57 @@ pub fn verify_mpeg_ts_magic(path: &Path) -> bool {
     standard_ts || m2ts_192
 }
 
+#[allow(dead_code)]
 pub fn is_safe_video_file(path: &Path, ext: &str) -> bool {
-    if validate_safe_local_path(path).is_err() {
+    is_safe_video_file_cached(path, ext, None, None)
+}
+
+/// Fast single-`symlink_metadata` video safety check with optional ancestor cache and `.ts` magic cache
+/// keyed by `(file_size, mtime_secs)` so streaming Range requests & catalog refreshes don't repeatedly
+/// stat every ancestor directory or re-read 576 bytes of every `.ts` file.
+pub fn is_safe_video_file_cached(
+    path: &Path,
+    ext: &str,
+    ancestor_cache: Option<&mut HashMap<PathBuf, bool>>,
+    ts_cache: Option<(&str, &Mutex<HashMap<String, (u64, u64, bool)>>)>,
+) -> bool {
+    if validate_path_syntax_and_blocklist(path).is_err() {
         return false;
     }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
+    if is_reparse_point_from_meta(&meta) || !meta.is_file() {
         return false;
     }
-    let low = ext.to_ascii_lowercase();
-    if low == "ts" {
+    if validate_ancestors_safe(path, ancestor_cache).is_err() {
+        return false;
+    }
+    if ext.eq_ignore_ascii_case("ts") {
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Some((item_id, cache_mutex)) = ts_cache {
+            if let Ok(guard) = cache_mutex.lock() {
+                if let Some(&(c_size, c_mtime, c_ok)) = guard.get(item_id) {
+                    if c_size == size && c_mtime == mtime {
+                        return c_ok;
+                    }
+                }
+            }
+            let valid = verify_mpeg_ts_magic(path);
+            if let Ok(mut guard) = cache_mutex.lock() {
+                if guard.len() >= 2048 && !guard.contains_key(item_id) {
+                    guard.clear();
+                }
+                guard.insert(item_id.to_string(), (size, mtime, valid));
+            }
+            return valid;
+        }
         return verify_mpeg_ts_magic(path);
     }
     true
@@ -421,6 +508,11 @@ pub fn is_safe_video_file(path: &Path, ext: &str) -> bool {
 
 /// Writes bytes atomically using a unique temporary file and atomic rename (`MoveFileExW` on Windows).
 pub fn write_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    write_bytes_atomic_ex(path, data, true)
+}
+
+/// Atomic file replacement with optional `MOVEFILE_WRITE_THROUGH` (omit for frequent non-critical progress ticks).
+pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
     }
@@ -442,13 +534,12 @@ pub fn write_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         };
         let src_w: Vec<u16> = tmp_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let dst_w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let ok = unsafe {
-            MoveFileExW(
-                src_w.as_ptr(),
-                dst_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
+        let flags = if write_through {
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        } else {
+            MOVEFILE_REPLACE_EXISTING
         };
+        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
         if ok == 0 {
             let _ = fs::remove_file(&tmp_path);
             return Err("MoveFileExW atomic replace failed".to_string());
@@ -458,6 +549,7 @@ pub fn write_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 
     #[cfg(not(windows))]
     {
+        let _ = write_through;
         fs::rename(&tmp_path, path).map_err(|e| {
             let _ = fs::remove_file(&tmp_path);
             format!("rename: {e}")
@@ -549,8 +641,11 @@ pub fn dpapi_unprotect_base64(stored: &str) -> Option<String> {
     if ok == 0 || out_blob.pbData.is_null() {
         return None;
     }
-    let slice = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) };
+    let slice = unsafe { std::slice::from_raw_parts_mut(out_blob.pbData, out_blob.cbData as usize) };
     let result = std::str::from_utf8(slice).ok().map(|s| s.to_string());
+    for b in slice.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
     unsafe {
         LocalFree(out_blob.pbData as _);
     }

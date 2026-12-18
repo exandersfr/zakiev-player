@@ -6,18 +6,50 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+enum class WatchStatus {
+    UNWATCHED,
+    IN_PROGRESS,
+    COMPLETED,
+}
+
 object ResumePolicy {
-    const val MIN_RESUME_MS = 5_000L
-    const val END_THRESHOLD_MS = 15_000L
-    const val END_THRESHOLD_FRACTION = 0.96f
+    const val MIN_RESUME_FRACTION = 0.05f         // 5% of video duration
+    const val MIN_RESUME_MS = 180_000L            // 3 minutes
+    const val COMPLETED_THRESHOLD_FRACTION = 0.95f // 95% watched -> completed (green bar)
+
+    /**
+     * Effective start threshold before Netflix-style resume & red progress bar activate:
+     * whichever is reached first between 5% of video duration and 3 minutes.
+     */
+    fun startThresholdMs(durationMs: Long): Long {
+        if (durationMs <= 0L) return MIN_RESUME_MS
+        val fivePercentMs = (durationMs.toDouble() * MIN_RESUME_FRACTION.toDouble()).toLong()
+        return minOf(fivePercentMs, MIN_RESUME_MS).coerceAtLeast(1_000L)
+    }
+
+    fun isCompleted(positionMs: Long, durationMs: Long): Boolean {
+        if (durationMs <= 0L || positionMs <= 0L) return false
+        return (positionMs.toDouble() / durationMs.toDouble()) >= COMPLETED_THRESHOLD_FRACTION.toDouble()
+    }
 
     fun shouldResume(positionMs: Long, durationMs: Long): Boolean {
-        if (positionMs < MIN_RESUME_MS) return false
-        if (durationMs <= 0L) return true
-        val remaining = durationMs - positionMs
-        val fraction = positionMs.toFloat() / durationMs.toFloat()
-        return remaining > END_THRESHOLD_MS && fraction < END_THRESHOLD_FRACTION
+        if (positionMs <= 0L) return false
+        if (isCompleted(positionMs, durationMs)) return false
+        return positionMs >= startThresholdMs(durationMs)
     }
+
+    fun watchStatus(positionMs: Long, durationMs: Long): WatchStatus = when {
+        isCompleted(positionMs, durationMs) -> WatchStatus.COMPLETED
+        shouldResume(positionMs, durationMs) -> WatchStatus.IN_PROGRESS
+        else -> WatchStatus.UNWATCHED
+    }
+
+    fun progressFraction(positionMs: Long, durationMs: Long): Float =
+        if (durationMs > 0L && positionMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
 
     fun computeResumePosition(record: PlaybackRecord?): Long {
         if (record == null) return 0L

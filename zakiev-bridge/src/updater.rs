@@ -376,7 +376,7 @@ where
         return Err("Vérification SHA-256 échouée : binaire rejeté par sécurité.".to_string());
     }
 
-    on_progress(96, "Remplacement silencieux et redémarrage...");
+    on_progress(96, "Application de la mise à jour et redémarrage...");
     if old_path.exists() && !is_reparse_point_or_symlink(&old_path) {
         let _ = fs::remove_file(&old_path);
     }

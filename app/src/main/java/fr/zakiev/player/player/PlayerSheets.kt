@@ -1,7 +1,7 @@
 package fr.zakiev.player.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +27,9 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,7 +58,11 @@ import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.model.TrackOption
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.tvClickable
+import fr.zakiev.player.ui.tv.tvFocusHighlight
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class PlayerSheetType {
     SETTINGS,
@@ -83,6 +90,8 @@ fun PlayerBottomSheetHost(
     onResetSubtitleDelay: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectScaleMode: (VideoScaleMode) -> Unit,
+    onToggleManualZoom: (Boolean) -> Unit,
+    onResetManualZoom: () -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
@@ -113,6 +122,7 @@ fun PlayerBottomSheetHost(
                         onDismiss()
                         onOpenMediaInfoPanel()
                     },
+                    onToggleManualZoom = onToggleManualZoom,
                     onToggleAutoPip = onToggleAutoPip,
                     onEnterPip = {
                         onDismiss()
@@ -159,6 +169,13 @@ fun PlayerBottomSheetHost(
 
                 PlayerSheetType.SCALE -> ScaleModeSheetContent(
                     currentMode = state.scaleMode,
+                    manualZoomEnabled = state.manualZoomEnabled,
+                    manualZoomFactor = state.manualZoomFactor,
+                    onToggleManualZoom = onToggleManualZoom,
+                    onResetManualZoom = {
+                        onResetManualZoom()
+                        onDismiss()
+                    },
                     onSelect = {
                         onSelectScaleMode(it)
                         onDismiss()
@@ -175,15 +192,22 @@ private fun SettingsMenuContent(
     currentMetadata: MediaMetadata?,
     onOpenSheet: (PlayerSheetType) -> Unit,
     onOpenInfo: () -> Unit,
+    onToggleManualZoom: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name ?: "Par défaut"
     val activeSubName = state.subtitleTracks.firstOrNull { it.isSelected }?.name ?: "Désactivé"
     val infoValue = currentMetadata?.let { meta ->
         listOfNotNull(meta.formattedRating?.let { "★ $it" }, meta.year).joinToString(" • ").ifBlank { "Voir la fiche" }
     } ?: "Rechercher"
+    val formatValue = if (state.manualZoomFactor > 1.01f) {
+        "Manuel (${(state.manualZoomFactor * 100f).roundToInt()}%)"
+    } else {
+        state.scaleMode.label
+    }
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
         SheetHeader(title = "Paramètres")
@@ -214,56 +238,66 @@ private fun SettingsMenuContent(
         SettingsMenuRow(
             icon = Icons.Rounded.AspectRatio,
             label = "Format d'affichage",
-            value = state.scaleMode.label,
+            value = formatValue,
             onClick = { onOpenSheet(PlayerSheetType.SCALE) },
         )
-        HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
-        SettingsMenuRow(
-            icon = Icons.Rounded.PictureInPictureAlt,
-            label = "Mode Picture-in-Picture",
-            value = "Fenêtre flottante",
-            onClick = onEnterPip,
-        )
-        SettingsMenuRow(
-            icon = Icons.Rounded.Headphones,
-            label = "Audio en arrière-plan",
-            value = "Écoute écran éteint",
-            onClick = onEnterBackgroundAudio,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onToggleAutoPip(!state.autoPipEnabled) }
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PictureInPictureAlt,
-                contentDescription = null,
-                tint = ZakievColors.TextSecondary,
-                modifier = Modifier.size(22.dp),
+        if (!isTv) {
+            ManualZoomToggleRow(
+                enabled = state.manualZoomEnabled,
+                onToggle = onToggleManualZoom,
             )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "PiP automatique en quittant",
-                    color = ZakievColors.TextPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
+            HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
+            SettingsMenuRow(
+                icon = Icons.Rounded.PictureInPictureAlt,
+                label = "Mode Picture-in-Picture",
+                value = "Fenêtre flottante",
+                onClick = onEnterPip,
+            )
+            SettingsMenuRow(
+                icon = Icons.Rounded.Headphones,
+                label = "Audio en arrière-plan",
+                value = "Écoute écran éteint",
+                onClick = onEnterBackgroundAudio,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvClickable(
+                        shape = RoundedCornerShape(10.dp),
+                        focusedScale = 1.0f,
+                        onClick = { onToggleAutoPip(!state.autoPipEnabled) },
+                    )
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = null,
+                    tint = ZakievColors.TextSecondary,
+                    modifier = Modifier.size(22.dp),
                 )
-                Text(
-                    text = if (state.autoPipEnabled) "Fenêtre flottante sur accueil" else "Audio seul en arrière-plan",
-                    color = ZakievColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PiP automatique en quittant",
+                        color = ZakievColors.TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = if (state.autoPipEnabled) "Fenêtre flottante sur accueil" else "Audio seul en arrière-plan",
+                        color = ZakievColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = state.autoPipEnabled,
+                    onCheckedChange = onToggleAutoPip,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ZakievColors.Accent,
+                    ),
                 )
             }
-            Switch(
-                checked = state.autoPipEnabled,
-                onCheckedChange = onToggleAutoPip,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = ZakievColors.Accent,
-                ),
-            )
         }
     }
 }
@@ -278,7 +312,11 @@ private fun SettingsMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.0f,
+                onClick = onClick,
+            )
             .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -426,9 +464,18 @@ private fun DelayChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.height(34.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .height(34.dp)
+            .tvFocusHighlight(
+                shape = RoundedCornerShape(10.dp),
+                borderWidth = 2.dp,
+                focusedScale = 1.05f,
+                interactionSource = interactionSource,
+            ),
         contentPadding = PaddingValues(horizontal = 4.dp),
         shape = RoundedCornerShape(10.dp),
     ) {
@@ -456,17 +503,104 @@ private fun SpeedSheetContent(
 }
 
 @Composable
+private fun ManualZoomToggleRow(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.0f,
+                onClick = { onToggle(!enabled) },
+            )
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.ZoomIn,
+            contentDescription = null,
+            tint = if (enabled) ZakievColors.Accent else ZakievColors.TextSecondary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Zoom manuel (pincement)",
+                color = ZakievColors.TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = if (enabled) {
+                    "ON : pince librement de 100% à 400%"
+                } else {
+                    "OFF : pince pour remplir les 4 bords auto"
+                },
+                color = ZakievColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = ZakievColors.Accent,
+            ),
+        )
+    }
+}
+
+@Composable
 private fun ScaleModeSheetContent(
     currentMode: VideoScaleMode,
+    manualZoomEnabled: Boolean,
+    manualZoomFactor: Float,
+    onToggleManualZoom: (Boolean) -> Unit,
+    onResetManualZoom: () -> Unit,
     onSelect: (VideoScaleMode) -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val isManualZoomActive = manualZoomFactor > 1.01f
     SheetHeader(title = "Format d'affichage")
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        if (!isTv) {
+            ManualZoomToggleRow(
+                enabled = manualZoomEnabled,
+                onToggle = onToggleManualZoom,
+            )
+            if (isManualZoomActive) {
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onResetManualZoom,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = null,
+                        tint = ZakievColors.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Réinitialiser le zoom (${(manualZoomFactor * 100f).roundToInt()}% → 100%)",
+                        color = ZakievColors.TextPrimary,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
+        }
         VideoScaleMode.entries.forEach { mode ->
             SelectableOptionRow(
                 label = mode.label,
+                subtitle = mode.subtitle,
                 badge = null,
-                selected = currentMode == mode,
+                selected = !isManualZoomActive && currentMode == mode,
                 onClick = { onSelect(mode) },
             )
         }
@@ -488,24 +622,39 @@ private fun SelectableOptionRow(
     label: String,
     badge: String?,
     selected: Boolean,
+    subtitle: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.0f,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            color = if (selected) ZakievColors.Accent else ZakievColors.TextPrimary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = if (selected) ZakievColors.Accent else ZakievColors.TextPrimary,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = ZakievColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (badge != null) {
             Spacer(Modifier.width(8.dp))
             Text(

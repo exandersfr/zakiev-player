@@ -26,6 +26,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,6 +41,8 @@ import fr.zakiev.player.R
 import fr.zakiev.player.ZakievApp
 import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.ui.theme.ZakievTheme
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.TimeFormatter
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.roundToInt
@@ -58,6 +61,8 @@ class PlayerActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
     private var brightnessLevel by mutableFloatStateOf(0.5f)
     private var volumeLevel by mutableFloatStateOf(0.5f)
+    private var isTvDevice: Boolean = false
+    private var remoteKeyHandler: ((Int) -> Boolean)? = null
 
     private var currentVideoLayout: VLCVideoLayout? = null
     private var suppressAutoPipOnce: Boolean = false
@@ -82,6 +87,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isTvDevice = TvDeviceDetector.isTv(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -97,7 +103,8 @@ class PlayerActivity : ComponentActivity() {
         handleLaunchIntent(intent)
 
         setContent {
-            ZakievTheme {
+            CompositionLocalProvider(LocalIsTv provides isTvDevice) {
+                ZakievTheme {
                 val playerState by controller.state.collectAsStateWithLifecycle()
                 val metadataMap by app.tmdbRepository.metadataMap.collectAsStateWithLifecycle()
 
@@ -126,7 +133,8 @@ class PlayerActivity : ComponentActivity() {
                     playerState.videoHeight,
                     isInPipModeState,
                 ) {
-                    if (!isInPipModeState &&
+                    if (!isTvDevice &&
+                        !isInPipModeState &&
                         playerState.hasMedia &&
                         playerState.hasKnownVideoDimensions &&
                         manualOrientationForMediaKey != playerState.mediaKey
@@ -157,6 +165,7 @@ class PlayerActivity : ComponentActivity() {
                 PlayerScreen(
                     state = playerState,
                     progressFlow = controller.progress,
+                    zoomFactorFlow = controller.zoomFactor,
                     metadataMap = metadataMap,
                     historyFlow = app.historyStore.records,
                     remoteImageCache = app.remoteImageCache,
@@ -164,6 +173,7 @@ class PlayerActivity : ComponentActivity() {
                     isInPipMode = isInPipModeState,
                     brightnessLevel = brightnessLevel,
                     volumeLevel = volumeLevel,
+                    getAutoFillZoomFactor = { controller.getCurrentAutoFillZoomFactor() },
                     onAttachVideoLayout = { layout ->
                         currentVideoLayout = layout
                         controller.attachVideoLayout(layout)
@@ -174,12 +184,19 @@ class PlayerActivity : ComponentActivity() {
                         }
                         controller.detachVideoLayout(layout)
                     },
+                    onRegisterRemoteKeyHandler = { handler ->
+                        remoteKeyHandler = handler
+                    },
                     onBack = {
                         suppressAutoPipOnce = true
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        if (!isTvDevice) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
                         finish()
                     },
                     onTogglePlayPause = { controller.togglePlayPause() },
+                    onPlay = { controller.play() },
+                    onPause = { controller.pause() },
                     onPreviousEpisode = { controller.playPreviousInPlaylist() },
                     onNextEpisode = { controller.playNextInPlaylist() },
                     onSelectEpisodeIndex = { index -> controller.playPlaylistIndex(index) },
@@ -205,6 +222,11 @@ class PlayerActivity : ComponentActivity() {
                     onAdjustSubtitleDelay = { controller.adjustSubtitleDelay(it) },
                     onResetSubtitleDelay = { controller.setSubtitleDelayMs(0L) },
                     onSelectScaleMode = { controller.setScaleMode(it) },
+                    onToggleManualZoom = { controller.setManualZoomEnabled(it) },
+                    onManualPinchStart = { controller.beginManualPinchZoom() },
+                    onManualPinchUpdate = { controller.updateManualPinchZoom(it) },
+                    onManualPinchEnd = { controller.endManualPinchZoom(it) },
+                    onResetManualZoom = { controller.resetManualZoom() },
                     onToggleAutoPip = { enabled ->
                         controller.setAutoPipEnabled(enabled)
                         updatePipParamsIfSupported(controller.state.value.copy(autoPipEnabled = enabled))
@@ -238,6 +260,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     },
                 )
+                }
             }
         }
     }
@@ -253,6 +276,7 @@ class PlayerActivity : ComponentActivity() {
         suppressAutoPipOnce = false
         wasInPipSession = isInPictureInPictureMode
         isInPipModeState = isInPictureInPictureMode
+        controller.setPipMode(isInPictureInPictureMode)
         applyImmersiveSystemBars()
         if (controller.state.value.hasMedia) {
             currentVideoLayout?.let { layout ->
@@ -271,7 +295,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 8..11 auto-PiP on Home press (Android 12+ uses setAutoEnterEnabled)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (!isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             val state = controller.state.value
             if (state.isPlaying && state.autoPipEnabled && !suppressAutoPipOnce && supportsPip()) {
                 enterPipExplicitly()
@@ -282,6 +306,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState = isInPictureInPictureMode
+        controller.setPipMode(isInPictureInPictureMode)
         if (isInPictureInPictureMode) {
             wasInPipSession = true
         } else {
@@ -307,6 +332,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        remoteKeyHandler = null
         currentVideoLayout?.let { layout ->
             controller.detachVideoLayout(layout)
         }
@@ -319,6 +345,10 @@ class PlayerActivity : ComponentActivity() {
             window.decorView.post {
                 volumeLevel = readSystemVolumeFraction()
             }
+            return super.onKeyDown(keyCode, event)
+        }
+        if (remoteKeyHandler?.invoke(keyCode) == true) {
+            return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -351,7 +381,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun supportsPip(): Boolean =
-        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        !isTvDevice && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     private fun buildPipParams(state: PlayerUiState): PictureInPictureParams {
         val (w, h) = TimeFormatter.clampPipAspectRatio(state.videoWidth, state.videoHeight)

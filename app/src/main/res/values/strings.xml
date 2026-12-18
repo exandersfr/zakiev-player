@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
+    <string name="app_name_tv">ZK Player</string>
     <string name="notification_channel_name">Lecture vidéo et audio</string>
     <string name="notification_channel_description">Contrôles de lecture en cours et lecture en arrière-plan</string>
     <string name="action_play">Lecture</string>

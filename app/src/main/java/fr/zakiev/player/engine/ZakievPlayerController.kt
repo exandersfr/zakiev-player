@@ -12,12 +12,18 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.Gravity
+import android.view.SurfaceView
+import android.view.View
+import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.data.DiscoveredSubtitle
 import fr.zakiev.player.util.NetBounds
+import fr.zakiev.player.util.VideoZoomMath
 import fr.zakiev.player.data.FolderPlaylistResolver
 import fr.zakiev.player.data.PlaybackHistoryStore
+import fr.zakiev.player.data.PlayerPreferencesStore
 import fr.zakiev.player.data.RemoteServerClient
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.SubtitleFinder
@@ -29,6 +35,8 @@ import fr.zakiev.player.model.RemoteMediaItem
 import fr.zakiev.player.model.TrackOption
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.service.PlaybackService
+import fr.zakiev.player.ui.tv.TvBranding
+import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.UriMetaResolver
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -58,23 +66,34 @@ class ZakievPlayerController(
     private val playlistResolver: FolderPlaylistResolver,
     private val tmdbRepository: TmdbMetadataRepository,
     private val remoteServerClient: RemoteServerClient,
+    private val playerPreferencesStore: PlayerPreferencesStore,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val isTvDevice: Boolean by lazy { TvDeviceDetector.isTv(appContext) }
     private val ioScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
     )
 
-    private val _state = MutableStateFlow(PlayerUiState())
+    private val _state = MutableStateFlow(
+        PlayerUiState(
+            manualZoomEnabled = playerPreferencesStore.preferences.value.manualZoomEnabled,
+        )
+    )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     // Dedicated high-frequency flow for TimeChanged (~3-4 Hz) so full PlayerScreen / LibraryScreen never recompose on ticks
     private val _progress = MutableStateFlow(PlaybackProgress())
     val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
 
+    // Dedicated high-frequency flow for continuous manual pinch zoom (~60 Hz) so full PlayerScreen never recomposes while pinching
+    private val _zoomFactor = MutableStateFlow(VideoZoomMath.MIN_MANUAL_ZOOM)
+    val zoomFactor: StateFlow<Float> = _zoomFactor.asStateFlow()
+
     private var libVlc: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
     private var attachedLayout: VLCVideoLayout? = null
     private var isLayoutAttachedToPlayer: Boolean = false
+    private var isInPipMode: Boolean = false
     private var activePfd: ParcelFileDescriptor? = null
 
     private var mediaGeneration: Long = 0L
@@ -172,6 +191,41 @@ class ZakievPlayerController(
         refreshTracks()
     }
 
+    private val reapplyZoomRunnable = Runnable {
+        if (!isInPipMode) {
+            val z = _zoomFactor.value
+            if (z > 1.001f) {
+                applyManualZoomInternal(z)
+            }
+        }
+    }
+
+    private val layoutBoundsChangeListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+            if (!isInPipMode && _zoomFactor.value > 1.001f) {
+                // Run right after LibVLC VideoHelper's own posted updateVideoSurfaces() runnable
+                mainHandler.removeCallbacks(reapplyZoomRunnable)
+                mainHandler.post(reapplyZoomRunnable)
+            }
+        }
+    }
+
+    init {
+        ioScope.launch {
+            playerPreferencesStore.preferences.collect { prefs ->
+                runOnMain {
+                    if (_state.value.manualZoomEnabled != prefs.manualZoomEnabled) {
+                        _state.update { it.copy(manualZoomEnabled = prefs.manualZoomEnabled) }
+                        if (!prefs.manualZoomEnabled && _zoomFactor.value > 1.001f) {
+                            val targetMode = if (_zoomFactor.value >= 1.12f) VideoScaleMode.FILL else VideoScaleMode.FIT
+                            setScaleMode(targetMode, showFeedback = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun ensurePlayerInitialized(): MediaPlayer {
         mediaPlayer?.let { return it }
 
@@ -201,6 +255,10 @@ class ZakievPlayerController(
             player.attachViews(layout, null, true, false)
             player.videoScale = _state.value.scaleMode.toVlcScaleType()
             isLayoutAttachedToPlayer = true
+            if (!isInPipMode && _zoomFactor.value > 1.001f) {
+                mainHandler.removeCallbacks(reapplyZoomRunnable)
+                mainHandler.post(reapplyZoomRunnable)
+            }
         }
         return player
     }
@@ -257,7 +315,10 @@ class ZakievPlayerController(
                         _state.update {
                             it.copy(
                                 isBuffering = false,
-                                errorMessage = "Authentification Zakiev Bridge requise ou expirée.",
+                                errorMessage = TvBranding.sanitizeText(
+                                    "Authentification Zakiev Bridge requise ou expirée.",
+                                    isTvDevice,
+                                ),
                             )
                         }
                     }
@@ -444,6 +505,7 @@ class ZakievPlayerController(
             runCatching { media.release() }
         }
 
+        _zoomFactor.value = VideoZoomMath.MIN_MANUAL_ZOOM
         player.videoScale = _state.value.scaleMode.toVlcScaleType()
         player.rate = normalSpeed
         player.volume = 100
@@ -472,6 +534,7 @@ class ZakievPlayerController(
                 hasKnownVideoDimensions = hasHintDims,
                 playbackSpeed = normalSpeed,
                 isTempFastSpeed = false,
+                manualZoomFactor = VideoZoomMath.MIN_MANUAL_ZOOM,
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
                 activeAudioTrackId = -1,
@@ -608,7 +671,7 @@ class ZakievPlayerController(
             if (!remoteId.isNullOrBlank()) {
                 val baseUrl = remoteServerClient.config.value.baseUrl
                 if (baseUrl.isBlank()) {
-                    showBanner("Zakiev Bridge non connecté")
+                    showBanner(TvBranding.sanitizeText("Zakiev Bridge non connecté", isTvDevice))
                     return@runOnMain
                 }
                 mediaGeneration += 1L
@@ -623,7 +686,10 @@ class ZakievPlayerController(
                             _state.update {
                                 it.copy(
                                     isBuffering = false,
-                                    errorMessage = "Session Zakiev Bridge expirée.",
+                                    errorMessage = TvBranding.sanitizeText(
+                                        "Session Zakiev Bridge expirée.",
+                                        isTvDevice,
+                                    ),
                                 )
                             }
                         }
@@ -717,11 +783,13 @@ class ZakievPlayerController(
     fun attachVideoLayout(layout: VLCVideoLayout) {
         runOnMain {
             if (attachedLayout === layout && isLayoutAttachedToPlayer && mediaPlayer != null) return@runOnMain
+            attachedLayout?.removeOnLayoutChangeListener(layoutBoundsChangeListener)
             if (attachedLayout != null && isLayoutAttachedToPlayer) {
                 runCatching { mediaPlayer?.detachViews() }
                 isLayoutAttachedToPlayer = false
             }
             attachedLayout = layout
+            layout.addOnLayoutChangeListener(layoutBoundsChangeListener)
             val player = mediaPlayer ?: if (_state.value.hasMedia) ensurePlayerInitialized() else return@runOnMain
             if (!isLayoutAttachedToPlayer) {
                 player.attachViews(layout, null, true, false)
@@ -729,12 +797,18 @@ class ZakievPlayerController(
                 isLayoutAttachedToPlayer = true
             }
             updateVideoDimensions()
+            if (!isInPipMode && _zoomFactor.value > 1.001f) {
+                mainHandler.removeCallbacks(reapplyZoomRunnable)
+                mainHandler.post(reapplyZoomRunnable)
+            }
         }
     }
 
     fun detachVideoLayout(layout: VLCVideoLayout) {
         runOnMain {
             if (attachedLayout !== layout) return@runOnMain
+            mainHandler.removeCallbacks(reapplyZoomRunnable)
+            layout.removeOnLayoutChangeListener(layoutBoundsChangeListener)
             attachedLayout = null
             if (isLayoutAttachedToPlayer) {
                 runCatching { mediaPlayer?.detachViews() }
@@ -943,8 +1017,10 @@ class ZakievPlayerController(
 
     fun setScaleMode(mode: VideoScaleMode, showFeedback: Boolean = true) {
         runOnMain {
+            mainHandler.removeCallbacks(reapplyZoomRunnable)
+            _zoomFactor.value = VideoZoomMath.MIN_MANUAL_ZOOM
             mediaPlayer?.videoScale = mode.toVlcScaleType()
-            _state.update { it.copy(scaleMode = mode) }
+            _state.update { it.copy(scaleMode = mode, manualZoomFactor = VideoZoomMath.MIN_MANUAL_ZOOM) }
             if (showFeedback) {
                 showBanner("Format : ${mode.label}")
             }
@@ -953,6 +1029,196 @@ class ZakievPlayerController(
 
     fun cycleScaleMode() {
         setScaleMode(_state.value.scaleMode.next(), showFeedback = true)
+    }
+
+    fun setManualZoomEnabled(enabled: Boolean, showFeedback: Boolean = true) {
+        runOnMain {
+            playerPreferencesStore.setManualZoomEnabled(enabled)
+            _state.update { it.copy(manualZoomEnabled = enabled) }
+            if (!enabled && _zoomFactor.value > 1.001f) {
+                val targetMode = if (_zoomFactor.value >= 1.12f) VideoScaleMode.FILL else VideoScaleMode.FIT
+                setScaleMode(targetMode, showFeedback = false)
+            }
+            if (showFeedback) {
+                showBanner(
+                    if (enabled) "Zoom manuel activé (pince avec 2 doigts)"
+                    else "Zoom auto activé (adapte aux 4 bords)"
+                )
+            }
+        }
+    }
+
+    fun setPipMode(inPip: Boolean) {
+        runOnMain {
+            if (isInPipMode == inPip) return@runOnMain
+            isInPipMode = inPip
+            val player = mediaPlayer ?: return@runOnMain
+            if (inPip) {
+                mainHandler.removeCallbacks(reapplyZoomRunnable)
+                if (_zoomFactor.value > 1.001f || _state.value.scaleMode != VideoScaleMode.FIT) {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                }
+            } else {
+                val z = _zoomFactor.value
+                if (z > 1.001f) {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                    mainHandler.removeCallbacks(reapplyZoomRunnable)
+                    mainHandler.post(reapplyZoomRunnable)
+                } else {
+                    player.videoScale = _state.value.scaleMode.toVlcScaleType()
+                }
+            }
+        }
+    }
+
+    fun getCurrentAutoFillZoomFactor(): Float {
+        val (sw, sh) = getSurfaceContainerSize() ?: return VideoZoomMath.MIN_MANUAL_ZOOM
+        val (vw, vh) = getEffectiveVideoDisplaySize() ?: return VideoZoomMath.MIN_MANUAL_ZOOM
+        return VideoZoomMath.computeAutoFillZoomFactor(sw, sh, vw, vh)
+    }
+
+    fun beginManualPinchZoom(): Float {
+        val existing = _zoomFactor.value
+        if (existing > 1.001f) return existing
+        if (_state.value.scaleMode == VideoScaleMode.FILL) {
+            return getCurrentAutoFillZoomFactor()
+        }
+        return VideoZoomMath.MIN_MANUAL_ZOOM
+    }
+
+    fun updateManualPinchZoom(rawZoom: Float) {
+        runOnMain {
+            if (isInPipMode) return@runOnMain
+            val prevZoom = _zoomFactor.value
+            val clamped = VideoZoomMath.clampManualZoom(rawZoom)
+            _zoomFactor.value = clamped
+            if (_state.value.scaleMode != VideoScaleMode.FIT) {
+                _state.update { it.copy(scaleMode = VideoScaleMode.FIT) }
+                mediaPlayer?.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            }
+            if (clamped <= 1.001f) {
+                if (prevZoom > 1.001f) {
+                    mediaPlayer?.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                }
+            } else {
+                applyManualZoomInternal(clamped)
+            }
+        }
+    }
+
+    fun endManualPinchZoom(rawZoom: Float) {
+        runOnMain {
+            if (isInPipMode) return@runOnMain
+            val snapped = VideoZoomMath.snapManualZoomOnEnd(rawZoom)
+            _zoomFactor.value = snapped
+            _state.update { it.copy(scaleMode = VideoScaleMode.FIT, manualZoomFactor = snapped) }
+            if (snapped <= 1.001f) {
+                mediaPlayer?.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            } else {
+                applyManualZoomInternal(snapped)
+            }
+        }
+    }
+
+    fun resetManualZoom(showFeedback: Boolean = true) {
+        setScaleMode(VideoScaleMode.FIT, showFeedback = false)
+        if (showFeedback) {
+            showBanner("Zoom réinitialisé (100%)")
+        }
+    }
+
+    private fun getSurfaceContainerSize(): Pair<Int, Int>? {
+        val layout = attachedLayout ?: return null
+        val frame = findSurfaceFrame(layout)
+        val w = frame.width.takeIf { it > 0 } ?: layout.width
+        val h = frame.height.takeIf { it > 0 } ?: layout.height
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    private fun findSurfaceFrame(layout: VLCVideoLayout): FrameLayout {
+        for (i in 0 until layout.childCount) {
+            val child = layout.getChildAt(i)
+            if (child is FrameLayout) return child
+        }
+        return layout
+    }
+
+    private fun findVideoSurfaceView(layout: VLCVideoLayout): SurfaceView? {
+        val frame = findSurfaceFrame(layout)
+        for (i in 0 until frame.childCount) {
+            val child = frame.getChildAt(i)
+            if (child is SurfaceView) return child
+        }
+        return null
+    }
+
+    private fun getEffectiveVideoDisplaySize(): Pair<Int, Int>? {
+        val track = mediaPlayer?.currentVideoTrack
+        if (track != null && track.width > 0 && track.height > 0) {
+            val isRotated = when (track.orientation) {
+                IMedia.VideoTrack.Orientation.LeftTop,
+                IMedia.VideoTrack.Orientation.LeftBottom,
+                IMedia.VideoTrack.Orientation.RightTop,
+                IMedia.VideoTrack.Orientation.RightBottom -> true
+                else -> false
+            }
+            VideoZoomMath.computeDisplayDimensions(
+                rawWidth = track.width,
+                rawHeight = track.height,
+                sarNum = track.sarNum,
+                sarDen = track.sarDen,
+                isRotated90Or270 = isRotated,
+            )?.let { return it }
+        }
+        val s = _state.value
+        return if (s.hasKnownVideoDimensions && s.videoWidth > 0 && s.videoHeight > 0) {
+            s.videoWidth to s.videoHeight
+        } else {
+            null
+        }
+    }
+
+    private fun applyManualZoomInternal(zoomFactor: Float) {
+        val player = mediaPlayer ?: return
+        val layout = attachedLayout ?: return
+        if (isInPipMode) return
+
+        val (sw, sh) = getSurfaceContainerSize() ?: return
+        val (vw, vh) = getEffectiveVideoDisplaySize() ?: return
+        val clamped = VideoZoomMath.clampManualZoom(zoomFactor)
+
+        val videoSurface = findVideoSurfaceView(layout)
+        val lp = videoSurface?.layoutParams
+
+        if (videoSurface == null || lp == null || lp.width <= 0 || lp.height <= 0) {
+            // Path A (OpenGL ES2 MATCH_PARENT surface — standard Android hardware path)
+            val vlcScale = VideoZoomMath.computeVlcScaleForManualZoom(
+                surfaceWidth = sw,
+                surfaceHeight = sh,
+                videoDisplayWidth = vw,
+                videoDisplayHeight = vh,
+                manualZoomFactor = clamped,
+            ) ?: return
+            player.aspectRatio = null
+            player.scale = vlcScale
+        } else {
+            // Path B (Direct SurfaceView layout sizing fallback)
+            val (targetW, targetH) = VideoZoomMath.computeSurfaceSizeForManualZoom(
+                surfaceWidth = sw,
+                surfaceHeight = sh,
+                videoDisplayWidth = vw,
+                videoDisplayHeight = vh,
+                manualZoomFactor = clamped,
+            ) ?: return
+            if (lp.width != targetW || lp.height != targetH) {
+                lp.width = targetW
+                lp.height = targetH
+                if (lp is FrameLayout.LayoutParams) {
+                    lp.gravity = Gravity.CENTER
+                }
+                videoSurface.layoutParams = lp
+            }
+        }
     }
 
     fun setAutoPipEnabled(enabled: Boolean) {
@@ -976,11 +1242,13 @@ class ZakievPlayerController(
             abandonAudioFocus()
             unregisterNoisyReceiver()
 
+            attachedLayout?.removeOnLayoutChangeListener(layoutBoundsChangeListener)
             if (isLayoutAttachedToPlayer) {
                 runCatching { mediaPlayer?.detachViews() }
                 isLayoutAttachedToPlayer = false
             }
             attachedLayout = null
+            isInPipMode = false
 
             // Release native LibVLC & MediaPlayer memory/threads completely when closed
             runCatching {
@@ -1002,7 +1270,11 @@ class ZakievPlayerController(
             discoveredSiblingSubtitles = emptyList()
             externalSubtitleNames.clear()
             _progress.value = PlaybackProgress()
-            _state.value = PlayerUiState(autoPipEnabled = _state.value.autoPipEnabled)
+            _zoomFactor.value = VideoZoomMath.MIN_MANUAL_ZOOM
+            _state.value = PlayerUiState(
+                autoPipEnabled = _state.value.autoPipEnabled,
+                manualZoomEnabled = _state.value.manualZoomEnabled,
+            )
             PlaybackService.stop(appContext)
         }
     }
@@ -1234,12 +1506,6 @@ class ZakievPlayerController(
     private fun updateVideoDimensions() {
         val videoTrack = mediaPlayer?.currentVideoTrack ?: return
         if (videoTrack.width > 0 && videoTrack.height > 0) {
-            val sarWidth = if (videoTrack.sarNum > 0 && videoTrack.sarDen > 0) {
-                (videoTrack.width.toLong() * videoTrack.sarNum / videoTrack.sarDen).toInt().coerceAtLeast(1)
-            } else {
-                videoTrack.width
-            }
-            val sarHeight = videoTrack.height
             val isRotated = when (videoTrack.orientation) {
                 IMedia.VideoTrack.Orientation.LeftTop,
                 IMedia.VideoTrack.Orientation.LeftBottom,
@@ -1247,17 +1513,32 @@ class ZakievPlayerController(
                 IMedia.VideoTrack.Orientation.RightBottom -> true
                 else -> false
             }
-            val displayWidth = if (isRotated) sarHeight else sarWidth
-            val displayHeight = if (isRotated) sarWidth else sarHeight
+            val (displayWidth, displayHeight) = VideoZoomMath.computeDisplayDimensions(
+                rawWidth = videoTrack.width,
+                rawHeight = videoTrack.height,
+                sarNum = videoTrack.sarNum,
+                sarDen = videoTrack.sarDen,
+                isRotated90Or270 = isRotated,
+            ) ?: return
+            var changed = false
             _state.update {
                 if (it.hasKnownVideoDimensions && it.videoWidth == displayWidth && it.videoHeight == displayHeight) {
                     it
                 } else {
+                    changed = true
                     it.copy(
                         videoWidth = displayWidth,
                         videoHeight = displayHeight,
                         hasKnownVideoDimensions = true,
                     )
+                }
+            }
+            if (changed && !isInPipMode) {
+                val z = _zoomFactor.value
+                if (z > 1.001f) {
+                    applyManualZoomInternal(z)
+                } else if (_state.value.scaleMode != VideoScaleMode.FIT) {
+                    mediaPlayer?.updateVideoSurfaces()
                 }
             }
         }

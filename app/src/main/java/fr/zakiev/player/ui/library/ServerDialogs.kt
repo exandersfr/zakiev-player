@@ -3,6 +3,7 @@ package fr.zakiev.player.ui.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,10 @@ import fr.zakiev.player.model.RemoteMediaItem
 import fr.zakiev.player.model.ServerConnectionConfig
 import fr.zakiev.player.ui.components.RemoteBitmapImage
 import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvBranding
+import fr.zakiev.player.ui.tv.tvClickable
+import fr.zakiev.player.ui.tv.tvFocusHighlight
 import fr.zakiev.player.util.TimeFormatter
 
 /**
@@ -168,6 +173,9 @@ fun ProjectAttributionFooter(
     onOpenAbout: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    // Clean family TV mode: hide personal branding/credits footer on Android TV
+    if (LocalIsTv.current) return
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -236,6 +244,7 @@ fun ServerConnectionDialog(
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     var urlInput by remember(config.baseUrl) { mutableStateOf(config.baseUrl) }
     var pinInput by remember { mutableStateOf("") }
     var showPin by remember { mutableStateOf(false) }
@@ -251,37 +260,56 @@ fun ServerConnectionDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ZakievBrandBadge(isBridge = true, size = 28.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Zakiev Bridge (PC)", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (isTv) "Serveur PC" else "Zakiev Bridge (PC)",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Lance Zakiev Bridge sur ton PC Windows (même Wi-Fi ou Tailscale), puis saisis le code PIN affiché dans sa fenêtre.",
+                    text = if (isTv) {
+                        "Lance l'application serveur sur le PC (même réseau local), sélectionne le PC ci-dessous puis saisis le code PIN affiché sur le PC."
+                    } else {
+                        "Lance Zakiev Bridge sur ton PC Windows (même Wi-Fi ou Tailscale), puis saisis le code PIN affiché dans sa fenêtre."
+                    },
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.5.sp,
                 )
 
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { onOpenUrl(releasesUrl) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = null,
-                        tint = ZakievColors.BridgeGreen,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                if (!isTv) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onOpenUrl(releasesUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = ZakievColors.BridgeGreen,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
+                val discoverInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
                     onClick = onDiscover,
                     enabled = !isDiscovering,
-                    modifier = Modifier.fillMaxWidth(),
+                    interactionSource = discoverInteraction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            shape = RoundedCornerShape(24.dp),
+                            focusedScale = 1.02f,
+                            interactionSource = discoverInteraction,
+                        ),
                 ) {
                     if (isDiscovering) {
                         CircularProgressIndicator(
@@ -290,7 +318,7 @@ fun ServerConnectionDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Recherche sur le Wi-Fi...", color = Color.White, fontSize = 12.sp)
+                        Text("Recherche sur le réseau...", color = Color.White, fontSize = 12.sp)
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.WifiFind,
@@ -299,14 +327,22 @@ fun ServerConnectionDialog(
                             modifier = Modifier.size(17.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Rechercher mon PC en Wi-Fi", color = Color.White, fontSize = 12.sp)
+                        Text(
+                            text = if (isTv) "Rechercher mon PC sur le réseau" else "Rechercher mon PC en Wi-Fi",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                        )
                     }
                 }
 
                 if (discoveredServers.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "PC détectés (touche pour pré-remplir l'IP) :",
+                        text = if (isTv) {
+                            "PC détectés (appuie sur OK pour pré-remplir l'IP) :"
+                        } else {
+                            "PC détectés (touche pour pré-remplir l'IP) :"
+                        },
                         color = ZakievColors.TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -317,23 +353,26 @@ fun ServerConnectionDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 3.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .tvClickable(
+                                    shape = RoundedCornerShape(10.dp),
+                                    focusedScale = 1.02f,
+                                    onClick = {
+                                        // Security: pre-fill URL only, never silently auto-connect on 1 tap
+                                        urlInput = server.baseUrl
+                                    },
+                                )
                                 .background(ZakievColors.SurfaceElevated)
                                 .border(
                                     1.dp,
                                     if (urlInput == server.baseUrl) ZakievColors.BridgeGreen else ZakievColors.Divider,
                                     RoundedCornerShape(10.dp),
                                 )
-                                .clickable {
-                                    // Security: pre-fill URL only, never silently auto-connect on 1 tap
-                                    urlInput = server.baseUrl
-                                }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = server.serverName,
+                                    text = TvBranding.sanitizeServerName(server.serverName, isTv),
                                     color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -378,7 +417,15 @@ fun ServerConnectionDialog(
                 OutlinedTextField(
                     value = pinInput,
                     onValueChange = { pinInput = it },
-                    label = { Text(if (config.hasPin) "Code PIN (laisser vide si inchangé ou resaisir)" else "Code PIN (affiché dans Zakiev Bridge)") },
+                    label = {
+                        Text(
+                            when {
+                                config.hasPin -> "Code PIN (laisser vide si inchangé ou resaisir)"
+                                isTv -> "Code PIN (affiché sur le PC)"
+                                else -> "Code PIN (affiché dans Zakiev Bridge)"
+                            }
+                        )
+                    },
                     singleLine = true,
                     visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
@@ -406,7 +453,7 @@ fun ServerConnectionDialog(
                 if (!errorMessage.isNullOrBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = errorMessage,
+                        text = TvBranding.sanitizeText(errorMessage, isTv),
                         color = Color(0xFFFF6B78),
                         fontSize = 12.sp,
                     )
@@ -415,16 +462,27 @@ fun ServerConnectionDialog(
                 if (config.isConfigured) {
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onDisconnect) {
-                        Text("Déconnecter Zakiev Bridge", color = Color(0xFFFF6B78), fontSize = 12.sp)
+                        Text(
+                            text = if (isTv) "Déconnecter le serveur PC" else "Déconnecter Zakiev Bridge",
+                            color = Color(0xFFFF6B78),
+                            fontSize = 12.sp,
+                        )
                     }
                 }
             }
         },
         confirmButton = {
+            val connectInteraction = remember { MutableInteractionSource() }
             Button(
                 onClick = { onConnect(urlInput, pinInput) },
                 enabled = urlInput.isNotBlank() && !isConnecting,
+                interactionSource = connectInteraction,
                 colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                modifier = Modifier.tvFocusHighlight(
+                    shape = RoundedCornerShape(20.dp),
+                    focusedScale = 1.05f,
+                    interactionSource = connectInteraction,
+                ),
             ) {
                 if (isConnecting) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
@@ -434,7 +492,16 @@ fun ServerConnectionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            val dismissInteraction = remember { MutableInteractionSource() }
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = dismissInteraction,
+                modifier = Modifier.tvFocusHighlight(
+                    shape = RoundedCornerShape(20.dp),
+                    focusedScale = 1.05f,
+                    interactionSource = dismissInteraction,
+                ),
+            ) {
                 Text("Fermer", color = ZakievColors.TextSecondary)
             }
         },
@@ -449,6 +516,7 @@ fun DurationRangeSliderSection(
     onRangeChange: (minIdx: Int, maxIdx: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isTv = LocalIsTv.current
     val previewCfg = DurationFilterConfig(
         enabled = enabled,
         minStepIndex = minStepIndex,
@@ -499,32 +567,87 @@ fun DurationRangeSliderSection(
 
         Spacer(Modifier.height(6.dp))
 
-        RangeSlider(
-            value = minStepIndex.toFloat()..maxStepIndex.toFloat(),
-            onValueChange = { range ->
-                val rawMin = range.start.roundToInt()
-                val rawMax = range.endInclusive.roundToInt()
-                val (safeMin, safeMax) = DurationFilterSteps.clampRange(rawMin, rawMax)
-                onRangeChange(safeMin, safeMax)
-            },
-            valueRange = 0f..DurationFilterSteps.lastIndex.toFloat(),
-            steps = (DurationFilterSteps.lastIndex - 1).coerceAtLeast(0),
-            enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = ZakievColors.Accent,
-                activeTrackColor = ZakievColors.Accent,
-                inactiveTrackColor = ZakievColors.SurfaceHighlight,
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (isTv) {
+            // D-Pad friendly step buttons on Android TV (touch RangeSlider is hard with a remote)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TvDurationStepButton("Min −", enabled && minStepIndex > 0, Modifier.weight(1f)) {
+                    val (safeMin, safeMax) = DurationFilterSteps.clampRange(minStepIndex - 1, maxStepIndex)
+                    onRangeChange(safeMin, safeMax)
+                }
+                TvDurationStepButton("Min +", enabled && minStepIndex < maxStepIndex, Modifier.weight(1f)) {
+                    val (safeMin, safeMax) = DurationFilterSteps.clampRange(minStepIndex + 1, maxStepIndex)
+                    onRangeChange(safeMin, safeMax)
+                }
+                TvDurationStepButton("Max −", enabled && maxStepIndex > minStepIndex, Modifier.weight(1f)) {
+                    val (safeMin, safeMax) = DurationFilterSteps.clampRange(minStepIndex, maxStepIndex - 1)
+                    onRangeChange(safeMin, safeMax)
+                }
+                TvDurationStepButton("Max +", enabled && maxStepIndex < DurationFilterSteps.lastIndex, Modifier.weight(1f)) {
+                    val (safeMin, safeMax) = DurationFilterSteps.clampRange(minStepIndex, maxStepIndex + 1)
+                    onRangeChange(safeMin, safeMax)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        } else {
+            RangeSlider(
+                value = minStepIndex.toFloat()..maxStepIndex.toFloat(),
+                onValueChange = { range ->
+                    val rawMin = range.start.roundToInt()
+                    val rawMax = range.endInclusive.roundToInt()
+                    val (safeMin, safeMax) = DurationFilterSteps.clampRange(rawMin, rawMax)
+                    onRangeChange(safeMin, safeMax)
+                },
+                valueRange = 0f..DurationFilterSteps.lastIndex.toFloat(),
+                steps = (DurationFilterSteps.lastIndex - 1).coerceAtLeast(0),
+                enabled = enabled,
+                colors = SliderDefaults.colors(
+                    thumbColor = ZakievColors.Accent,
+                    activeTrackColor = ZakievColors.Accent,
+                    inactiveTrackColor = ZakievColors.SurfaceHighlight,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Text(
             text = previewCfg.summaryText(),
             color = ZakievColors.TextSecondary,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
+        )
+    }
+}
+
+@Composable
+private fun TvDurationStepButton(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .tvClickable(
+                shape = RoundedCornerShape(8.dp),
+                enabled = enabled,
+                focusedScale = 1.05f,
+                onClick = onClick,
+            )
+            .background(if (enabled) ZakievColors.SurfaceElevated else ZakievColors.Surface)
+            .border(1.dp, ZakievColors.Divider, RoundedCornerShape(8.dp))
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) Color.White else ZakievColors.TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -628,6 +751,7 @@ fun AppSettingsDialog(
     hasBuiltInTmdbKey: Boolean,
     cachedTmdbCount: Int,
     durationFilter: DurationFilterConfig,
+    manualZoomEnabled: Boolean,
     totalLocalVideos: Int,
     hiddenByDurationCount: Int,
     officialGithubRepo: String,
@@ -635,17 +759,19 @@ fun AppSettingsDialog(
     updateInfo: AppUpdateInfo?,
     isCheckingUpdate: Boolean,
     onDismiss: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
     onClearTmdbCache: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     var keyInput by remember(customTmdbKey) { mutableStateOf(customTmdbKey) }
     var showKey by remember { mutableStateOf(false) }
     var filterEnabled by remember(durationFilter) { mutableStateOf(durationFilter.enabled) }
     var minStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.minStepIndex) }
     var maxStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.maxStepIndex) }
+    var manualZoom by remember(manualZoomEnabled) { mutableStateOf(manualZoomEnabled) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -655,7 +781,7 @@ fun AppSettingsDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 // Duration filter section (min/max slider + disable toggle underneath)
                 Text(
-                    text = "Filtre de durée (vidéos du téléphone)",
+                    text = if (isTv) "Filtre de durée (vidéos locales / USB)" else "Filtre de durée (vidéos du téléphone)",
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -683,9 +809,12 @@ fun AppSettingsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .tvClickable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.01f,
+                            onClick = { filterEnabled = !filterEnabled },
+                        )
                         .background(ZakievColors.SurfaceElevated)
-                        .clickable { filterEnabled = !filterEnabled }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -711,6 +840,61 @@ fun AppSettingsDialog(
                             checkedTrackColor = ZakievColors.Accent,
                         ),
                     )
+                }
+
+                if (!isTv) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = ZakievColors.Divider)
+                    Spacer(Modifier.height(12.dp))
+
+                    Text(
+                        text = "Lecteur vidéo (zoom au pincement)",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvClickable(
+                                shape = RoundedCornerShape(10.dp),
+                                focusedScale = 1.01f,
+                                onClick = { manualZoom = !manualZoom },
+                            )
+                            .background(ZakievColors.SurfaceElevated)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Zoom manuel",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (manualZoom) {
+                                    "ON : pincer permet de zoomer librement (100% à 400%)."
+                                } else {
+                                    "OFF : pincer agrandit automatiquement sur les 4 bords (haut, bas, gauche, droite) sans bandes noires."
+                                },
+                                color = ZakievColors.TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = manualZoom,
+                            onCheckedChange = { manualZoom = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = ZakievColors.Accent,
+                            ),
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -768,133 +952,151 @@ fun AppSettingsDialog(
                     Text("Vider le cache TMDB", color = ZakievColors.TextPrimary, fontSize = 12.sp)
                 }
 
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = ZakievColors.Divider)
-                Spacer(Modifier.height(12.dp))
+                if (!isTv) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = ZakievColors.Divider)
+                    Spacer(Modifier.height(12.dp))
 
-                Text(
-                    text = "Mises à jour GitHub (v${BuildConfig.VERSION_NAME})",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Vérification sur $officialGithubRepo (aucun token) — ouvre GitHub dans ton navigateur pour télécharger les nouvelles versions.",
-                    color = ZakievColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onCheckUpdate,
-                    enabled = !isCheckingUpdate,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = ZakievColors.Accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isCheckingUpdate) "Vérification..." else "Vérifier les mises à jour",
+                        text = "Mises à jour GitHub (v${BuildConfig.VERSION_NAME})",
                         color = Color.White,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                }
-
-                if (updateInfo != null) {
-                    Spacer(Modifier.height(6.dp))
-                    val statusText = when {
-                        updateInfo.hasUpdate -> "Nouvelle version ${updateInfo.latestVersion} disponible !"
-                        !updateInfo.error.isNullOrBlank() -> updateInfo.error
-                        else -> "Zakiev Player est à jour (v${updateInfo.currentVersion})."
-                    }
                     Text(
-                        text = statusText,
-                        color = if (updateInfo.hasUpdate) Color(0xFF4ADE80) else ZakievColors.TextSecondary,
-                        fontSize = 12.sp,
+                        text = "Vérification sur $officialGithubRepo (aucun token) — ouvre GitHub dans ton navigateur pour télécharger les nouvelles versions.",
+                        color = ZakievColors.TextSecondary,
+                        fontSize = 11.5.sp,
                     )
-                    if (updateInfo.hasUpdate) {
-                        Spacer(Modifier.height(6.dp))
-                        Button(
-                            onClick = { onOpenUrl(updateInfo.releasePageUrl) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Ouvrir GitHub (${updateInfo.latestVersion})")
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        onClick = { onOpenUrl(officialReleasesUrl) },
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onCheckUpdate,
+                        enabled = !isCheckingUpdate,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Voir les versions sur GitHub", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = ZakievColors.Accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isCheckingUpdate) "Vérification..." else "Vérifier les mises à jour",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                        )
                     }
-                }
 
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = ZakievColors.Divider)
-                Spacer(Modifier.height(10.dp))
+                    if (updateInfo != null) {
+                        Spacer(Modifier.height(6.dp))
+                        val statusText = when {
+                            updateInfo.hasUpdate -> "Nouvelle version ${updateInfo.latestVersion} disponible !"
+                            !updateInfo.error.isNullOrBlank() -> updateInfo.error
+                            else -> "Zakiev Player est à jour (v${updateInfo.currentVersion})."
+                        }
+                        Text(
+                            text = statusText,
+                            color = if (updateInfo.hasUpdate) Color(0xFF4ADE80) else ZakievColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        if (updateInfo.hasUpdate) {
+                            Spacer(Modifier.height(6.dp))
+                            Button(
+                                onClick = { onOpenUrl(updateInfo.releasePageUrl) },
+                                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Ouvrir GitHub (${updateInfo.latestVersion})")
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { onOpenUrl(officialReleasesUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Voir les versions sur GitHub", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                        }
+                    }
 
-                OutlinedButton(
-                    onClick = onOpenAbout,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = ZakievColors.TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("À propos & licences", color = ZakievColors.TextPrimary, fontSize = 12.sp)
-                }
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = ZakievColors.Divider)
+                    Spacer(Modifier.height(10.dp))
 
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text("Un projet ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
-                    Text(
-                        text = "Zakiev",
-                        color = ZakievColors.TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
-                    )
-                    Text(" • par ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
-                    Text(
-                        text = "Exanders.com",
-                        color = ZakievColors.Accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable { onOpenUrl("https://exanders.com") },
-                    )
+                    OutlinedButton(
+                        onClick = onOpenAbout,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = ZakievColors.TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("À propos & licences", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text("Un projet ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                        Text(
+                            text = "Zakiev",
+                            color = ZakievColors.TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
+                        )
+                        Text(" • par ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                        Text(
+                            text = "Exanders.com",
+                            color = ZakievColors.Accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable { onOpenUrl("https://exanders.com") },
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
+            val saveInteraction = remember { MutableInteractionSource() }
             Button(
-                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx) },
+                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx, manualZoom) },
+                interactionSource = saveInteraction,
                 colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                modifier = Modifier.tvFocusHighlight(
+                    shape = RoundedCornerShape(20.dp),
+                    focusedScale = 1.05f,
+                    interactionSource = saveInteraction,
+                ),
             ) {
                 Text("Enregistrer")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            val closeInteraction = remember { MutableInteractionSource() }
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = closeInteraction,
+                modifier = Modifier.tvFocusHighlight(
+                    shape = RoundedCornerShape(20.dp),
+                    focusedScale = 1.05f,
+                    interactionSource = closeInteraction,
+                ),
+            ) {
                 Text("Fermer", color = ZakievColors.TextSecondary)
             }
         },
@@ -1158,11 +1360,14 @@ fun RemoteVideoDetailsModalSheet(
                 } else {
                     item.progressPositionMs to item.progressDurationMs
                 }
+                val isTvSheet = LocalIsTv.current
                 val playLabel = when {
                     ResumePolicy.shouldResume(watchPos, watchDur) ->
                         "Reprendre à ${TimeFormatter.formatDuration(watchPos)}"
                     ResumePolicy.isCompleted(watchPos, watchDur) ->
                         "Regarder à nouveau"
+                    isTvSheet ->
+                        "Lire maintenant"
                     else ->
                         "Lire depuis Zakiev Bridge"
                 }

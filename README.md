@@ -51,7 +51,7 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
 - **Affichage en mosaïque par séries et saisons** : grille d'affiches avec navigation **Série → S1/S2/S3 → Épisodes**, fiche directe pour les films et correction TMDB par série entière en un clic.
 - **Glisser-Déposer natif — zéro copie** : glisse tes films, séries ou dossiers depuis l'Explorateur Windows directement dans Zakiev Bridge ; seul un lien vers le fichier disque est enregistré avec ses métadonnées TMDB automatiques.
 - **Gestion des disques durs externes débranchés** : les films/séries restent visibles dans le catalogue PC et sur Android avec un indicateur **Hors ligne**, et redeviennent immédiatement lisibles dès que le disque est rebranché.
-- **Mise à jour silencieuse intégrée** : téléchargement avec barre de progression, vérification `SHA256SUMS.txt` et remplacement interne de l'exécutable sans invite de commande.
+- **Mise à jour intégrée** : téléchargement avec barre de progression, vérification `SHA256SUMS.txt` et redémarrage automatique.
 
 ---
 

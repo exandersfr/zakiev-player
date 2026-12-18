@@ -16,6 +16,7 @@ import fr.zakiev.player.model.RemoteMediaItem
 import fr.zakiev.player.model.ServerConnectionConfig
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
+import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.MediaTitleParser
 import fr.zakiev.player.util.NaturalOrderComparator
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ data class LibraryUiState(
     val selectedFolderPath: String? = null,
     val localFilter: LocalFilter = LocalFilter.ALL,
     val durationFilter: DurationFilterConfig = DurationFilterConfig(),
+    val manualZoomEnabled: Boolean = false,
     val selectedLocalSeriesKey: String? = null,
     val selectedLocalSeasonNumber: Int? = null,
     val searchQuery: String = "",
@@ -91,8 +93,13 @@ data class LibraryUiState(
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZakievApp
+    private val isTvDevice = TvDeviceDetector.isTv(app)
 
-    private val _localState = MutableStateFlow(LibraryUiState())
+    private val _localState = MutableStateFlow(
+        LibraryUiState(
+            source = if (isTvDevice) LibrarySource.SERVER else LibrarySource.LOCAL,
+        )
+    )
     private var scanJob: Job? = null
     private var remoteRefreshJob: Job? = null
     private var lastLocalScanElapsedMs: Long = 0L
@@ -223,11 +230,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         )
     }.flowOn(Dispatchers.Default)
 
-    // Stage 2: Lightweight history merge (does NOT re-run CatalogGrouper!)
+    // Stage 2: Lightweight history + player preferences merge (does NOT re-run CatalogGrouper!)
     val uiState: StateFlow<LibraryUiState> = combine(
         catalogStateFlow,
         app.historyStore.records,
-    ) { catalogState, history ->
+        app.playerPreferencesStore.preferences,
+    ) { catalogState, history, playerPrefs ->
         val resumable = history.values
             .filter {
                 !it.mediaKey.startsWith("remote:") &&
@@ -254,6 +262,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
         catalogState.copy(
             historyMap = history,
+            manualZoomEnabled = playerPrefs.manualZoomEnabled,
             continueWatching = resumable,
             remoteContinueWatching = remoteResumable,
         )
@@ -268,8 +277,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     init {
         if (app.remoteServerClient.config.value.isConfigured) {
             refreshRemoteLibrary()
+        } else if (isTvDevice) {
+            discoverServers()
         }
-        checkForAppUpdate(silent = true)
+        if (!isTvDevice) {
+            checkForAppUpdate(silent = true)
+        }
     }
 
     fun setSource(source: LibrarySource) {
@@ -722,6 +735,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     parentFolderName = MediaTitleParser.extractParentFolderName(video.folderPath),
                 )
             }
+    }
+
+    fun saveManualZoomEnabled(enabled: Boolean) {
+        app.playerPreferencesStore.setManualZoomEnabled(enabled)
     }
 
     fun dismissUpdateBanner() {

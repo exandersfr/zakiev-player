@@ -9,18 +9,21 @@ data class TrackOption(
     val isExternal: Boolean = false,
 )
 
-enum class VideoScaleMode(val label: String) {
-    FIT("Adapter"),
-    FILL("Remplir (Zoom)"),
-    STRETCH("Étirer"),
-    RATIO_16_9("16:9"),
-    RATIO_4_3("4:3"),
-    ORIGINAL("Original");
+enum class VideoScaleMode(
+    val label: String,
+    val subtitle: String,
+) {
+    FIT("Adapter", "Image entière sans rognage"),
+    FILL("Remplir (Plein écran)", "Zoom proportionnel aux 4 bords sans déformer"),
+    STRETCH("Étirer", "Étire jusqu'aux bords (peut déformer)"),
+    RATIO_16_9("16:9", "Force le format 16:9"),
+    RATIO_4_3("4:3", "Force le format 4:3"),
+    ORIGINAL("Original", "Résolution native (1:1)");
 
     fun toVlcScaleType(): MediaPlayer.ScaleType = when (this) {
         FIT -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
-        FILL -> MediaPlayer.ScaleType.SURFACE_FILL
-        STRETCH -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+        FILL -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+        STRETCH -> MediaPlayer.ScaleType.SURFACE_FILL
         RATIO_16_9 -> MediaPlayer.ScaleType.SURFACE_16_9
         RATIO_4_3 -> MediaPlayer.ScaleType.SURFACE_4_3
         ORIGINAL -> MediaPlayer.ScaleType.SURFACE_ORIGINAL
@@ -54,6 +57,8 @@ data class PlayerUiState(
     val activeSubtitleTrackId: Int = -1,
     val subtitleDelayMs: Long = 0L,
     val scaleMode: VideoScaleMode = VideoScaleMode.FIT,
+    val manualZoomEnabled: Boolean = false,
+    val manualZoomFactor: Float = 1.0f,
     val autoPipEnabled: Boolean = true,
     val folderName: String = "",
     val playlist: List<PlaylistItem> = emptyList(),

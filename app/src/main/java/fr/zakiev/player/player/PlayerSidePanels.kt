@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,8 +50,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +70,9 @@ import fr.zakiev.player.model.PlaylistItem
 import fr.zakiev.player.ui.components.RemoteBitmapImage
 import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvIconButton
+import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.util.TimeFormatter
 
 enum class PlayerSidePanelType {
@@ -131,11 +137,9 @@ fun PlayerSidePanelOverlay(
                     .fillMaxHeight()
                     .fillMaxWidth(panelWidthFraction)
                     .background(Color(0xEB0E0E13))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}, // Consume taps inside panel so video doesn't close it
-                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* Consume touch taps inside panel without stealing D-Pad focus */ }
+                    }
                     .safeDrawingPadding(),
             ) {
                 when (panelType) {
@@ -182,12 +186,19 @@ private fun EpisodesPanelContent(
     onOpenInfo: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val closeFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
     // Auto-scroll straight to current episode so upcoming episodes appear right below
     LaunchedEffect(currentIndex, playlist.size) {
         if (currentIndex >= 0 && currentIndex < playlist.size) {
             listState.scrollToItem(index = currentIndex, scrollOffset = -20)
+        }
+    }
+    if (isTv) {
+        LaunchedEffect(Unit) {
+            runCatching { closeFocusRequester.requestFocus() }
         }
     }
 
@@ -222,7 +233,7 @@ private fun EpisodesPanelContent(
                 )
             }
         }
-        IconButton(onClick = onOpenInfo) {
+        TvIconButton(onClick = onOpenInfo) {
             Icon(
                 imageVector = Icons.Rounded.Info,
                 contentDescription = "Infos TMDB",
@@ -230,7 +241,10 @@ private fun EpisodesPanelContent(
                 modifier = Modifier.size(20.dp),
             )
         }
-        IconButton(onClick = onClose) {
+        TvIconButton(
+            onClick = onClose,
+            modifier = Modifier.focusRequester(closeFocusRequester),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Fermer",
@@ -284,10 +298,13 @@ private fun EpisodeDrawerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .tvClickable(
+                shape = RoundedCornerShape(12.dp),
+                focusedScale = 1.02f,
+                onClick = onClick,
+            )
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -451,6 +468,13 @@ private fun MediaInfoPanelContent(
     onRefreshTmdb: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val closeFocusRequester = remember { FocusRequester() }
+    if (isTv) {
+        LaunchedEffect(Unit) {
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -471,12 +495,11 @@ private fun MediaInfoPanelContent(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenEpisodes)
+                    .tvClickable(shape = RoundedCornerShape(12.dp), focusedScale = 1.05f, onClick = onOpenEpisodes)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
-        IconButton(onClick = onRefreshTmdb) {
+        TvIconButton(onClick = onRefreshTmdb) {
             Icon(
                 imageVector = Icons.Rounded.Refresh,
                 contentDescription = "Actualiser TMDB",
@@ -484,7 +507,10 @@ private fun MediaInfoPanelContent(
                 modifier = Modifier.size(19.dp),
             )
         }
-        IconButton(onClick = onClose) {
+        TvIconButton(
+            onClick = onClose,
+            modifier = Modifier.focusRequester(closeFocusRequester),
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Fermer",

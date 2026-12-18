@@ -67,8 +67,9 @@ jobs:
             exit 1
           fi
           ARM64_APK="app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          ARMV7_APK="app/build/outputs/apk/release/app-armeabi-v7a-release.apk"
           UNIV_APK="app/build/outputs/apk/release/app-universal-release.apk"
-          for apk in "$ARM64_APK" "$UNIV_APK"; do
+          for apk in "$ARM64_APK" "$ARMV7_APK" "$UNIV_APK"; do
             if [ ! -f "$apk" ]; then
               echo "Missing APK: $apk"
               exit 1
@@ -81,6 +82,7 @@ jobs:
             fi
           done
           cp "$ARM64_APK" "$RUNNER_TEMP/release-android/ZakievPlayer-${RELEASE_TAG}-arm64-v8a.apk"
+          cp "$ARMV7_APK" "$RUNNER_TEMP/release-android/ZakievPlayer-${RELEASE_TAG}-armeabi-v7a.apk"
           cp "$UNIV_APK" "$RUNNER_TEMP/release-android/ZakievPlayer-${RELEASE_TAG}-universal.apk"
 
       - name: Clean up signing keystore

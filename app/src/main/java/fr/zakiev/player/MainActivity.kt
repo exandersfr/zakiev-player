@@ -2,6 +2,7 @@ package fr.zakiev.player
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -13,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +24,8 @@ import fr.zakiev.player.player.PlayerActivity
 import fr.zakiev.player.ui.library.LibraryScreen
 import fr.zakiev.player.ui.library.LibraryViewModel
 import fr.zakiev.player.ui.theme.ZakievTheme
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.NetBounds
 
 class MainActivity : ComponentActivity() {
@@ -29,12 +33,17 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LibraryViewModel by viewModels()
     private var hasStoragePermission by mutableStateOf(false)
     private var isPartialAccess by mutableStateOf(false)
+    private var isTvDevice: Boolean = false
 
     private val app: ZakievApp
         get() = application as ZakievApp
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isTvDevice = TvDeviceDetector.isTv(this)
+        if (!isTvDevice) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -42,7 +51,8 @@ class MainActivity : ComponentActivity() {
         refreshPermissionState()
 
         setContent {
-            ZakievTheme {
+            CompositionLocalProvider(LocalIsTv provides isTvDevice) {
+                ZakievTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
                 val permissionLauncher = rememberLauncherForActivityResult(
@@ -154,8 +164,9 @@ class MainActivity : ComponentActivity() {
                         viewModel.connectToServer(url, pin, onSuccess)
                     },
                     onDisconnectServer = { viewModel.disconnectServer() },
-                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx ->
+                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom ->
                         viewModel.saveDurationFilter(filterEnabled, minIdx, maxIdx)
+                        viewModel.saveManualZoomEnabled(manualZoom)
                         viewModel.saveUserCustomTmdbKey(key)
                     },
                     onSaveDurationFilter = { enabled, minIdx, maxIdx ->
@@ -175,6 +186,7 @@ class MainActivity : ComponentActivity() {
                     onToggleMiniPlayPause = { app.playerController.togglePlayPause() },
                     onCloseMiniPlayer = { app.playerController.stopAndClose() },
                 )
+                }
             }
         }
     }

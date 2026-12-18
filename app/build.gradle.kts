@@ -48,7 +48,7 @@ android {
         applicationId = "fr.zakiev.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
+        versionCode = 8
         versionName = "1.4.0"
 
         buildConfigField("String", "TMDB_API_KEY", "\"${escapeBuildConfigString(tmdbApiKey)}\"")

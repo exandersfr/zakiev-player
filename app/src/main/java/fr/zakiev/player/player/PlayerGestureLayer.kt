@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
+import fr.zakiev.player.util.VideoZoomMath
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -33,12 +34,15 @@ private enum class DragMode {
  * - Long press (~360ms): temporary 2x playback speed until finger release
  * - Vertical drag left/right: screen brightness / media volume (ignoring top/bottom system edges)
  * - Horizontal drag: live timeline scrubbing
- * - Two-finger pinch: switch between Fit and Fill (zoom)
+ * - Two-finger pinch:
+ *   - Auto mode (default): switch between Fit and 4-edge Fill (proportional zoom)
+ *   - Manual mode (ON): smooth continuous zoom from 100% to 400%
  */
 fun Modifier.playerGestures(
     enabled: Boolean,
     getDurationMs: () -> Long,
     getCurrentPositionMs: () -> Long,
+    isManualZoomEnabled: () -> Boolean,
     onSingleTap: () -> Unit,
     onDoubleTap: (DoubleTapZone) -> Unit,
     onLongPressSpeedChange: (Boolean) -> Unit,
@@ -50,6 +54,9 @@ fun Modifier.playerGestures(
     onVolumeDrag: (deltaFraction: Float) -> Unit,
     onVolumeDragEnd: () -> Unit,
     onPinchZoom: (zoomIn: Boolean) -> Unit,
+    onManualPinchStart: () -> Float,
+    onManualPinchUpdate: (zoomFactor: Float) -> Unit,
+    onManualPinchEnd: (zoomFactor: Float) -> Unit,
 ): Modifier {
     if (!enabled) return this
 
@@ -78,6 +85,9 @@ fun Modifier.playerGestures(
                 var movedPastSlop = false
                 var longPressActive = false
                 var pinchTriggered = false
+                var manualPinchActive = false
+                var manualZoomStart = 1f
+                var manualZoomCurrent = 1f
                 var cumulativeZoom = 1f
                 var totalDragX = 0f
                 var scrubStartPosMs = 0L
@@ -115,17 +125,34 @@ fun Modifier.playerGestures(
                             } else if (dragMode == DragMode.VOLUME) {
                                 onVolumeDragEnd()
                             }
+                            val enteringPinch = dragMode != DragMode.PINCH
                             dragMode = DragMode.PINCH
                             movedPastSlop = true
+                            if (enteringPinch) {
+                                cumulativeZoom = 1f
+                                if (isManualZoomEnabled()) {
+                                    manualPinchActive = true
+                                    manualZoomStart = VideoZoomMath.clampManualZoom(onManualPinchStart())
+                                    manualZoomCurrent = manualZoomStart
+                                }
+                            }
                             val zoom = event.calculateZoom()
-                            cumulativeZoom *= zoom
-                            if (!pinchTriggered) {
-                                if (cumulativeZoom >= 1.15f) {
-                                    pinchTriggered = true
-                                    onPinchZoom(true)
-                                } else if (cumulativeZoom <= 0.85f) {
-                                    pinchTriggered = true
-                                    onPinchZoom(false)
+                            if (zoom.isFinite() && zoom > 0f) {
+                                cumulativeZoom *= zoom
+                                if (manualPinchActive) {
+                                    val nextZoom = VideoZoomMath.clampManualZoom(manualZoomStart * cumulativeZoom)
+                                    if (abs(nextZoom - manualZoomCurrent) >= 0.005f) {
+                                        manualZoomCurrent = nextZoom
+                                        onManualPinchUpdate(nextZoom)
+                                    }
+                                } else if (!pinchTriggered) {
+                                    if (cumulativeZoom >= 1.12f) {
+                                        pinchTriggered = true
+                                        onPinchZoom(true)
+                                    } else if (cumulativeZoom <= 0.88f) {
+                                        pinchTriggered = true
+                                        onPinchZoom(false)
+                                    }
                                 }
                             }
                             event.changes.forEach { it.consume() }
@@ -134,6 +161,7 @@ fun Modifier.playerGestures(
 
                         if (dragMode == DragMode.PINCH) {
                             // Wait until all fingers lift after a pinch
+                            event.changes.forEach { it.consume() }
                             continue
                         }
 
@@ -219,7 +247,11 @@ fun Modifier.playerGestures(
                         DragMode.HORIZONTAL_SEEK -> onHorizontalScrubEnd(scrubTargetMs)
                         DragMode.BRIGHTNESS -> onBrightnessDragEnd()
                         DragMode.VOLUME -> onVolumeDragEnd()
-                        DragMode.PINCH -> Unit
+                        DragMode.PINCH -> {
+                            if (manualPinchActive) {
+                                onManualPinchEnd(manualZoomCurrent)
+                            }
+                        }
                         DragMode.NONE -> {
                             if (!movedPastSlop && !longPressActive) {
                                 val now = System.currentTimeMillis()

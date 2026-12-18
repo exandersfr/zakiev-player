@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bannière Android TV (320x180, ratio 16:9) — ZK Player, même icône Monolithe Noir -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Fond monolithe sombre dégradé -->
+    <path android:pathData="M0,0 L320,0 L320,180 L0,180 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="160"
+                android:startY="0"
+                android:endX="160"
+                android:endY="180"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF1B1D24" />
+                <item android:offset="0.55" android:color="#FF111318" />
+                <item android:offset="1" android:color="#FF090A0D" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Cadre anodisé subtil -->
+    <path
+        android:pathData="M18,12 L302,12 Q308,12 308,18 L308,162 Q308,168 302,168 L18,168 Q12,168 12,162 L12,18 Q12,12 18,12 Z"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF2A2E38"
+        android:strokeWidth="1.4" />
+
+    <!-- Tuile emblème Z à gauche (identique à l'icône de l'app) -->
+    <path
+        android:pathData="M62,52 L110,52 Q122,52 122,64 L122,116 Q122,128 110,128 L62,128 Q50,128 50,116 L50,64 Q50,52 62,52 Z"
+        android:fillColor="#FF15171D"
+        android:strokeColor="#FF323744"
+        android:strokeWidth="1.4" />
+
+    <!-- LED vermillon sur l'emblème -->
+    <path
+        android:pathData="M109,65 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
+        android:fillColor="#44FF3B1D" />
+    <path
+        android:pathData="M109,65 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0"
+        android:fillColor="#FFFF3B1D" />
+
+    <!-- Monogramme Z -->
+    <path
+        android:pathData="M97,74 L105,74 L75,106 L67,106 Z"
+        android:fillColor="#FFFF3B1D" />
+    <path
+        android:pathData="M68.5,70.5 L103.5,70.5 Q105,70.5 105,72 L105,77 Q105,78.5 103.5,78.5 L68.5,78.5 Q67,78.5 67,77 L67,72 Q67,70.5 68.5,70.5 Z"
+        android:fillColor="#FFF3F3EE" />
+    <path
+        android:pathData="M68.5,101.5 L103.5,101.5 Q105,101.5 105,103 L105,108 Q105,109.5 103.5,109.5 L68.5,109.5 Q67,109.5 67,108 L67,103 Q67,101.5 68.5,101.5 Z"
+        android:fillColor="#FFF3F3EE" />
+
+    <!-- Typographie vectorielle géométrique "ZK" -->
+    <path
+        android:pathData="M148,66 L172,66 L148,96 L172,96"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFF3F3EE"
+        android:strokeWidth="4.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M188,66 L188,96 M208,66 L188,82 L210,96"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFF3F3EE"
+        android:strokeWidth="4.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Barre d'accentuation vermillon + rail métallique -->
+    <path
+        android:pathData="M148,106 L202,106 Q204,106 204,108 Q204,110 202,110 L148,110 Q146,110 146,108 Q146,106 148,106 Z"
+        android:fillColor="#FFFF3B1D" />
+    <path
+        android:pathData="M210,107 L256,107 Q257.5,107 257.5,108.2 Q257.5,109.4 256,109.4 L210,109.4 Q208.5,109.4 208.5,108.2 Q208.5,107 210,107 Z"
+        android:fillColor="#FF343946" />
+
+    <!-- Sous-titre "PLAYER" -->
+    <path
+        android:pathData="M148,128 L148,118 L153,118 Q156,118 156,120.8 Q156,123.5 153,123.5 L148,123.5"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M164,118 L164,128 L170,128"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M177,128 L181,118 L185,128 M178.5,125 L183.5,125"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M192,118 L196,123 L200,118 M196,123 L196,128"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M213,118 L207,118 L207,128 L213,128 M207,123 L212,123"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M221,128 L221,118 L226,118 Q229,118 229,120.6 Q229,123.2 226,123.2 L221,123.2 M225.5,123.2 L229.5,128"
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA5ABB8"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -3,11 +3,10 @@ package fr.zakiev.player.ui.library
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +53,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.UsbOff
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
@@ -64,7 +64,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -107,6 +106,11 @@ import fr.zakiev.player.model.VideoItem
 import fr.zakiev.player.ui.components.RemoteBitmapImage
 import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvBranding
+import fr.zakiev.player.ui.tv.TvIconButton
+import fr.zakiev.player.ui.tv.tvClickable
+import fr.zakiev.player.ui.tv.tvFocusHighlight
 import fr.zakiev.player.util.TimeFormatter
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -164,7 +168,7 @@ fun LibraryScreen(
     onDiscoverServers: () -> Unit,
     onConnectServer: (url: String, pin: String, onSuccess: () -> Unit) -> Unit,
     onDisconnectServer: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
     onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
     onCheckUpdate: () -> Unit,
@@ -174,6 +178,7 @@ fun LibraryScreen(
     onToggleMiniPlayPause: () -> Unit,
     onCloseMiniPlayer: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     var showSearch by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -189,6 +194,7 @@ fun LibraryScreen(
         containerColor = ZakievColors.Background,
         topBar = {
             LibraryTopBar(
+                isTv = isTv,
                 showSearch = showSearch,
                 searchQuery = uiState.searchQuery,
                 onToggleSearch = {
@@ -196,11 +202,12 @@ fun LibraryScreen(
                     if (!showSearch) onSearchChange("")
                 },
                 onSearchChange = onSearchChange,
+                onRefresh = onRefresh,
                 onOpenSettings = { showSettingsDialog = true },
             )
         },
         floatingActionButton = {
-            val showLocalOpenFab = uiState.source == LibrarySource.LOCAL && uiState.selectedLocalSeriesKey == null
+            val showLocalOpenFab = !isTv && uiState.source == LibrarySource.LOCAL && uiState.selectedLocalSeriesKey == null
             if (showLocalOpenFab) {
                 ExtendedFloatingActionButton(
                     onClick = onPickFile,
@@ -244,9 +251,9 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // GitHub Update Available Banner (opens GitHub Releases — zero in-app APK installer)
+            // GitHub Update Available Banner (phone only — hidden on family TV mode)
             val update = uiState.updateInfo
-            if (update != null && update.hasUpdate && !uiState.updateBannerDismissed) {
+            if (!isTv && update != null && update.hasUpdate && !uiState.updateBannerDismissed) {
                 UpdateAvailableBanner(
                     update = update,
                     onOpenGitHub = { onOpenExternalUrl(update.releasePageUrl) },
@@ -382,6 +389,7 @@ fun LibraryScreen(
             hasBuiltInTmdbKey = hasBuiltInTmdbKey,
             cachedTmdbCount = uiState.metadataMap.size,
             durationFilter = uiState.durationFilter,
+            manualZoomEnabled = uiState.manualZoomEnabled,
             totalLocalVideos = uiState.videos.size,
             hiddenByDurationCount = uiState.hiddenByDurationCount,
             officialGithubRepo = officialGithubRepo,
@@ -389,8 +397,8 @@ fun LibraryScreen(
             updateInfo = uiState.updateInfo,
             isCheckingUpdate = uiState.isCheckingUpdate,
             onDismiss = { showSettingsDialog = false },
-            onSaveSettings = { key, filterEnabled, minIdx, maxIdx ->
-                onSaveSettings(key, filterEnabled, minIdx, maxIdx)
+            onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom ->
+                onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom)
                 showSettingsDialog = false
             },
             onClearTmdbCache = {
@@ -406,8 +414,8 @@ fun LibraryScreen(
         )
     }
 
-    // First-launch Duration Filter Onboarding Dialog
-    if (!uiState.durationFilter.onboardingCompleted) {
+    // First-launch Duration Filter Onboarding Dialog (phone local videos; on TV, accessible via Paramètres)
+    if (!uiState.durationFilter.onboardingCompleted && !isTv) {
         DurationFilterOnboardingDialog(
             initialConfig = uiState.durationFilter,
             onApplyFilter = { minIdx, maxIdx ->
@@ -434,12 +442,14 @@ private fun UpdateAvailableBanner(
     onOpenGitHub: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 16.dp
     Surface(
         color = Color(0x29FF3B1D),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = horizontalPad, vertical = 4.dp)
             .border(1.dp, Color(0x66FF3B1D), RoundedCornerShape(12.dp)),
     ) {
         Row(
@@ -462,9 +472,8 @@ private fun UpdateAvailableBanner(
             )
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = onOpenGitHub)
                     .background(ZakievColors.Accent)
-                    .clickable(onClick = onOpenGitHub)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -483,19 +492,23 @@ private fun UpdateAvailableBanner(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Fermer",
-                tint = ZakievColors.TextSecondary,
+            Box(
                 modifier = Modifier
-                    .size(18.dp)
-                    .clickable(onClick = onDismiss),
-            )
+                    .size(26.dp)
+                    .tvClickable(shape = CircleShape, focusedScale = 1.1f, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Fermer",
+                    tint = ZakievColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SourceSwitchRow(
     activeSource: LibrarySource,
@@ -507,95 +520,115 @@ private fun SourceSwitchRow(
     onSelectServer: () -> Unit,
     onLongClickServer: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 16.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = horizontalPad, vertical = if (isTv) 6.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
     ) {
-        val localSelected = activeSource == LibrarySource.LOCAL
-        Surface(
-            color = if (localSelected) ZakievColors.SurfaceElevated else ZakievColors.Surface,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .border(
-                    1.dp,
-                    if (localSelected) ZakievColors.Accent else ZakievColors.Divider,
-                    RoundedCornerShape(12.dp),
-                )
-                .clickable(onClick = onSelectLocal),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+        val localTab: @Composable () -> Unit = {
+            val localSelected = activeSource == LibrarySource.LOCAL
+            Surface(
+                color = if (localSelected) ZakievColors.SurfaceElevated else ZakievColors.Surface,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .tvClickable(
+                        shape = RoundedCornerShape(12.dp),
+                        focusedScale = 1.02f,
+                        onClick = onSelectLocal,
+                    )
+                    .border(
+                        1.dp,
+                        if (localSelected) ZakievColors.Accent else ZakievColors.Divider,
+                        RoundedCornerShape(12.dp),
+                    ),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PhoneAndroid,
-                    contentDescription = null,
-                    tint = if (localSelected) ZakievColors.Accent else ZakievColors.TextSecondary,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Téléphone",
-                    color = if (localSelected) Color.White else ZakievColors.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isTv) 11.dp else 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isTv) Icons.Rounded.Tv else Icons.Rounded.PhoneAndroid,
+                        contentDescription = null,
+                        tint = if (localSelected) ZakievColors.Accent else ZakievColors.TextSecondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isTv) "Appareil / USB" else "Téléphone",
+                        color = if (localSelected) Color.White else ZakievColors.TextSecondary,
+                        fontSize = if (isTv) 14.sp else 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
-        val serverSelected = activeSource == LibrarySource.SERVER
-        Surface(
-            color = if (serverSelected) ZakievColors.SurfaceElevated else ZakievColors.Surface,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .border(
-                    1.dp,
-                    if (serverSelected) ZakievColors.Accent else ZakievColors.Divider,
-                    RoundedCornerShape(12.dp),
-                )
-                .combinedClickable(
-                    onClick = onSelectServer,
-                    onLongClick = onLongClickServer,
-                ),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+        val serverTab: @Composable () -> Unit = {
+            val serverSelected = activeSource == LibrarySource.SERVER
+            Surface(
+                color = if (serverSelected) ZakievColors.SurfaceElevated else ZakievColors.Surface,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .tvClickable(
+                        shape = RoundedCornerShape(12.dp),
+                        focusedScale = 1.02f,
+                        onClick = onSelectServer,
+                        onLongClick = onLongClickServer,
+                    )
+                    .border(
+                        1.dp,
+                        if (serverSelected) ZakievColors.Accent else ZakievColors.Divider,
+                        RoundedCornerShape(12.dp),
+                    ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                serverConnected -> Color(0xFF22C55E)
-                                serverConfigured -> Color(0xFFF59E0B)
-                                else -> ZakievColors.TextMuted
-                            }
-                        )
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = when {
-                        serverConnected && remoteCount > 0 -> "PC Bridge ($remoteCount)"
-                        serverName.isNotBlank() -> serverName
-                        else -> "PC (Bridge)"
-                    },
-                    color = if (serverSelected) Color.White else ZakievColors.TextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isTv) 11.dp else 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    serverConnected -> Color(0xFF22C55E)
+                                    serverConfigured -> Color(0xFFF59E0B)
+                                    else -> ZakievColors.TextMuted
+                                }
+                            )
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    val displayServerLabel = TvBranding.sanitizeServerName(serverName, isTv)
+                    Text(
+                        text = when {
+                            serverConnected && remoteCount > 0 ->
+                                if (isTv) "Serveur PC ($remoteCount)" else "PC Bridge ($remoteCount)"
+                            displayServerLabel.isNotBlank() -> displayServerLabel
+                            else -> if (isTv) "Serveur PC" else "PC (Bridge)"
+                        },
+                        color = if (serverSelected) Color.White else ZakievColors.TextSecondary,
+                        fontSize = if (isTv) 14.sp else 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+        }
+
+        if (isTv) {
+            serverTab()
+            localTab()
+        } else {
+            localTab()
+            serverTab()
         }
     }
 }
@@ -622,12 +655,17 @@ private fun RemoteServerLibraryContent(
     onOpenExternalUrl: (String) -> Unit,
     onOpenAbout: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 16.dp
+    val gridPad = if (isTv) 32.dp else 14.dp
+    val gridSpacing = if (isTv) 16.dp else 10.dp
+
     if (!uiState.serverConfig.isConfigured) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = horizontalPad, vertical = 12.dp),
         ) {
             Surface(
                 color = ZakievColors.Surface,
@@ -642,15 +680,19 @@ private fun RemoteServerLibraryContent(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Connecte ton PC avec Zakiev Bridge",
+                                text = if (isTv) "Connecter le serveur PC" else "Connecte ton PC avec Zakiev Bridge",
                                 color = Color.White,
-                                fontSize = 16.sp,
+                                fontSize = if (isTv) 18.sp else 16.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Regarde tes films et séries PC sur ton téléphone en Wi-Fi, sans rien copier.",
+                                text = if (isTv) {
+                                    "Regarde tes films et séries PC sur la TV via le réseau local, sans rien copier."
+                                } else {
+                                    "Regarde tes films et séries PC sur ton téléphone en Wi-Fi, sans rien copier."
+                                },
                                 color = ZakievColors.TextSecondary,
-                                fontSize = 12.sp,
+                                fontSize = if (isTv) 13.sp else 12.sp,
                             )
                         }
                     }
@@ -659,45 +701,75 @@ private fun RemoteServerLibraryContent(
 
                     BridgeOnboardingStep(
                         step = "1",
-                        title = "Télécharge Zakiev Bridge sur ton PC Windows",
-                        subtitle = "Le logiciel compagnon gratuit s'appelle Zakiev Bridge (disponible sur GitHub Releases).",
+                        title = if (isTv) "Lance le serveur média sur le PC" else "Télécharge Zakiev Bridge sur ton PC Windows",
+                        subtitle = if (isTv) {
+                            "Assure-toi que le PC Windows et la TV sont connectés sur le même réseau local (Wi-Fi ou câble Ethernet)."
+                        } else {
+                            "Le logiciel compagnon gratuit s'appelle Zakiev Bridge (disponible sur GitHub Releases)."
+                        },
                     )
                     Spacer(Modifier.height(10.dp))
                     BridgeOnboardingStep(
                         step = "2",
                         title = "Glisse-dépose tes films ou dossiers",
-                        subtitle = "Aucune copie sur ton disque : Zakiev Bridge relie tes fichiers et récupère automatiquement les infos TMDB.",
+                        subtitle = if (isTv) {
+                            "Aucune copie sur le disque : les films et séries partagés sur le PC apparaissent automatiquement avec leurs affiches."
+                        } else {
+                            "Aucune copie sur ton disque : Zakiev Bridge relie tes fichiers et récupère automatiquement les infos TMDB."
+                        },
                     )
                     Spacer(Modifier.height(10.dp))
                     BridgeOnboardingStep(
                         step = "3",
-                        title = "Connecte ton téléphone avec le code PIN",
-                        subtitle = "Sur le même Wi-Fi, Zakiev Player détecte ton PC et demande le code PIN affiché sur Zakiev Bridge.",
+                        title = if (isTv) "Connecte la TV avec le code PIN" else "Connecte ton téléphone avec le code PIN",
+                        subtitle = if (isTv) {
+                            "Sur le même réseau local, ZK Player détecte automatiquement le PC et demande le code PIN affiché sur l'écran du PC."
+                        } else {
+                            "Sur le même Wi-Fi, Zakiev Player détecte ton PC et demande le code PIN affiché sur Zakiev Bridge."
+                        },
                     )
 
                     Spacer(Modifier.height(18.dp))
+                    val connectInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = onOpenServerSettings,
+                        interactionSource = connectInteraction,
                         colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusHighlight(
+                                shape = RoundedCornerShape(24.dp),
+                                focusedScale = 1.02f,
+                                interactionSource = connectInteraction,
+                            ),
                     ) {
                         Icon(Icons.Rounded.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Connecter mon PC", fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { onOpenExternalUrl(releasesUrl) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            tint = ZakievColors.BridgeGreen,
-                            modifier = Modifier.size(18.dp),
+                        val foundCount = uiState.discoveredServers.size
+                        Text(
+                            text = if (foundCount > 0) {
+                                "Connecter mon PC ($foundCount détecté${if (foundCount > 1) "s" else ""})"
+                            } else {
+                                "Connecter mon PC"
+                            },
+                            fontWeight = FontWeight.SemiBold,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary)
+                    }
+                    if (!isTv) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onOpenExternalUrl(releasesUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = null,
+                                tint = ZakievColors.BridgeGreen,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary)
+                        }
                     }
                 }
             }
@@ -747,10 +819,13 @@ private fun RemoteServerLibraryContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .padding(horizontal = horizontalPad, vertical = 6.dp)
+                .tvClickable(
+                    shape = RoundedCornerShape(12.dp),
+                    focusedScale = 1.015f,
+                    onClick = onOpenServerSettings,
+                )
                 .background(ZakievColors.Surface)
-                .clickable(onClick = onOpenServerSettings)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -763,7 +838,8 @@ private fun RemoteServerLibraryContent(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = uiState.serverConfig.serverName.ifBlank { uiState.serverConfig.baseUrl },
+                    text = TvBranding.sanitizeServerName(uiState.serverConfig.serverName, isTv)
+                        .ifBlank { uiState.serverConfig.baseUrl },
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -772,7 +848,7 @@ private fun RemoteServerLibraryContent(
                 )
                 val statusDetail = when {
                     uiState.isLoadingServer -> "Synchronisation..."
-                    uiState.serverError != null -> uiState.serverError
+                    uiState.serverError != null -> TvBranding.sanitizeText(uiState.serverError, isTv)
                     else -> "${uiState.remoteOnlineCount} en ligne • ${uiState.remoteOfflineCount} hors ligne"
                 }
                 Text(
@@ -792,62 +868,56 @@ private fun RemoteServerLibraryContent(
 
         // Filter & Folder chips
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp),
         ) {
             item("rf_all") {
-                FilterChip(
+                TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.ALL && uiState.selectedRemoteFolder == null,
                     onClick = {
                         onSetFilter(RemoteFilter.ALL)
                         onSelectFolder(null)
                     },
                     label = { Text("Tout (${uiState.allGroupedRemoteEntries.size})") },
-                    colors = chipColors(),
                 )
             }
             item("rf_movies") {
-                FilterChip(
+                TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.MOVIES,
                     onClick = { onSetFilter(RemoteFilter.MOVIES) },
                     label = { Text("Films") },
-                    colors = chipColors(),
                 )
             }
             item("rf_series") {
-                FilterChip(
+                TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.SERIES,
                     onClick = { onSetFilter(RemoteFilter.SERIES) },
                     label = { Text("Séries") },
-                    colors = chipColors(),
                 )
             }
             item("rf_online") {
-                FilterChip(
+                TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.ONLINE,
                     onClick = { onSetFilter(RemoteFilter.ONLINE) },
                     label = { Text("En ligne (${uiState.remoteOnlineCount})") },
-                    colors = chipColors(),
                 )
             }
             if (uiState.remoteOfflineCount > 0) {
                 item("rf_offline") {
-                    FilterChip(
+                    TvFilterChip(
                         selected = uiState.remoteFilter == RemoteFilter.OFFLINE,
                         onClick = { onSetFilter(RemoteFilter.OFFLINE) },
                         label = { Text("Hors ligne (${uiState.remoteOfflineCount})") },
-                        colors = chipColors(),
                     )
                 }
             }
             items(uiState.remoteFolders, key = { "rfolder_$it" }) { folder ->
-                FilterChip(
+                TvFilterChip(
                     selected = uiState.selectedRemoteFolder == folder,
                     onClick = {
                         onSelectFolder(if (uiState.selectedRemoteFolder == folder) null else folder)
                     },
                     label = { Text(folder) },
-                    colors = chipColors(),
                 )
             }
         }
@@ -878,14 +948,22 @@ private fun RemoteServerLibraryContent(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (uiState.serverError != null) "Zakiev Bridge hors ligne" else "Aucune vidéo dans Zakiev Bridge",
+                        text = when {
+                            uiState.serverError != null -> if (isTv) "Serveur PC hors ligne" else "Zakiev Bridge hors ligne"
+                            isTv -> "Aucune vidéo disponible sur le serveur PC"
+                            else -> "Aucune vidéo dans Zakiev Bridge"
+                        },
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = uiState.serverError
-                            ?: "Glisse-dépose tes films ou dossiers dans Zakiev Bridge sur ton PC.",
+                        text = uiState.serverError?.let { TvBranding.sanitizeText(it, isTv) }
+                            ?: if (isTv) {
+                                "Ajoute des films ou séries sur le PC puis actualise."
+                            } else {
+                                "Glisse-dépose tes films ou dossiers dans Zakiev Bridge sur ton PC."
+                            },
                         color = ZakievColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -909,10 +987,10 @@ private fun RemoteServerLibraryContent(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    columns = GridCells.Adaptive(minSize = if (isTv) 144.dp else 108.dp),
+                    contentPadding = PaddingValues(horizontal = gridPad, vertical = if (isTv) 14.dp else 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                    verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (uiState.remoteContinueWatching.isNotEmpty() &&
@@ -1018,11 +1096,12 @@ private fun RemoteSeriesSeasonsView(
     onOpenExternalUrl: (String) -> Unit,
     onOpenAbout: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 152.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = GridCells.Adaptive(minSize = if (isTv) 210.dp else 152.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 16.dp, vertical = if (isTv) 14.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "rseries_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -1102,11 +1181,12 @@ private fun RemoteSeasonEpisodesView(
     onOpenExternalUrl: (String) -> Unit,
     onOpenAbout: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = GridCells.Adaptive(minSize = if (isTv) 220.dp else 156.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 14.dp, vertical = if (isTv) 14.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "rep_nav", span = { GridItemSpan(maxLineSpan) }) {
@@ -1279,12 +1359,18 @@ private fun LocalLibraryContent(
                     onOpenAbout = onOpenAbout,
                 )
             } else {
+                val isTvLocal = LocalIsTv.current
                 val entries = uiState.groupedLocalEntries
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    columns = GridCells.Adaptive(minSize = if (isTvLocal) 144.dp else 108.dp),
+                    contentPadding = PaddingValues(
+                        start = if (isTvLocal) 32.dp else 14.dp,
+                        end = if (isTvLocal) 32.dp else 14.dp,
+                        top = if (isTvLocal) 12.dp else 8.dp,
+                        bottom = if (isTvLocal) 32.dp else 84.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTvLocal) 16.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTvLocal) 18.dp else 14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (uiState.continueWatching.isNotEmpty() &&
@@ -1477,11 +1563,12 @@ private fun LocalSeriesSeasonsView(
     onOpenAbout: () -> Unit,
 ) {
     val preview = series.previewVideo
+    val isTv = LocalIsTv.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 152.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = GridCells.Adaptive(minSize = if (isTv) 210.dp else 152.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 16.dp, vertical = if (isTv) 14.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "lseries_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -1567,11 +1654,12 @@ private fun LocalSeasonEpisodesView(
     onOpenExternalUrl: (String) -> Unit,
     onOpenAbout: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = GridCells.Adaptive(minSize = if (isTv) 220.dp else 156.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 14.dp, vertical = if (isTv) 14.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         item(key = "lep_nav", span = { GridItemSpan(maxLineSpan) }) {
@@ -1696,6 +1784,7 @@ private fun RemoteContinueWatchingSection(
     remoteImageCache: RemoteImageCache,
     onOpenItem: (RemoteMediaItem) -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
         Text(
             text = "Reprendre la lecture",
@@ -1704,17 +1793,21 @@ private fun RemoteContinueWatchingSection(
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
         )
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
+            contentPadding = PaddingValues(vertical = if (isTv) 4.dp else 0.dp),
         ) {
             items(items, key = { "rcw_${it.id}" }) { item ->
                 val (pos, dur) = resolveRemoteWatchProgress(item, historyMap[item.mediaKey])
                 val remaining = (dur - pos).coerceAtLeast(0L)
                 Column(
                     modifier = Modifier
-                        .width(196.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ZakievColors.Surface)
-                        .clickable { onOpenItem(item) },
+                        .width(if (isTv) 244.dp else 196.dp)
+                        .tvClickable(
+                            shape = RoundedCornerShape(12.dp),
+                            focusedScale = if (isTv) 1.05f else 1.02f,
+                            onClick = { onOpenItem(item) },
+                        )
+                        .background(ZakievColors.Surface),
                 ) {
                     Box(
                         modifier = Modifier
@@ -1780,18 +1873,23 @@ private fun MosaicPosterCard(
     onInfoClick: (() -> Unit)?,
     posterContent: @Composable () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (dimCard) Modifier.alpha(0.72f) else Modifier)
-            .clip(RoundedCornerShape(12.dp))
+            .tvClickable(
+                shape = RoundedCornerShape(12.dp),
+                focusedScale = if (isTv) 1.06f else 1.02f,
+                onClick = onClick,
+                onLongClick = onInfoClick,
+            )
             .background(ZakievColors.Surface)
             .border(
                 width = 1.dp,
                 color = if (topLeftIsOffline) Color(0x55F59E0B) else ZakievColors.Divider.copy(alpha = 0.7f),
                 shape = RoundedCornerShape(12.dp),
-            )
-            .clickable(onClick = onClick),
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -1859,8 +1957,8 @@ private fun MosaicPosterCard(
                 )
             }
 
-            // Bottom-right subtle TMDB info button (for movies — lets tap anywhere else play immediately)
-            if (onInfoClick != null) {
+            // Bottom-right subtle TMDB info button (phone touch; on TV use long-press OK to avoid D-Pad focus traps)
+            if (onInfoClick != null && !isTv) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1935,10 +2033,13 @@ private fun SeriesOverviewHeader(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .tvClickable(
+                        shape = RoundedCornerShape(10.dp),
+                        focusedScale = 1.04f,
+                        onClick = onBack,
+                    )
                     .background(ZakievColors.Surface)
                     .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBack)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1958,7 +2059,7 @@ private fun SeriesOverviewHeader(
             }
             Spacer(Modifier.weight(1f))
             if (onRefreshTmdb != null) {
-                IconButton(onClick = onRefreshTmdb) {
+                TvIconButton(onClick = onRefreshTmdb) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Actualiser infos TMDB",
@@ -2056,14 +2157,18 @@ private fun SeasonMosaicTile(
     onClick: () -> Unit,
     backgroundContent: @Composable () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isOffline) Modifier.alpha(0.72f) else Modifier)
-            .clip(RoundedCornerShape(14.dp))
+            .tvClickable(
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = if (isTv) 1.05f else 1.02f,
+                onClick = onClick,
+            )
             .background(ZakievColors.Surface)
-            .border(1.dp, ZakievColors.Divider, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .border(1.dp, ZakievColors.Divider, RoundedCornerShape(14.dp)),
     ) {
         Box(
             modifier = Modifier
@@ -2134,10 +2239,13 @@ private fun SeasonDrillHeader(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .tvClickable(
+                        shape = RoundedCornerShape(10.dp),
+                        focusedScale = 1.04f,
+                        onClick = onBack,
+                    )
                     .background(ZakievColors.Surface)
                     .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBack)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2172,11 +2280,10 @@ private fun SeasonDrillHeader(
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
                 items(allSeasonNumbers, key = { "sp_$it" }) { num ->
-                    FilterChip(
+                    TvFilterChip(
                         selected = num == activeSeasonNumber,
                         onClick = { onSelectSeason(num) },
                         label = { Text("S$num") },
-                        colors = chipColors(),
                     )
                 }
             }
@@ -2196,18 +2303,23 @@ private fun EpisodeMosaicCard(
     onInfoClick: () -> Unit,
     thumbnailContent: @Composable () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isOffline) Modifier.alpha(0.72f) else Modifier)
-            .clip(RoundedCornerShape(12.dp))
+            .tvClickable(
+                shape = RoundedCornerShape(12.dp),
+                focusedScale = if (isTv) 1.05f else 1.02f,
+                onClick = onClick,
+                onLongClick = onInfoClick,
+            )
             .background(ZakievColors.Surface)
             .border(
                 1.dp,
                 if (isOffline) Color(0x55F59E0B) else ZakievColors.Divider.copy(alpha = 0.7f),
                 RoundedCornerShape(12.dp),
-            )
-            .clickable(onClick = onClick),
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -2247,22 +2359,24 @@ private fun EpisodeMosaicCard(
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xB80B0C0F))
-                    .clickable(onClick = onInfoClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = "Infos épisode",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp),
-                )
+            if (!isTv) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB80B0C0F))
+                        .clickable(onClick = onInfoClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Infos épisode",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
         ThumbnailWatchProgressBar(
@@ -2321,10 +2435,12 @@ private fun BridgeOnboardingStep(
 
 @Composable
 private fun LibraryTopBar(
+    isTv: Boolean,
     showSearch: Boolean,
     searchQuery: String,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
+    onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Column(
@@ -2332,30 +2448,59 @@ private fun LibraryTopBar(
             .fillMaxWidth()
             .background(ZakievColors.Background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(
+                horizontal = if (isTv) 32.dp else 16.dp,
+                vertical = if (isTv) 14.dp else 10.dp,
+            ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ZakievBrandBadge(isBridge = false, size = 34.dp)
+            ZakievBrandBadge(isBridge = false, size = if (isTv) 38.dp else 34.dp)
             Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Zakiev Player",
-                color = ZakievColors.TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onToggleSearch) {
+            ) {
+                Text(
+                    text = TvBranding.appName(isTv),
+                    color = ZakievColors.TextPrimary,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isTv) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "TV",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ZakievColors.Accent)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (isTv) {
+                TvIconButton(onClick = onRefresh) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Actualiser",
+                        tint = ZakievColors.TextPrimary,
+                    )
+                }
+            }
+            TvIconButton(onClick = onToggleSearch) {
                 Icon(
                     imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
                     contentDescription = "Rechercher",
                     tint = ZakievColors.TextPrimary,
                 )
             }
-            IconButton(onClick = onOpenSettings) {
+            TvIconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = "Paramètres",
@@ -2398,12 +2543,13 @@ private fun TabAndFolderHeader(
     onSetLocalFilter: (LocalFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp),
     ) {
         item(key = "tab_all") {
-            FilterChip(
+            TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && selectedFolderPath == null && localFilter == LocalFilter.ALL,
                 onClick = {
                     onSelectTab(LibraryTab.VIDEOS)
@@ -2418,27 +2564,24 @@ private fun TabAndFolderHeader(
                         modifier = Modifier.size(16.dp),
                     )
                 },
-                colors = chipColors(),
             )
         }
         item(key = "tab_movies") {
-            FilterChip(
+            TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.MOVIES,
                 onClick = { onSetLocalFilter(LocalFilter.MOVIES) },
                 label = { Text("Films") },
-                colors = chipColors(),
             )
         }
         item(key = "tab_series") {
-            FilterChip(
+            TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.SERIES,
                 onClick = { onSetLocalFilter(LocalFilter.SERIES) },
                 label = { Text("Séries") },
-                colors = chipColors(),
             )
         }
         item(key = "tab_folders") {
-            FilterChip(
+            TvFilterChip(
                 selected = activeTab == LibraryTab.FOLDERS,
                 onClick = { onSelectTab(LibraryTab.FOLDERS) },
                 label = { Text("Dossiers (${folders.size})") },
@@ -2449,18 +2592,40 @@ private fun TabAndFolderHeader(
                         modifier = Modifier.size(16.dp),
                     )
                 },
-                colors = chipColors(),
             )
         }
         items(folders, key = { it.path }) { folder ->
-            FilterChip(
+            TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && selectedFolderPath == folder.path,
                 onClick = { onSelectFolder(folder.path) },
                 label = { Text("${folder.name} (${folder.videoCount})") },
-                colors = chipColors(),
             )
         }
     }
+}
+
+@Composable
+private fun TvFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = label,
+        leadingIcon = leadingIcon,
+        colors = chipColors(),
+        interactionSource = interactionSource,
+        modifier = Modifier.tvFocusHighlight(
+            shape = RoundedCornerShape(8.dp),
+            borderWidth = 2.dp,
+            focusedScale = 1.06f,
+            interactionSource = interactionSource,
+        ),
+    )
 }
 
 @Composable
@@ -2515,13 +2680,18 @@ private fun ContinueWatchingCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val isTv = LocalIsTv.current
     val uri = remember(record.uriString) { runCatching { Uri.parse(record.uriString) }.getOrNull() }
     Column(
         modifier = Modifier
-            .width(196.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(ZakievColors.Surface)
-            .clickable(onClick = onClick),
+            .width(if (isTv) 244.dp else 196.dp)
+            .tvClickable(
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = if (isTv) 1.05f else 1.02f,
+                onClick = onClick,
+                onLongClick = onRemove,
+            )
+            .background(ZakievColors.Surface),
     ) {
         Box(
             modifier = Modifier
@@ -2544,22 +2714,24 @@ private fun ContinueWatchingCard(
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99000000))
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Retirer",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp),
-                )
+            if (!isTv) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Retirer",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
             val pillText = if (record.durationMs > 0L) {
                 "Reste ${TimeFormatter.formatDuration(record.remainingMs)}"
@@ -2612,20 +2784,24 @@ private fun FolderGrid(
         }
         return
     }
+    val isTv = LocalIsTv.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = GridCells.Adaptive(minSize = if (isTv) 216.dp else 160.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(folders, key = { it.path }) { folder ->
             val previewMeta = metadataMap[folder.previewVideo.mediaKey]
             Column(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ZakievColors.Surface)
-                    .clickable { onOpenFolder(folder) },
+                    .tvClickable(
+                        shape = RoundedCornerShape(14.dp),
+                        focusedScale = if (isTv) 1.05f else 1.02f,
+                        onClick = { onOpenFolder(folder) },
+                    )
+                    .background(ZakievColors.Surface),
             ) {
                 Box(
                     modifier = Modifier
@@ -2934,6 +3110,7 @@ private fun EmptyVideosState(
     onPickFile: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
 ) {
+    val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2956,6 +3133,8 @@ private fun EmptyVideosState(
         Text(
             text = if (hiddenByDurationCount > 0 && !hasSearch) {
                 "Ajuste ou désactive le filtre de durée dans les Paramètres (⚙️), ou ouvre directement un fichier."
+            } else if (isTv) {
+                "Tu peux ouvrir un fichier vidéo depuis un stockage local/USB, ou utiliser l'onglet Serveur PC."
             } else {
                 "Tu peux ouvrir un fichier MP4 ou MKV depuis ton téléphone, ou connecter ton PC via Zakiev Bridge."
             },
@@ -3021,7 +3200,11 @@ private fun MiniPlayerBar(
             .fillMaxWidth()
             .background(ZakievColors.SurfaceElevated)
             .navigationBarsPadding()
-            .clickable(onClick = onClick),
+            .tvClickable(
+                shape = RoundedCornerShape(0.dp),
+                focusedScale = 1.0f,
+                onClick = onClick,
+            ),
     ) {
         MiniPlayerProgressRail(
             progressFlow = playerProgressFlow,
@@ -3063,14 +3246,14 @@ private fun MiniPlayerBar(
                     fallbackDurationMs = playerState.durationMs,
                 )
             }
-            IconButton(onClick = onTogglePlayPause) {
+            TvIconButton(onClick = onTogglePlayPause) {
                 Icon(
                     imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = "Lecture / Pause",
                     tint = Color.White,
                 )
             }
-            IconButton(onClick = onClose) {
+            TvIconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = ZakievColors.TextSecondary)
             }
         }

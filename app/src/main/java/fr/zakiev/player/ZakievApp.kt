@@ -7,6 +7,7 @@ import fr.zakiev.player.data.FolderPlaylistResolver
 import fr.zakiev.player.data.GitHubUpdateChecker
 import fr.zakiev.player.data.LocalVideoScanner
 import fr.zakiev.player.data.PlaybackHistoryStore
+import fr.zakiev.player.data.PlayerPreferencesStore
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.RemoteServerClient
 import fr.zakiev.player.data.TmdbMetadataRepository
@@ -20,6 +21,9 @@ class ZakievApp : Application() {
         private set
 
     lateinit var durationFilterStore: DurationFilterStore
+        private set
+
+    lateinit var playerPreferencesStore: PlayerPreferencesStore
         private set
 
     lateinit var thumbnailCache: VideoThumbnailCache
@@ -50,6 +54,7 @@ class ZakievApp : Application() {
         super.onCreate()
         historyStore = PlaybackHistoryStore(File(filesDir, "playback_history.dat"))
         durationFilterStore = DurationFilterStore(applicationContext)
+        playerPreferencesStore = PlayerPreferencesStore(applicationContext)
         thumbnailCache = VideoThumbnailCache(applicationContext)
         remoteImageCache = RemoteImageCache(applicationContext)
         tmdbRepository = TmdbMetadataRepository(
@@ -66,6 +71,7 @@ class ZakievApp : Application() {
             playlistResolver = playlistResolver,
             tmdbRepository = tmdbRepository,
             remoteServerClient = remoteServerClient,
+            playerPreferencesStore = playerPreferencesStore,
         )
     }
 

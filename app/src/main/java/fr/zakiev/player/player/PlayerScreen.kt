@@ -2,14 +2,13 @@ package fr.zakiev.player.player
 
 import android.content.res.Configuration
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,34 +23,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,7 +88,13 @@ import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
+import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.PlayerRemoteAction
+import fr.zakiev.player.ui.tv.PlayerRemoteKeyMapper
+import fr.zakiev.player.ui.tv.TvIconButton
+import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.util.TimeFormatter
+import fr.zakiev.player.util.VideoZoomMath
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -111,6 +124,7 @@ private data class HorizontalScrubHud(
 fun PlayerScreen(
     state: PlayerUiState,
     progressFlow: StateFlow<PlaybackProgress>,
+    zoomFactorFlow: StateFlow<Float>,
     metadataMap: Map<String, MediaMetadata>,
     historyFlow: StateFlow<Map<String, PlaybackRecord>>,
     remoteImageCache: RemoteImageCache,
@@ -118,10 +132,14 @@ fun PlayerScreen(
     isInPipMode: Boolean,
     brightnessLevel: Float,
     volumeLevel: Float,
+    getAutoFillZoomFactor: () -> Float,
     onAttachVideoLayout: (VLCVideoLayout) -> Unit,
     onDetachVideoLayout: (VLCVideoLayout) -> Unit,
+    onRegisterRemoteKeyHandler: (((Int) -> Boolean)?) -> Unit,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onSelectEpisodeIndex: (Int) -> Unit,
@@ -137,6 +155,11 @@ fun PlayerScreen(
     onAdjustSubtitleDelay: (Long) -> Unit,
     onResetSubtitleDelay: () -> Unit,
     onSelectScaleMode: (VideoScaleMode) -> Unit,
+    onToggleManualZoom: (Boolean) -> Unit,
+    onManualPinchStart: () -> Float,
+    onManualPinchUpdate: (Float) -> Unit,
+    onManualPinchEnd: (Float) -> Unit,
+    onResetManualZoom: () -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
@@ -147,8 +170,10 @@ fun PlayerScreen(
     onRetry: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isTv = LocalIsTv.current
     val latestState by rememberUpdatedState(state)
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val playPauseFocusRequester = remember { FocusRequester() }
 
     val currentMetadata = metadataMap[state.mediaKey]
     val displayTitle = currentMetadata?.playerDisplayTitle ?: state.title
@@ -164,6 +189,12 @@ fun PlayerScreen(
     var scrubHud by remember { mutableStateOf<HorizontalScrubHud?>(null) }
     var showBrightnessHud by remember { mutableStateOf(false) }
     var showVolumeHud by remember { mutableStateOf(false) }
+    var showManualZoomHud by remember { mutableStateOf(false) }
+    var isPinchingManualZoom by remember { mutableStateOf(false) }
+    var manualZoomHudHideNonce by remember { mutableIntStateOf(0) }
+    var activePinchAutoFillZoom by remember { mutableFloatStateOf(VideoZoomMath.MIN_MANUAL_ZOOM) }
+    var wasNearAutoFillOnPinch by remember { mutableStateOf(false) }
+    var wasAtMinOnPinch by remember { mutableStateOf(false) }
 
     var upNextCancelled by remember(state.mediaKey) { mutableStateOf(false) }
     var upNextSecondsLeft by remember(state.mediaKey, state.isEnded) { mutableIntStateOf(5) }
@@ -174,6 +205,11 @@ fun PlayerScreen(
     // Pressing system Back while a side panel is open closes the panel instead of exiting the video
     BackHandler(enabled = sidePanel != PlayerSidePanelType.NONE) {
         sidePanel = PlayerSidePanelType.NONE
+    }
+
+    // On Android TV, pressing Back while controls overlay is visible hides the overlay first
+    BackHandler(enabled = isTv && controlsVisible && activeSheet == null && sidePanel == PlayerSidePanelType.NONE) {
+        controlsVisible = false
     }
 
     // Auto-hide controls after 3.5 seconds while playing
@@ -206,6 +242,14 @@ fun PlayerScreen(
         }
     }
 
+    // Auto-hide manual zoom HUD shortly after fingers lift
+    LaunchedEffect(manualZoomHudHideNonce, isPinchingManualZoom) {
+        if (showManualZoomHud && !isPinchingManualZoom) {
+            delay(800L)
+            showManualZoomHud = false
+        }
+    }
+
     // Up-next 5s autoplay countdown when episode ends
     LaunchedEffect(state.isEnded, state.hasNextInPlaylist, upNextCancelled, isInPipMode) {
         if (state.isEnded && state.hasNextInPlaylist && !upNextCancelled && !isInPipMode) {
@@ -220,14 +264,114 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            videoLayoutRef?.let(onDetachVideoLayout)
-        }
-    }
-
     fun pokeAutoHide() {
         hideTrigger += 1
+    }
+
+    fun triggerSeekHud(isForward: Boolean) {
+        val delta = if (isForward) 10_000L else -10_000L
+        onSeekBy(delta)
+        val prev = doubleTapHud?.takeIf { it.isForward == isForward }?.totalSeconds ?: 0
+        doubleTapHud = DoubleTapHud(
+            isForward = isForward,
+            totalSeconds = prev + 10,
+            nonce = (doubleTapHud?.nonce ?: 0) + 1,
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onRegisterRemoteKeyHandler { keyCode ->
+            if (isInPipMode) return@onRegisterRemoteKeyHandler false
+            val hasModal = activeSheet != null || sidePanel != PlayerSidePanelType.NONE
+            when (PlayerRemoteKeyMapper.mapKeyDown(keyCode, controlsVisible, hasModal)) {
+                PlayerRemoteAction.TOGGLE_PLAY_PAUSE -> {
+                    onTogglePlayPause()
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.PLAY -> {
+                    onPlay()
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.PAUSE -> {
+                    onPause()
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.SEEK_BACKWARD_10S -> {
+                    triggerSeekHud(isForward = false)
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.SEEK_FORWARD_10S -> {
+                    triggerSeekHud(isForward = true)
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.PREVIOUS_EPISODE -> {
+                    onPreviousEpisode()
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.NEXT_EPISODE -> {
+                    onNextEpisode()
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.SHOW_CONTROLS -> {
+                    controlsVisible = true
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.HIDE_CONTROLS -> {
+                    controlsVisible = false
+                    true
+                }
+                PlayerRemoteAction.OPEN_SETTINGS -> {
+                    activeSheet = PlayerSheetType.SETTINGS
+                    true
+                }
+                PlayerRemoteAction.OPEN_INFO -> {
+                    controlsVisible = false
+                    sidePanel = PlayerSidePanelType.INFO
+                    true
+                }
+                PlayerRemoteAction.TOGGLE_SUBTITLES -> {
+                    onToggleSubtitlesQuick()
+                    pokeAutoHide()
+                    true
+                }
+                PlayerRemoteAction.OPEN_EPISODES -> {
+                    controlsVisible = false
+                    sidePanel = PlayerSidePanelType.EPISODES
+                    true
+                }
+                PlayerRemoteAction.NONE -> {
+                    // Keep controls alive while user navigates buttons with TV D-Pad
+                    if (controlsVisible && !hasModal && (
+                        keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                            keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                            keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                            keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                        )
+                    ) {
+                        pokeAutoHide()
+                    }
+                    false
+                }
+            }
+        }
+        onDispose {
+            onRegisterRemoteKeyHandler(null)
+            videoLayoutRef?.let(onDetachVideoLayout)
+        }
     }
 
     fun throttledFastSeek(targetMs: Long) {
@@ -268,7 +412,9 @@ fun PlayerScreen(
                 }
                 onDetachVideoLayout(layout)
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds(),
         )
 
         // 2. Unified Gesture Layer
@@ -279,6 +425,7 @@ fun PlayerScreen(
                     enabled = gesturesEnabled,
                     getDurationMs = { progressFlow.value.durationMs.takeIf { it > 0L } ?: latestState.durationMs },
                     getCurrentPositionMs = { progressFlow.value.positionMs },
+                    isManualZoomEnabled = { latestState.manualZoomEnabled },
                     onSingleTap = {
                         controlsVisible = !controlsVisible
                         if (controlsVisible) pokeAutoHide()
@@ -345,6 +492,32 @@ fun PlayerScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectScaleMode(if (zoomIn) VideoScaleMode.FILL else VideoScaleMode.FIT)
                     },
+                    onManualPinchStart = {
+                        val start = onManualPinchStart()
+                        activePinchAutoFillZoom = getAutoFillZoomFactor()
+                        wasNearAutoFillOnPinch = VideoZoomMath.isNearAutoFillZoom(start, activePinchAutoFillZoom)
+                        wasAtMinOnPinch = start <= 1.01f
+                        isPinchingManualZoom = true
+                        showManualZoomHud = true
+                        start
+                    },
+                    onManualPinchUpdate = { zoom ->
+                        isPinchingManualZoom = true
+                        showManualZoomHud = true
+                        onManualPinchUpdate(zoom)
+                        val nearFill = VideoZoomMath.isNearAutoFillZoom(zoom, activePinchAutoFillZoom)
+                        val atMin = zoom <= 1.01f
+                        if ((nearFill && !wasNearAutoFillOnPinch) || (atMin && !wasAtMinOnPinch)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        wasNearAutoFillOnPinch = nearFill
+                        wasAtMinOnPinch = atMin
+                    },
+                    onManualPinchEnd = { zoom ->
+                        onManualPinchEnd(zoom)
+                        isPinchingManualZoom = false
+                        manualZoomHudHideNonce += 1
+                    },
                 ),
         )
 
@@ -406,6 +579,19 @@ fun PlayerScreen(
             )
         }
 
+        // 5b. Manual pinch zoom live HUD pill (observes zoomFactorFlow in isolation — 0 full-screen recompositions!)
+        AnimatedVisibility(
+            visible = showManualZoomHud && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            ManualZoomHudPill(
+                zoomFactorFlow = zoomFactorFlow,
+                autoFillZoom = activePinchAutoFillZoom,
+            )
+        }
+
         // 6. Horizontal scrub preview HUD
         AnimatedVisibility(
             visible = scrubHud != null && !isInPipMode,
@@ -444,6 +630,8 @@ fun PlayerScreen(
                 progressFlow = progressFlow,
                 displayTitle = displayTitle,
                 isLandscape = isLandscape,
+                isTv = isTv,
+                playPauseFocusRequester = playPauseFocusRequester,
                 metadataMap = metadataMap,
                 remoteImageCache = remoteImageCache,
                 thumbnailCache = thumbnailCache,
@@ -459,6 +647,10 @@ fun PlayerScreen(
                 },
                 onTogglePlayPause = {
                     onTogglePlayPause()
+                    pokeAutoHide()
+                },
+                onSeekBy10 = { isForward ->
+                    triggerSeekHud(isForward)
                     pokeAutoHide()
                 },
                 onPreviousEpisode = {
@@ -486,6 +678,7 @@ fun PlayerScreen(
                 },
                 onOpenSettings = { activeSheet = PlayerSheetType.SETTINGS },
                 onOpenSpeed = { activeSheet = PlayerSheetType.SPEED },
+                onOpenScale = { activeSheet = PlayerSheetType.SCALE },
                 onToggleOrientation = {
                     onToggleOrientation()
                     pokeAutoHide()
@@ -558,7 +751,9 @@ fun PlayerScreen(
                             color = Color(0xFFFF2A3B),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable(onClick = onRestart),
+                            modifier = Modifier
+                                .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = onRestart)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -627,9 +822,8 @@ fun PlayerScreen(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = onNextEpisode)
                                         .background(Color(0xFFFF0033))
-                                        .clickable { onNextEpisode() }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
                                 Text(
@@ -637,8 +831,8 @@ fun PlayerScreen(
                                     color = ZakievColors.TextSecondary,
                                     fontSize = 12.sp,
                                     modifier = Modifier
-                                        .clickable { upNextCancelled = true }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = { upNextCancelled = true })
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
                                 )
                             }
                         }
@@ -731,6 +925,8 @@ fun PlayerScreen(
             onResetSubtitleDelay = onResetSubtitleDelay,
             onSelectSpeed = onSetSpeed,
             onSelectScaleMode = onSelectScaleMode,
+            onToggleManualZoom = onToggleManualZoom,
+            onResetManualZoom = onResetManualZoom,
             onToggleAutoPip = onToggleAutoPip,
             onEnterPip = onEnterPip,
             onEnterBackgroundAudio = onEnterBackgroundAudio,
@@ -744,6 +940,8 @@ private fun PlayerControlsOverlay(
     progressFlow: StateFlow<PlaybackProgress>,
     displayTitle: String,
     isLandscape: Boolean,
+    isTv: Boolean,
+    playPauseFocusRequester: FocusRequester,
     metadataMap: Map<String, MediaMetadata>,
     remoteImageCache: RemoteImageCache,
     thumbnailCache: VideoThumbnailCache,
@@ -752,6 +950,7 @@ private fun PlayerControlsOverlay(
     onBack: () -> Unit,
     onTitleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSeekBy10: (isForward: Boolean) -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onScrubStart: () -> Unit,
@@ -760,17 +959,25 @@ private fun PlayerControlsOverlay(
     onToggleSubtitlesQuick: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSpeed: () -> Unit,
+    onOpenScale: () -> Unit,
     onToggleOrientation: () -> Unit,
     onOpenMoreEpisodes: () -> Unit,
 ) {
     val previewItem = state.nextPlaylistItem ?: state.playlist.getOrNull(state.currentPlaylistIndex)
     val previewMeta = previewItem?.let { metadataMap[it.mediaKey] }
 
+    if (isTv) {
+        LaunchedEffect(Unit) {
+            runCatching { playPauseFocusRequester.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ControlsScrimBrush)
-            .safeDrawingPadding(),
+            .safeDrawingPadding()
+            .padding(horizontal = if (isTv) 20.dp else 0.dp, vertical = if (isTv) 10.dp else 0.dp),
     ) {
         // TOP BAR — Chevron down + clean title (tappable for TMDB info) + outline [CC] + outline Gear
         Row(
@@ -780,7 +987,7 @@ private fun PlayerControlsOverlay(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            TvIconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Réduire",
@@ -791,23 +998,23 @@ private fun PlayerControlsOverlay(
             Text(
                 text = displayTitle,
                 color = Color.White,
-                fontSize = 17.sp,
+                fontSize = if (isTv) 20.sp else 17.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
+                    .tvClickable(
+                        shape = RoundedCornerShape(10.dp),
+                        focusedScale = 1.01f,
                         onClick = onTitleClick,
                     )
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             )
 
             // Crisp plein écran outline CC icon with active red underline
             val subActive = state.activeSubtitleTrackId != -1
-            IconButton(onClick = onToggleSubtitlesQuick) {
+            TvIconButton(onClick = onToggleSubtitlesQuick) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Outlined.ClosedCaption,
@@ -828,7 +1035,7 @@ private fun PlayerControlsOverlay(
             }
 
             // Crisp plein écran outline Settings gear
-            IconButton(onClick = onOpenSettings) {
+            TvIconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = "Paramètres",
@@ -838,10 +1045,10 @@ private fun PlayerControlsOverlay(
             }
         }
 
-        // CENTER TRANSPORT CONTROLS — Clean floating icons (no heavy circular backdrops): |◀   ▶/||   ▶|
+        // CENTER TRANSPORT CONTROLS — Phone: |◀   ▶/||   ▶|  •  TV: |◀  -10s  ▶/||  +10s  ▶|
         Row(
             modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(52.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 32.dp else 52.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PreviousTransportButton(
@@ -850,12 +1057,28 @@ private fun PlayerControlsOverlay(
                 onClick = onPreviousEpisode,
             )
 
+            if (isTv) {
+                TvIconButton(
+                    onClick = { onSeekBy10(false) },
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay10,
+                        contentDescription = "Reculer de 10 secondes",
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
+                    .size(if (isTv) 76.dp else 64.dp)
+                    .focusRequester(playPauseFocusRequester)
+                    .tvClickable(
+                        shape = CircleShape,
+                        focusedScale = 1.12f,
+                        focusedTint = Color(0x33FFFFFF),
                         onClick = onTogglePlayPause,
                     ),
                 contentAlignment = Alignment.Center,
@@ -876,13 +1099,27 @@ private fun PlayerControlsOverlay(
                         imageVector = icon,
                         contentDescription = "Lecture / Pause",
                         tint = Color.White,
-                        modifier = Modifier.size(52.dp),
+                        modifier = Modifier.size(if (isTv) 56.dp else 52.dp),
+                    )
+                }
+            }
+
+            if (isTv) {
+                TvIconButton(
+                    onClick = { onSeekBy10(true) },
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Forward10,
+                        contentDescription = "Avancer de 10 secondes",
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
                     )
                 }
             }
 
             val nextEnabled = state.hasNextInPlaylist
-            IconButton(
+            TvIconButton(
                 onClick = onNextEpisode,
                 enabled = nextEnabled,
                 modifier = Modifier.size(52.dp),
@@ -896,7 +1133,7 @@ private fun PlayerControlsOverlay(
             }
         }
 
-        // BOTTOM AREA — Timestamp + Fullscreen above seekbar; clean left + "Plus d'épisodes" below seekbar
+        // BOTTOM AREA — Timestamp + Fullscreen/Format above seekbar; clean left + "Plus d'épisodes" below seekbar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -908,10 +1145,13 @@ private fun PlayerControlsOverlay(
                 progressFlow = progressFlow,
                 fallbackDurationMs = state.durationMs,
                 playbackSpeed = state.playbackSpeed,
+                manualZoomFactor = state.manualZoomFactor,
                 isLandscape = isLandscape,
+                isTv = isTv,
                 showRemainingTime = showRemainingTime,
                 onToggleRemainingTime = onToggleRemainingTime,
                 onOpenSpeed = onOpenSpeed,
+                onOpenScale = onOpenScale,
                 onToggleOrientation = onToggleOrientation,
                 onScrubStart = onScrubStart,
                 onScrubMove = onScrubMove,
@@ -928,9 +1168,12 @@ private fun PlayerControlsOverlay(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenMoreEpisodes)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .tvClickable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.04f,
+                            onClick = onOpenMoreEpisodes,
+                        )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -977,7 +1220,7 @@ private fun PreviousTransportButton(
         progressFlow.map { it.positionMs > 5_000L }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = progressFlow.value.positionMs > 5_000L)
     val prevEnabled = hasPreviousInPlaylist || pastFiveSeconds
-    IconButton(
+    TvIconButton(
         onClick = onClick,
         enabled = prevEnabled,
         modifier = Modifier.size(52.dp),
@@ -996,10 +1239,13 @@ private fun PlayerTimeAndSeekBar(
     progressFlow: StateFlow<PlaybackProgress>,
     fallbackDurationMs: Long,
     playbackSpeed: Float,
+    manualZoomFactor: Float,
     isLandscape: Boolean,
+    isTv: Boolean,
     showRemainingTime: Boolean,
     onToggleRemainingTime: () -> Unit,
     onOpenSpeed: () -> Unit,
+    onOpenScale: () -> Unit,
     onToggleOrientation: () -> Unit,
     onScrubStart: () -> Unit,
     onScrubMove: (Long) -> Unit,
@@ -1020,7 +1266,13 @@ private fun PlayerTimeAndSeekBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable(onClick = onToggleRemainingTime),
+                modifier = Modifier
+                    .tvClickable(
+                        shape = RoundedCornerShape(8.dp),
+                        focusedScale = 1.03f,
+                        onClick = onToggleRemainingTime,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 val rightTime = if (showRemainingTime && durationMs > 0L) {
                     "-${TimeFormatter.formatDuration((durationMs - positionMs).coerceAtLeast(0L))}"
@@ -1047,24 +1299,51 @@ private fun PlayerTimeAndSeekBar(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .tvClickable(shape = RoundedCornerShape(10.dp), focusedScale = 1.06f, onClick = onOpenSpeed)
                         .background(Color(0xFFFF0033))
-                        .clickable(onClick = onOpenSpeed)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+
+            if (manualZoomFactor > 1.01f) {
+                Text(
+                    text = "Zoom ${(manualZoomFactor * 100f).roundToInt()}%",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .tvClickable(shape = RoundedCornerShape(10.dp), focusedScale = 1.06f, onClick = onOpenScale)
+                        .background(Color(0xCC262632))
+                        .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(10.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
         }
 
-        IconButton(
-            onClick = onToggleOrientation,
-            modifier = Modifier.size(36.dp),
-        ) {
-            Icon(
-                imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                contentDescription = "Plein écran / Pivoter",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp),
-            )
+        if (isTv) {
+            TvIconButton(
+                onClick = onOpenScale,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AspectRatio,
+                    contentDescription = "Format d'affichage",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        } else {
+            TvIconButton(
+                onClick = onToggleOrientation,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    contentDescription = "Plein écran / Pivoter",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 
@@ -1167,6 +1446,71 @@ private fun LevelHudPill(
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualZoomHudPill(
+    zoomFactorFlow: StateFlow<Float>,
+    autoFillZoom: Float,
+) {
+    val zoom by zoomFactorFlow.collectAsStateWithLifecycle()
+    val percent = (zoom * 100f).roundToInt()
+    val progress = ((zoom - VideoZoomMath.MIN_MANUAL_ZOOM) /
+        (VideoZoomMath.MAX_MANUAL_ZOOM - VideoZoomMath.MIN_MANUAL_ZOOM)).coerceIn(0f, 1f)
+    val subtitle = when {
+        zoom <= 1.01f -> "Adapter"
+        VideoZoomMath.isNearAutoFillZoom(zoom, autoFillZoom) -> "Plein écran (4 bords)"
+        else -> "Zoom manuel"
+    }
+
+    Surface(
+        color = Color(0xD9141419),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.ZoomIn,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "$percent%",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0x44FFFFFF)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFFFF0033)),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = Color(0xFFD0D0DC),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
     }

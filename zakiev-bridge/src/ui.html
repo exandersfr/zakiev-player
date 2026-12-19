@@ -68,9 +68,13 @@
       gap: 8px;
     }
     .version-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       font-size: 11px;
       font-weight: 700;
-      padding: 2px 8px;
+      line-height: 1;
+      padding: 4px 8px 5px;
       border-radius: 999px;
       background: var(--elevated);
       border: 1px solid var(--border);
@@ -91,13 +95,14 @@
       align-items: center;
       justify-content: center;
       gap: 7px;
-      padding: 8px 14px;
+      padding: 9px 14px 10.5px;
       border-radius: 10px;
       border: 1px solid var(--border);
       background: var(--elevated);
       color: var(--text);
       font-size: 13px;
       font-weight: 600;
+      line-height: 1;
       cursor: pointer;
       transition: background 0.14s, border-color 0.14s, transform 0.08s;
     }
@@ -110,6 +115,84 @@
       color: #fff;
     }
     .btn-primary:hover { background: #e83216; border-color: #e83216; }
+    .btn-play {
+      background: linear-gradient(135deg, #ff4d2e, #e52d12);
+      border-color: rgba(255, 110, 82, 0.55);
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 4px 16px rgba(255, 59, 29, 0.28);
+    }
+    .btn-play:hover {
+      background: linear-gradient(135deg, #ff5c40, #d9260d);
+      border-color: rgba(255, 128, 102, 0.75);
+    }
+    .btn-play:disabled {
+      background: var(--elevated);
+      border-color: var(--border);
+      color: var(--dim);
+      box-shadow: none;
+    }
+    .poster-play-fab {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 4;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 130, 105, 0.65);
+      background: linear-gradient(135deg, #ff4d2e, #e52d12);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      padding-left: 2px;
+      cursor: pointer;
+      opacity: 0;
+      transform: scale(0.88);
+      transition: opacity 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(255, 59, 29, 0.22);
+    }
+    .poster-card:hover .poster-play-fab,
+    .poster-play-fab:focus-visible {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .poster-play-fab:hover {
+      transform: scale(1.08);
+      box-shadow: 0 8px 22px rgba(255, 59, 29, 0.45), 0 0 0 3px rgba(255, 59, 29, 0.34);
+    }
+    .episode-play-hover {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(0.9);
+      z-index: 4;
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 130, 105, 0.65);
+      background: rgba(255, 59, 29, 0.92);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      padding-left: 2px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    }
+    .episode-card:hover .episode-play-hover,
+    .episode-play-hover:focus-visible {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .episode-play-hover:hover {
+      transform: translate(-50%, -50%) scale(1.08);
+    }
     .btn-green {
       background: var(--green-soft);
       border-color: rgba(34, 197, 94, 0.45);
@@ -122,7 +205,7 @@
       color: #fca5a5;
     }
     .btn-danger:hover { background: rgba(239, 68, 68, 0.24); }
-    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+    .btn-sm { padding: 6.5px 10px 7.5px; font-size: 12px; line-height: 1; border-radius: 8px; }
 
     .update-banner {
       display: none;
@@ -282,13 +365,17 @@
     }
     .search-input:focus { border-color: var(--accent); }
     .chip {
-      padding: 6px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6.5px 12px 8px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--muted);
       font-size: 12px;
       font-weight: 600;
+      line-height: 1;
       cursor: pointer;
       transition: background 0.14s, color 0.14s, border-color 0.14s;
     }
@@ -744,10 +831,12 @@
     .badge {
       font-size: 10.5px;
       font-weight: 700;
-      padding: 2px 7px;
+      line-height: 1;
+      padding: 3.5px 7px 4.5px;
       border-radius: 6px;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 4px;
     }
     .badge-series { background: rgba(255, 59, 29, 0.9); color: #fff; }
@@ -940,7 +1029,7 @@
         <div>
           <div class="brand-title">
             <span id="brandServerName">Zakiev Bridge</span>
-            <span class="version-pill" id="versionPill">v1.4.0</span>
+            <span class="version-pill" id="versionPill">v2.0.0</span>
           </div>
           <div class="brand-sub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
         </div>
@@ -1115,7 +1204,7 @@
         </svg>
         <div>
           <h3 style="margin:0;">Zakiev Bridge</h3>
-          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 1.4.0</div>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.0.0</div>
         </div>
       </div>
 
@@ -1144,14 +1233,40 @@
       <div class="legal-block">
         <h4>Licences open-source</h4>
         • Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />
+        • libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class="link-btn muted" data-open-url="https://mpv.io/">mpv.io</button>)<br />
         • Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />
         • Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />
         • Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />
-        • Argon2, HMAC, SHA-2, Subtle, Windows-Sys — MIT / Apache-2.0
+        • Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC
       </div>
 
       <div class="modal-footer">
         <button class="btn btn-primary" id="btnCloseAbout">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- On-Demand libmpv Video Engine Installer Modal (Option 1B) -->
+  <div class="modal-backdrop" id="engineModal">
+    <div class="modal">
+      <h3 style="margin-bottom:6px;">Activer le lecteur vidéo intégré</h3>
+      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:12px;">
+        Pour lire <strong id="engineTargetTitle" style="color:var(--text);">tes films et séries</strong> (MKV 4K HDR, multi-audio, sous-titres internes) directement dans Zakiev Bridge, le moteur open-source <strong>libmpv (LGPL)</strong> doit être téléchargé une seule fois (~28,4 Mo).
+      </p>
+      <div class="legal-block" style="margin-top:0;">
+        <h4>Installation propre &amp; vérifiée</h4>
+        • Vérification cryptographique <strong>SHA-256</strong> stricte avant chargement<br />
+        • Aucune demande administrateur (UAC) et aucun fichier créé à côté du <code>.exe</code><br />
+        • Emplacement : <code id="engineInstallDir" style="word-break:break-all;">%APPDATA%\Zakiev Bridge\engine</code>
+      </div>
+      <div id="engineProgressWrap" style="display:none;margin-top:12px;">
+        <div id="engineProgressLabel" style="font-size:12px;color:var(--text);margin-bottom:6px;">Préparation...</div>
+        <div class="progress-track"><div class="progress-fill" id="engineProgressFill"></div></div>
+      </div>
+      <div id="engineErrorText" style="display:none;margin-top:10px;font-size:12px;color:#fca5a5;"></div>
+      <div class="modal-footer">
+        <button class="btn" id="btnCancelEngine">Annuler</button>
+        <button class="btn btn-play" id="btnConfirmEngine">▶ Télécharger et regarder</button>
       </div>
     </div>
   </div>

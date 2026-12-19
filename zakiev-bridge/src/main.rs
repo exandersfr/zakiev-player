@@ -2,15 +2,20 @@
 
 mod lan_server;
 mod models;
+mod mpv_engine;
 mod security;
 mod tmdb;
 mod updater;
 
 use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState};
 use crate::models::{
-    data_dir, default_compiled_tmdb_key, extract_drive_label, is_video_extension,
-    stable_id_for_path, LocalUiMediaItem, MediaItem, SubtitleDirIndex, UpdateCheckResult,
-    BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
+    data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
+    is_video_extension, stable_id_for_path, LocalUiMediaItem, MediaItem, ProgressRecord,
+    SubtitleDirIndex, UpdateCheckResult, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
+};
+use crate::mpv_engine::{
+    download_and_install_engine, find_installed_engine_dll, get_engine_status, MpvPlayer,
+    PlayerCallbackEvent,
 };
 use crate::security::{
     dpapi_protect_base64, generate_random_pin_6, hash_pin_argon2, is_reparse_point_from_meta,
@@ -34,19 +39,37 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::WindowBuilder,
+    window::{Fullscreen, WindowBuilder},
 };
-use wry::{http::Response as WryResponse, DragDropEvent, WebViewBuilder};
+#[cfg(target_os = "windows")]
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+use wry::{http::Response as WryResponse, DragDropEvent, WebContext, WebViewBuilder};
 
 const UI_HTML: &str = include_str!("ui.html");
 const APP_JS: &str = include_str!("app.js");
+const PLAYER_HTML: &str = include_str!("player.html");
+const PLAYER_JS: &str = include_str!("player.js");
 
 const MAX_SCAN_DEPTH: usize = 16;
 const MAX_IMPORT_FILES: usize = 2000;
 
 #[derive(Debug)]
+struct PlaybackOpenRequest {
+    item_id: String,
+    video_path: String,
+    start_secs: Option<f64>,
+    external_subtitles: Vec<String>,
+    media_payload_json: String,
+}
+
+#[derive(Debug)]
 enum UiEvent {
     PushJson(String),
+    PushPlayerJson(String),
+    OpenPlayback(PlaybackOpenRequest),
+    ClosePlayback,
+    PlayerCmd(PlayerIpcCommand),
+    SyncPlayerGeometry,
     ExitAfterUpdate,
 }
 
@@ -87,6 +110,39 @@ enum IpcCommand {
     CheckUpdate,
     InstallUpdate,
     OpenExternalUrl { url: String },
+    CheckEngineStatus,
+    InstallEngine {
+        #[serde(rename = "pendingItemId", default)]
+        pending_item_id: Option<String>,
+    },
+    PlayItem {
+        id: String,
+        #[serde(rename = "startFromBeginning", default)]
+        start_from_beginning: bool,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum PlayerIpcCommand {
+    Ready,
+    TogglePause,
+    SetPause { paused: bool },
+    SeekAbsolute { secs: f64 },
+    SeekRelative { delta: f64 },
+    SetVolume { volume: f64 },
+    ToggleMute,
+    SetSpeed { speed: f64 },
+    SetAudioTrack { id: i64 },
+    SetSubtitleTrack { id: Option<i64> },
+    ToggleSubtitles,
+    PickExternalSubtitle,
+    SetAspectMode { mode: String },
+    ToggleFullscreen,
+    DragWindow,
+    MinimizeWindow,
+    SwitchItem { id: String },
+    ClosePlayer,
 }
 
 fn is_allowed_webview_url(url: &str) -> bool {
@@ -98,10 +154,351 @@ fn is_allowed_webview_url(url: &str) -> bool {
         || url.starts_with("http://zakiev.localhost/")
 }
 
+fn is_allowed_player_webview_url(url: &str) -> bool {
+    url == "zakiev-player://localhost"
+        || url == "zakiev-player://localhost/"
+        || url.starts_with("zakiev-player://localhost/")
+        || url == "http://zakiev-player.localhost"
+        || url == "http://zakiev-player.localhost/"
+        || url.starts_with("http://zakiev-player.localhost/")
+}
+
 fn push_event(proxy: &EventLoopProxy<UiEvent>, value: serde_json::Value) {
     if let Ok(json_str) = serde_json::to_string(&value) {
         let _ = proxy.send_event(UiEvent::PushJson(json_str));
     }
+}
+
+fn push_player_event(proxy: &EventLoopProxy<UiEvent>, value: serde_json::Value) {
+    if let Ok(json_str) = serde_json::to_string(&value) {
+        let _ = proxy.send_event(UiEvent::PushPlayerJson(json_str));
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_video_host {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, BLACK_BRUSH, HBRUSH};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, RegisterClassW, SetWindowPos,
+        ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    };
+
+    unsafe extern "system" fn video_host_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    pub fn create_video_host_hwnd(parent_hwnd: isize) -> isize {
+        unsafe {
+            let hinstance = GetModuleHandleW(ptr::null());
+            let class_name: Vec<u16> = "ZakievVideoHostClass\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(video_host_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: ptr::null_mut(),
+                hCursor: ptr::null_mut(),
+                hbrBackground: GetStockObject(BLACK_BRUSH) as HBRUSH,
+                lpszMenuName: ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+            };
+            let _ = RegisterClassW(&wc);
+
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                ptr::null(),
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                100,
+                100,
+                parent_hwnd as HWND,
+                ptr::null_mut(),
+                hinstance,
+                ptr::null(),
+            );
+            hwnd as isize
+        }
+    }
+
+    pub fn sync_video_and_overlay(
+        main_hwnd: isize,
+        video_hwnd: isize,
+        overlay_hwnd: isize,
+        active: bool,
+        is_minimized: bool,
+    ) {
+        unsafe {
+            if !active || is_minimized {
+                ShowWindow(overlay_hwnd as HWND, SW_HIDE);
+                if !active && video_hwnd != 0 {
+                    ShowWindow(video_hwnd as HWND, SW_HIDE);
+                }
+                return;
+            }
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetClientRect(main_hwnd as HWND, &mut rc) == 0 {
+                return;
+            }
+            let w = (rc.right - rc.left).max(0);
+            let h = (rc.bottom - rc.top).max(0);
+            if w == 0 || h == 0 {
+                ShowWindow(overlay_hwnd as HWND, SW_HIDE);
+                return;
+            }
+            let mut top_left = POINT { x: rc.left, y: rc.top };
+            ClientToScreen(main_hwnd as HWND, &mut top_left);
+
+            if video_hwnd != 0 {
+                SetWindowPos(
+                    video_hwnd as HWND,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            SetWindowPos(
+                overlay_hwnd as HWND,
+                ptr::null_mut(),
+                top_left.x,
+                top_left.y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    pub fn destroy_hwnd(hwnd: isize) {
+        if hwnd != 0 {
+            unsafe {
+                let _ = DestroyWindow(hwnd as HWND);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_video_host {
+    pub fn create_video_host_hwnd(_parent_hwnd: isize) -> isize {
+        0
+    }
+    pub fn sync_video_and_overlay(
+        _main_hwnd: isize,
+        _video_hwnd: isize,
+        _overlay_hwnd: isize,
+        _active: bool,
+        _is_minimized: bool,
+    ) {
+    }
+    pub fn destroy_hwnd(_hwnd: isize) {}
+}
+
+fn series_group_key_for_item(item: &MediaItem) -> Option<(String, Option<i32>, Option<i32>)> {
+    if let Some(m) = item.tmdb.as_ref() {
+        if m.is_episode || m.media_type == "tv" || m.season_number.is_some() {
+            let key = if m.tmdb_id > 0 {
+                format!("tv:{}", m.tmdb_id)
+            } else {
+                format!("title:{}", m.title.trim().to_ascii_lowercase())
+            };
+            return Some((key, m.season_number, m.episode_number));
+        }
+    }
+    let p = Path::new(&item.file_path);
+    let (parent, gp) = extract_ancestor_folders(p);
+    let parsed = parse_media_query_with_ancestors(
+        &item.file_name,
+        parent.as_deref().or(Some(item.folder_name.as_str())),
+        gp.as_deref(),
+    );
+    if parsed.is_episode() {
+        return Some((
+            format!("title:{}", parsed.clean_title.trim().to_ascii_lowercase()),
+            parsed.season,
+            parsed.episode,
+        ));
+    }
+    None
+}
+
+async fn prepare_playback_request(
+    state: &AppState,
+    item_id: &str,
+    start_from_beginning: bool,
+) -> Result<PlaybackOpenRequest, String> {
+    let items = state.catalog.read().await.clone();
+    let progress = state.progress.read().await.clone();
+    let ts_cache = state.ts_magic_cache.clone();
+    let target_id = item_id.to_string();
+
+    tokio::task::spawn_blocking(move || {
+        let Some(target) = items.iter().find(|i| i.id == target_id).cloned() else {
+            return Err("Média introuvable dans le catalogue.".to_string());
+        };
+        let target_path = Path::new(&target.file_path);
+        let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
+        if !is_safe_video_file_cached(
+            target_path,
+            &target.extension,
+            Some(&mut ancestor_cache),
+            Some((&target.id, &ts_cache)),
+        ) {
+            let drive = target
+                .drive_label
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default();
+            return Err(format!(
+                "Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie."
+            ));
+        }
+
+        let ext_subs: Vec<String> = find_sibling_subtitles(target_path)
+            .into_iter()
+            .filter(|s| validate_safe_local_path(Path::new(&s.path)).is_ok())
+            .map(|s| s.path)
+            .collect();
+
+        let start_secs = if start_from_beginning {
+            None
+        } else {
+            progress.get(&target.id).and_then(|rec| {
+                if rec.position_ms > 5_000
+                    && (rec.duration_ms == 0 || rec.position_ms * 100 < rec.duration_ms * 94)
+                {
+                    Some(rec.position_ms as f64 / 1000.0)
+                } else {
+                    None
+                }
+            })
+        };
+
+        let target_series = series_group_key_for_item(&target);
+        let mut playlist_entries: Vec<(i32, i32, String, serde_json::Value)> = Vec::new();
+        if let Some((ref target_key, _, _)) = target_series {
+            for candidate in &items {
+                if let Some((cand_key, s_num, e_num)) = series_group_key_for_item(candidate) {
+                    if &cand_key != target_key {
+                        continue;
+                    }
+                    let cp = Path::new(&candidate.file_path);
+                    let avail = is_safe_video_file_cached(
+                        cp,
+                        &candidate.extension,
+                        Some(&mut ancestor_cache),
+                        Some((&candidate.id, &ts_cache)),
+                    );
+                    let sn = s_num.unwrap_or(1);
+                    let en = e_num.unwrap_or(0);
+                    let code = format!("S{sn:02}E{en:02}");
+                    let m = candidate.tmdb.as_ref();
+                    let ep_title = m
+                        .and_then(|t| t.episode_title.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| candidate.title.clone());
+                    let thumb_url = m
+                        .and_then(|t| {
+                            t.still_url
+                                .as_ref()
+                                .or(t.backdrop_url.as_ref())
+                                .or(t.poster_url.as_ref())
+                                .cloned()
+                        });
+                    let prog = progress.get(&candidate.id);
+                    playlist_entries.push((
+                        sn,
+                        en,
+                        candidate.file_name.to_ascii_lowercase(),
+                        serde_json::json!({
+                            "id": candidate.id,
+                            "title": ep_title,
+                            "code": code,
+                            "seasonNumber": sn,
+                            "episodeNumber": en,
+                            "thumbUrl": thumb_url,
+                            "runtimeMinutes": m.and_then(|t| t.runtime_minutes),
+                            "extension": candidate.extension,
+                            "isAvailable": avail,
+                            "positionMs": prog.map(|p| p.position_ms).unwrap_or(0),
+                            "durationMs": prog.map(|p| p.duration_ms).unwrap_or(0),
+                        }),
+                    ));
+                }
+            }
+            playlist_entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        }
+
+        let display_title = target
+            .tmdb
+            .as_ref()
+            .map(|t| t.title.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| target.title.clone());
+        let display_subtitle = match (&target_series, target.tmdb.as_ref()) {
+            (Some((_, Some(sn), Some(en))), m) => {
+                let code = format!("S{sn:02}E{en:02}");
+                match m.and_then(|t| t.episode_title.as_deref()).filter(|s| !s.is_empty()) {
+                    Some(ep_name) => format!("{code} — {ep_name}"),
+                    None => code,
+                }
+            }
+            (_, Some(m)) if m.year.as_deref().is_some_and(|y| !y.is_empty()) => {
+                let mut parts = vec![m.year.clone().unwrap_or_default()];
+                if let Some(rt) = m.runtime_minutes {
+                    parts.push(format!("{rt} min"));
+                }
+                parts.push(target.extension.clone());
+                parts.join(" • ")
+            }
+            _ => target.extension.clone(),
+        };
+
+        let playlist_json: Vec<serde_json::Value> =
+            playlist_entries.into_iter().map(|e| e.3).collect();
+
+        let payload = serde_json::json!({
+            "type": "media",
+            "media": {
+                "id": target.id,
+                "title": display_title,
+                "subtitle": display_subtitle,
+                "tmdb": target.tmdb,
+                "playlist": playlist_json,
+            }
+        });
+        let payload_json = serde_json::to_string(&payload)
+            .map_err(|_| "Erreur de sérialisation des métadonnées lecteur.".to_string())?;
+
+        Ok(PlaybackOpenRequest {
+            item_id: target.id,
+            video_path: target.file_path,
+            start_secs,
+            external_subtitles: ext_subs,
+            media_payload_json: payload_json,
+        })
+    })
+    .await
+    .map_err(|_| "Erreur interne lors de la préparation de la lecture.".to_string())?
 }
 
 fn detect_local_lan_ips(port: u16) -> Vec<String> {
@@ -409,10 +806,15 @@ async fn handle_ipc_command(
     state: Arc<AppState>,
     proxy: EventLoopProxy<UiEvent>,
     latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>>,
+    engine_install_running: Arc<AtomicBool>,
 ) {
     match cmd {
         IpcCommand::Init => {
             push_event(&proxy, build_ui_state_payload(&state).await);
+            push_event(
+                &proxy,
+                serde_json::json!({ "type": "engine_status", "status": get_engine_status() }),
+            );
             let info = check_github_update().await;
             *latest_update.write().await = Some(info.clone());
             if info.has_update {
@@ -855,6 +1257,106 @@ async fn handle_ipc_command(
         IpcCommand::OpenExternalUrl { url } => {
             let _ = open_external_https_url(&url);
         }
+        IpcCommand::CheckEngineStatus => {
+            push_event(
+                &proxy,
+                serde_json::json!({ "type": "engine_status", "status": get_engine_status() }),
+            );
+        }
+        IpcCommand::InstallEngine { pending_item_id } => {
+            if engine_install_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let px_prog = proxy.clone();
+            let res = download_and_install_engine(|pct, label| {
+                push_event(
+                    &px_prog,
+                    serde_json::json!({
+                        "type": "engine_progress",
+                        "percent": pct,
+                        "label": label,
+                    }),
+                );
+            })
+            .await;
+            engine_install_running.store(false, Ordering::SeqCst);
+
+            match res {
+                Ok(_dll_path) => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "engine_installed",
+                            "status": get_engine_status(),
+                        }),
+                    );
+                    if let Some(item_id) = pending_item_id.filter(|s| !s.is_empty()) {
+                        match prepare_playback_request(&state, &item_id, false).await {
+                            Ok(req) => {
+                                let _ = proxy.send_event(UiEvent::OpenPlayback(req));
+                            }
+                            Err(msg) => {
+                                push_event(
+                                    &proxy,
+                                    serde_json::json!({ "type": "toast", "message": msg }),
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(msg) => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({ "type": "engine_error", "message": msg }),
+                    );
+                }
+            }
+        }
+        IpcCommand::PlayItem {
+            id,
+            start_from_beginning,
+        } => {
+            if find_installed_engine_dll().is_none() {
+                let title = state
+                    .catalog
+                    .read()
+                    .await
+                    .iter()
+                    .find(|i| i.id == id)
+                    .map(|i| {
+                        i.tmdb
+                            .as_ref()
+                            .map(|t| t.title.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| i.title.clone())
+                    })
+                    .unwrap_or_else(|| "cette vidéo".to_string());
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "engine_required",
+                        "itemId": id,
+                        "title": title,
+                        "status": get_engine_status(),
+                    }),
+                );
+                return;
+            }
+            match prepare_playback_request(&state, &id, start_from_beginning).await {
+                Ok(req) => {
+                    let _ = proxy.send_event(UiEvent::OpenPlayback(req));
+                }
+                Err(msg) => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({ "type": "toast", "message": msg }),
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -951,10 +1453,47 @@ fn main() {
         .build(&event_loop)
         .expect("Failed to create Zakiev Bridge window");
 
+    #[cfg(target_os = "windows")]
+    let main_hwnd: isize = window.hwnd();
+    #[cfg(not(target_os = "windows"))]
+    let main_hwnd: isize = 0;
+
+    let video_hwnd = win_video_host::create_video_host_hwnd(main_hwnd);
+
+    #[cfg(target_os = "windows")]
+    let overlay_window = WindowBuilder::new()
+        .with_title("Zakiev Player")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_visible(false)
+        .with_owner_window(main_hwnd)
+        .with_skip_taskbar(true)
+        .with_undecorated_shadow(false)
+        .build(&event_loop)
+        .expect("Failed to create Zakiev Player overlay window");
+    #[cfg(not(target_os = "windows"))]
+    let overlay_window = WindowBuilder::new()
+        .with_title("Zakiev Player")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_visible(false)
+        .build(&event_loop)
+        .expect("Failed to create Zakiev Player overlay window");
+
+    #[cfg(target_os = "windows")]
+    let overlay_hwnd: isize = overlay_window.hwnd();
+    #[cfg(not(target_os = "windows"))]
+    let overlay_hwnd: isize = 0;
+
+    let main_window_id = window.id();
+
     let rt_ipc = rt.clone();
     let st_ipc = state.clone();
     let px_ipc = proxy.clone();
     let upd_ipc = latest_update.clone();
+    let eng_ipc = Arc::new(AtomicBool::new(false));
+
+    let px_player_ipc = proxy.clone();
 
     let rt_dnd = rt.clone();
     let st_dnd = state.clone();
@@ -962,8 +1501,16 @@ fn main() {
     let drag_active = Arc::new(AtomicBool::new(false));
     let rt_exit = rt.clone();
     let st_exit = state.clone();
+    let rt_player = rt.clone();
+    let st_player = state.clone();
+    let px_player = proxy.clone();
 
-    let webview = WebViewBuilder::new()
+    // Shared WebContext inside AppData\Local — NEVER creates WebView2 folders next to the .exe!
+    let webview_dir = data_dir().join("webview2");
+    let _ = std::fs::create_dir_all(&webview_dir);
+    let mut web_context = WebContext::new(Some(webview_dir));
+
+    let webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_custom_protocol("zakiev".to_string(), move |_id, request| {
             let path = request.uri().path();
             if path == "/app.js" {
@@ -996,8 +1543,9 @@ fn main() {
                 let st = st_ipc.clone();
                 let px = px_ipc.clone();
                 let upd = upd_ipc.clone();
+                let eng = eng_ipc.clone();
                 rt_ipc.spawn(async move {
-                    handle_ipc_command(cmd, st, px, upd).await;
+                    handle_ipc_command(cmd, st, px, upd, eng).await;
                 });
             }
         })
@@ -1033,24 +1581,459 @@ fn main() {
         .build(&window)
         .expect("Failed to initialize Zakiev Bridge WebView2 window");
 
+    let overlay_webview = WebViewBuilder::with_web_context(&mut web_context)
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_custom_protocol("zakiev-player".to_string(), move |_id, request| {
+            let path = request.uri().path();
+            if path == "/player.js" {
+                WryResponse::builder()
+                    .header("Content-Type", "application/javascript; charset=utf-8")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(PLAYER_JS.as_bytes().to_vec().into())
+                    .unwrap()
+            } else {
+                WryResponse::builder()
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header(
+                        "Content-Security-Policy",
+                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none';",
+                    )
+                    .body(PLAYER_HTML.as_bytes().to_vec().into())
+                    .unwrap()
+            }
+        })
+        .with_navigation_handler(|url| is_allowed_player_webview_url(&url))
+        .with_devtools(cfg!(debug_assertions))
+        .with_ipc_handler(move |msg| {
+            let origin_uri = msg.uri().to_string();
+            if !is_allowed_player_webview_url(&origin_uri) {
+                return;
+            }
+            if let Ok(cmd) = serde_json::from_str::<PlayerIpcCommand>(msg.body()) {
+                let _ = px_player_ipc.send_event(UiEvent::PlayerCmd(cmd));
+            }
+        })
+        .with_url("zakiev-player://localhost/")
+        .build(&overlay_window)
+        .expect("Failed to initialize Zakiev Player overlay WebView2");
+
+    let mut mpv_player: Option<MpvPlayer> = None;
+    let mut player_active = false;
+    let mut last_media_json: Option<String> = None;
+    let current_playing_id: Arc<std::sync::Mutex<Option<String>>> =
+        Arc::new(std::sync::Mutex::new(None));
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
-                    rt_exit.block_on(st_exit.save_progress(true));
+                if player_active {
+                    // Never exit the whole app accidentally while watching a video; return to library instead.
+                    let _ = px_player.send_event(UiEvent::ClosePlayback);
+                    return;
                 }
-                *control_flow = ControlFlow::Exit;
+                if window_id == main_window_id {
+                    if let Some(p) = mpv_player.take() {
+                        p.stop();
+                        drop(p);
+                    }
+                    win_video_host::destroy_hwnd(video_hwnd);
+                    if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
+                        rt_exit.block_on(st_exit.save_progress(true));
+                    }
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(true),
+                ..
+            } if window_id == main_window_id => {
+                if player_active {
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        true,
+                        window.is_minimized(),
+                    );
+                }
+            }
+            Event::UserEvent(UiEvent::SyncPlayerGeometry) => {
+                if player_active {
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        true,
+                        window.is_minimized(),
+                    );
+                }
             }
             Event::UserEvent(UiEvent::PushJson(json_payload)) => {
-                // Safe JSON injection: serde_json::to_string produces valid JS literal
                 let script = format!("window.__zakievPush && window.__zakievPush({json_payload});");
                 let _ = webview.evaluate_script(&script);
             }
+            Event::UserEvent(UiEvent::PushPlayerJson(json_payload)) => {
+                let script =
+                    format!("window.__zakievPlayerPush && window.__zakievPlayerPush({json_payload});");
+                let _ = overlay_webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UiEvent::OpenPlayback(req)) => {
+                let Some(dll_path) = find_installed_engine_dll() else {
+                    push_event(
+                        &px_player,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": "Moteur vidéo libmpv introuvable. Réessaie l'installation."
+                        }),
+                    );
+                    return;
+                };
+
+                // Hide library WebView, remove Windows titlebar (cinema mode: hides Windows close X),
+                // and expose dedicated Win32 child video host HWND.
+                let _ = webview.set_visible(false);
+                if !player_active {
+                    window.set_decorations(false);
+                }
+                player_active = true;
+                win_video_host::sync_video_and_overlay(
+                    main_hwnd,
+                    video_hwnd,
+                    overlay_hwnd,
+                    true,
+                    window.is_minimized(),
+                );
+
+                // Lazily initialize libmpv attached to video_hwnd
+                if mpv_player.is_none() {
+                    let px_cb = px_player.clone();
+                    let st_cb = st_player.clone();
+                    let rt_cb = rt_player.clone();
+                    let playing_id_cb = current_playing_id.clone();
+
+                    match MpvPlayer::new(&dll_path, video_hwnd, move |ev| match ev {
+                        PlayerCallbackEvent::State(snap) => {
+                            push_player_event(
+                                &px_cb,
+                                serde_json::json!({ "type": "state", "state": snap }),
+                            );
+                        }
+                        PlayerCallbackEvent::ProgressTick {
+                            position_ms,
+                            duration_ms,
+                            force_save,
+                        } => {
+                            let active_id = playing_id_cb
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone());
+                            if let Some(item_id) = active_id {
+                                let st_w = st_cb.clone();
+                                rt_cb.spawn(async move {
+                                    let rec = ProgressRecord {
+                                        position_ms,
+                                        duration_ms,
+                                        updated_at: unix_now_secs(),
+                                    };
+                                    {
+                                        let mut map = st_w.progress.write().await;
+                                        map.insert(item_id.clone(), rec.clone());
+                                    }
+                                    if let Ok(mut pending) = st_w.progress_pending_ui.lock() {
+                                        pending.insert(item_id, rec);
+                                    }
+                                    st_w.progress_ui_notify.notify_one();
+                                    st_w.progress_dirty.store(true, Ordering::Release);
+                                    if force_save
+                                        || (duration_ms > 0
+                                            && position_ms.saturating_mul(100)
+                                                >= duration_ms.saturating_mul(95))
+                                    {
+                                        st_w.progress_flush_notify.notify_one();
+                                    }
+                                });
+                            }
+                        }
+                        PlayerCallbackEvent::EndOfFile => {
+                            push_player_event(&px_cb, serde_json::json!({ "type": "eof" }));
+                        }
+                        PlayerCallbackEvent::PlaybackError(msg) => {
+                            push_player_event(
+                                &px_cb,
+                                serde_json::json!({ "type": "error", "message": msg }),
+                            );
+                        }
+                    }) {
+                        Ok(player) => {
+                            mpv_player = Some(player);
+                        }
+                        Err(err) => {
+                            player_active = false;
+                            win_video_host::sync_video_and_overlay(
+                                main_hwnd,
+                                video_hwnd,
+                                overlay_hwnd,
+                                false,
+                                false,
+                            );
+                            let _ = webview.set_visible(true);
+                            push_event(
+                                &px_player,
+                                serde_json::json!({ "type": "toast", "message": err }),
+                            );
+                            return;
+                        }
+                    }
+                }
+
+                if let Ok(mut g) = current_playing_id.lock() {
+                    *g = Some(req.item_id.clone());
+                }
+                last_media_json = Some(req.media_payload_json.clone());
+                let _ = px_player.send_event(UiEvent::PushPlayerJson(req.media_payload_json));
+                push_player_event(
+                    &px_player,
+                    serde_json::json!({
+                        "type": "fullscreen",
+                        "fullscreen": window.fullscreen().is_some(),
+                    }),
+                );
+
+                if let Some(ref player) = mpv_player {
+                    if let Err(err) =
+                        player.load_file(&req.video_path, req.start_secs, req.external_subtitles)
+                    {
+                        push_player_event(
+                            &px_player,
+                            serde_json::json!({ "type": "error", "message": err }),
+                        );
+                    }
+                }
+
+                overlay_window.set_focus();
+                let _ = overlay_webview.focus();
+
+                let px_sync = px_player.clone();
+                rt_player.spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let _ = px_sync.send_event(UiEvent::SyncPlayerGeometry);
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    let _ = px_sync.send_event(UiEvent::SyncPlayerGeometry);
+                });
+            }
+            Event::UserEvent(UiEvent::ClosePlayback) => {
+                if !player_active {
+                    return;
+                }
+                if let Some(ref player) = mpv_player {
+                    let snap = player.current_snapshot();
+                    let active_id = current_playing_id.lock().ok().and_then(|mut g| g.take());
+                    if let Some(item_id) = active_id {
+                        if snap.duration_secs > 1.0 {
+                            let rec = ProgressRecord {
+                                position_ms: (snap.position_secs.max(0.0) * 1000.0) as u64,
+                                duration_ms: (snap.duration_secs.max(0.0) * 1000.0) as u64,
+                                updated_at: unix_now_secs(),
+                            };
+                            let st_w = st_player.clone();
+                            rt_player.spawn(async move {
+                                {
+                                    let mut map = st_w.progress.write().await;
+                                    map.insert(item_id.clone(), rec.clone());
+                                }
+                                if let Ok(mut pending) = st_w.progress_pending_ui.lock() {
+                                    pending.insert(item_id, rec);
+                                }
+                                st_w.progress_ui_notify.notify_one();
+                                st_w.progress_dirty.store(true, Ordering::Release);
+                                st_w.progress_flush_notify.notify_one();
+                            });
+                        }
+                    }
+                    player.stop();
+                }
+
+                player_active = false;
+                last_media_json = None;
+                push_player_event(&px_player, serde_json::json!({ "type": "reset" }));
+
+                if window.fullscreen().is_some() {
+                    window.set_fullscreen(None);
+                }
+                window.set_decorations(true);
+                win_video_host::sync_video_and_overlay(
+                    main_hwnd,
+                    video_hwnd,
+                    overlay_hwnd,
+                    false,
+                    false,
+                );
+                let _ = webview.set_visible(true);
+                window.set_focus();
+                let _ = webview.focus();
+            }
+            Event::UserEvent(UiEvent::PlayerCmd(cmd)) => match cmd {
+                PlayerIpcCommand::Ready => {
+                    if player_active {
+                        if let Some(ref json) = last_media_json {
+                            let _ = px_player.send_event(UiEvent::PushPlayerJson(json.clone()));
+                        }
+                        if let Some(ref p) = mpv_player {
+                            push_player_event(
+                                &px_player,
+                                serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
+                            );
+                        }
+                    }
+                }
+                PlayerIpcCommand::TogglePause => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.toggle_pause();
+                    }
+                }
+                PlayerIpcCommand::SetPause { paused } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_pause(paused);
+                    }
+                }
+                PlayerIpcCommand::SeekAbsolute { secs } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.seek_absolute(secs);
+                    }
+                }
+                PlayerIpcCommand::SeekRelative { delta } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.seek_relative(delta);
+                    }
+                }
+                PlayerIpcCommand::SetVolume { volume } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_volume(volume);
+                    }
+                }
+                PlayerIpcCommand::ToggleMute => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.toggle_mute();
+                    }
+                }
+                PlayerIpcCommand::SetSpeed { speed } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_speed(speed);
+                    }
+                }
+                PlayerIpcCommand::SetAudioTrack { id } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_audio_track(id);
+                    }
+                }
+                PlayerIpcCommand::SetSubtitleTrack { id } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_subtitle_track(id);
+                    }
+                }
+                PlayerIpcCommand::ToggleSubtitles => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.toggle_subtitles();
+                    }
+                }
+                PlayerIpcCommand::PickExternalSubtitle => {
+                    if let Some(ref p) = mpv_player {
+                        let picked = rfd::FileDialog::new()
+                            .set_title("Charger un fichier de sous-titres — Zakiev Bridge")
+                            .add_filter("Sous-titres", &["srt", "ass", "ssa", "vtt", "sub"])
+                            .pick_file();
+                        if let Some(path) = picked {
+                            if validate_safe_local_path(&path).is_ok() {
+                                let _ = p.add_external_subtitle(&path.to_string_lossy());
+                            }
+                        }
+                    }
+                }
+                PlayerIpcCommand::SetAspectMode { mode } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_aspect_mode(&mode);
+                        push_player_event(
+                            &px_player,
+                            serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
+                        );
+                    }
+                }
+                PlayerIpcCommand::ToggleFullscreen => {
+                    let next_fs = window.fullscreen().is_none();
+                    window.set_fullscreen(if next_fs {
+                        Some(Fullscreen::Borderless(None))
+                    } else {
+                        None
+                    });
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        player_active,
+                        window.is_minimized(),
+                    );
+                    push_player_event(
+                        &px_player,
+                        serde_json::json!({ "type": "fullscreen", "fullscreen": next_fs }),
+                    );
+                    let px_sync = px_player.clone();
+                    rt_player.spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(70)).await;
+                        let _ = px_sync.send_event(UiEvent::SyncPlayerGeometry);
+                    });
+                }
+                PlayerIpcCommand::DragWindow => {
+                    if player_active && window.fullscreen().is_none() {
+                        let _ = window.drag_window();
+                    }
+                }
+                PlayerIpcCommand::MinimizeWindow => {
+                    if player_active {
+                        win_video_host::sync_video_and_overlay(
+                            main_hwnd,
+                            video_hwnd,
+                            overlay_hwnd,
+                            true,
+                            true,
+                        );
+                        window.set_minimized(true);
+                    }
+                }
+                PlayerIpcCommand::SwitchItem { id } => {
+                    let st_sw = st_player.clone();
+                    let px_sw = px_player.clone();
+                    rt_player.spawn(async move {
+                        match prepare_playback_request(&st_sw, &id, false).await {
+                            Ok(req) => {
+                                let _ = px_sw.send_event(UiEvent::OpenPlayback(req));
+                            }
+                            Err(msg) => {
+                                push_player_event(
+                                    &px_sw,
+                                    serde_json::json!({ "type": "error", "message": msg }),
+                                );
+                            }
+                        }
+                    });
+                }
+                PlayerIpcCommand::ClosePlayer => {
+                    let _ = px_player.send_event(UiEvent::ClosePlayback);
+                }
+            },
             Event::UserEvent(UiEvent::ExitAfterUpdate) => {
+                if let Some(p) = mpv_player.take() {
+                    p.stop();
+                    drop(p);
+                }
+                win_video_host::destroy_hwnd(video_hwnd);
                 if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
                     rt_exit.block_on(st_exit.save_progress(true));
                 }
@@ -1205,5 +2188,10 @@ mod e2e_tests {
         assert!(is_allowed_webview_url("http://zakiev.localhost/app.js"));
         assert!(!is_allowed_webview_url("http://zakiev.localhost.evil.com/"));
         assert!(!is_allowed_webview_url("https://evil.com/"));
+
+        assert!(is_allowed_player_webview_url("zakiev-player://localhost/"));
+        assert!(is_allowed_player_webview_url("http://zakiev-player.localhost/player.js"));
+        assert!(!is_allowed_player_webview_url("http://zakiev-player.localhost.evil.com/"));
+        assert!(!is_allowed_player_webview_url("zakiev://localhost/"));
     }
 }

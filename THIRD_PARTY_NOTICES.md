@@ -43,3 +43,7 @@ Conformément à la licence **GNU LGPL v2.1+**, la bibliothèque LibVLC est lié
 | **RFD (Native File Dialog)** | MIT | https://github.com/PolyMeilex/rfd |
 | **Windows-Sys** | MIT / Apache-2.0 | https://github.com/microsoft/windows-rs |
 | **Base64, URL Encoding, Directories** | MIT / Apache-2.0 | https://crates.io |
+| **libloading & sevenz-rust** | ISC / MIT / Apache-2.0 | https://crates.io |
+| **libmpv (optionnel, téléchargé à la demande)** | GNU LGPL v2.1 ou ultérieure | https://mpv.io/ |
+
+Conformément à la licence **GNU LGPL v2.1+**, la bibliothèque `libmpv-2.dll` (build LGPL) est chargée dynamiquement à l'exécution depuis `%APPDATA%\Zakiev Bridge\engine` (ou `%ProgramFiles%\Zakiev Bridge\engine`) sans liaison statique dans l'exécutable `Zakiev Bridge.exe`.

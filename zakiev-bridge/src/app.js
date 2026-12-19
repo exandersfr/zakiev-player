@@ -3,7 +3,7 @@
 
   const state = {
     serverName: "Zakiev Bridge",
-    version: "1.4.0",
+    version: "2.0.0",
     port: 8765,
     lanUrls: [],
     pin: "",
@@ -21,6 +21,8 @@
     // { mode: "detail", itemId: string, backSeriesKey?: string, backSeasonNumber?: number }
     nav: { mode: "root" },
     updateInfo: null,
+    engineStatus: null,
+    pendingPlayItemId: null,
     tmdbTargetId: null,
     tmdbSeriesIds: null,
     tmdbCandidates: [],
@@ -390,6 +392,9 @@
       if (m?.year) subParts.push(m.year);
       if (m?.runtimeMinutes) subParts.push(`${m.runtimeMinutes} min`);
       if (item.sizeBytes > 0) subParts.push(formatBytes(item.sizeBytes));
+      const hoverPlayBtn = item.isAvailable
+        ? `<button class="poster-play-fab" data-action="play" data-id="${escapeHtml(item.id)}" title="Regarder">▶</button>`
+        : "";
 
       return `
         <article class="poster-card ${item.isAvailable ? "" : "offline"}" data-open-movie="${escapeHtml(item.id)}">
@@ -400,6 +405,7 @@
               ${topLeft}
               ${ratingBadge}
             </div>
+            ${hoverPlayBtn}
           </div>
           <div data-progress-slot="${escapeHtml(item.id)}">${renderWatchProgressBar(item.progress)}</div>
           <div class="poster-body">
@@ -413,6 +419,66 @@
     return `<div class="mosaic-grid">${cards}</div>`;
   }
 
+  function formatClockMs(ms) {
+    const total = Math.max(0, Math.floor((ms || 0) / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function getResumeInfo(item) {
+    const p = item?.progress;
+    if (!p || !p.positionMs || p.positionMs <= 5000) {
+      return { isResume: false, label: "▶ Regarder", shortLabel: "▶ Regarder" };
+    }
+    if (p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94) {
+      return { isResume: false, label: "▶ Revoir", shortLabel: "▶ Revoir" };
+    }
+    return {
+      isResume: true,
+      label: `▶ Reprendre (${formatClockMs(p.positionMs)})`,
+      shortLabel: "▶ Reprendre",
+    };
+  }
+
+  function pickSeriesStartEpisode(series) {
+    const onlineEps = series.episodes.filter((e) => e.item.isAvailable);
+    if (onlineEps.length === 0) return null;
+
+    let bestWatched = null;
+    let bestIdx = -1;
+    onlineEps.forEach((entry, idx) => {
+      const p = entry.item.progress;
+      if (p && p.positionMs > 5000) {
+        if (!bestWatched || (p.updatedAt || 0) > (bestWatched.item.progress?.updatedAt || 0)) {
+          bestWatched = entry;
+          bestIdx = idx;
+        }
+      }
+    });
+
+    if (bestWatched) {
+      const p = bestWatched.item.progress;
+      const done = p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94;
+      if (done && bestIdx + 1 < onlineEps.length) {
+        const next = onlineEps[bestIdx + 1];
+        const code = `S${String(next.seasonNumber).padStart(2, "0")}E${String(next.episodeNumber).padStart(2, "0")}`;
+        return { item: next.item, label: `▶ Regarder ${code}` };
+      }
+      const code = `S${String(bestWatched.seasonNumber).padStart(2, "0")}E${String(bestWatched.episodeNumber).padStart(2, "0")}`;
+      return {
+        item: bestWatched.item,
+        label: done ? `▶ Revoir ${code}` : `▶ Reprendre ${code} (${formatClockMs(p.positionMs)})`,
+      };
+    }
+
+    const first = onlineEps[0];
+    const code = `S${String(first.seasonNumber).padStart(2, "0")}E${String(first.episodeNumber).padStart(2, "0")}`;
+    return { item: first.item, label: `▶ Regarder ${code}` };
+  }
+
   function renderSeriesSeasonsView(series) {
     const posterImg = isSafeTmdbImg(series.posterUrl)
       ? `<img src="${escapeHtml(series.posterUrl)}" alt="" />`
@@ -421,6 +487,11 @@
     const genresHtml = (series.genres || [])
       .map((g) => `<span class="badge badge-genre">${escapeHtml(g)}</span>`)
       .join("");
+
+    const startPick = pickSeriesStartEpisode(series);
+    const seriesPlayBtn = startPick
+      ? `<button class="btn btn-play" data-action="play" data-id="${escapeHtml(startPick.item.id)}">${escapeHtml(startPick.label)}</button>`
+      : `<button class="btn btn-play" disabled>Hors ligne</button>`;
 
     const seasonCards = series.seasons.map((season) => {
       const thumb = isSafeTmdbImg(season.previewImage)
@@ -467,6 +538,9 @@
             ${genresHtml}
           </div>
           ${series.overview ? `<div class="series-hero-overview">${escapeHtml(series.overview)}</div>` : ""}
+          <div class="series-hero-actions" style="margin-top:12px;">
+            ${seriesPlayBtn}
+          </div>
         </div>
       </section>
 
@@ -498,6 +572,14 @@
       if (item.subtitleCount > 0) metaParts.push(`${item.subtitleCount} ST`);
       metaParts.push(item.extension);
 
+      const resumeInfo = getResumeInfo(item);
+      const epHoverPlay = item.isAvailable
+        ? `<button class="episode-play-hover" data-action="play" data-id="${escapeHtml(item.id)}" title="${escapeHtml(resumeInfo.shortLabel)}">▶</button>`
+        : "";
+      const epPlayBtn = item.isAvailable
+        ? `<button class="btn btn-play btn-sm" data-action="play" data-id="${escapeHtml(item.id)}">${escapeHtml(resumeInfo.shortLabel)}</button>`
+        : `<button class="btn btn-sm" disabled>Hors ligne</button>`;
+
       return `
         <article class="episode-card ${item.isAvailable ? "" : "offline"}" data-open-episode="${escapeHtml(item.id)}" data-series-key="${escapeHtml(series.seriesKey)}" data-season-num="${seasonNumber}">
           <div class="episode-thumb">
@@ -507,12 +589,14 @@
               <span class="badge badge-series">${escapeHtml(code)}</span>
               ${statusBadge}
             </div>
+            ${epHoverPlay}
           </div>
           <div data-progress-slot="${escapeHtml(item.id)}">${renderWatchProgressBar(item.progress)}</div>
           <div class="episode-body">
             <div class="episode-title">${escapeHtml(epTitle)}</div>
             <div class="episode-meta">${escapeHtml(metaParts.join(" • "))}</div>
             <div class="episode-actions">
+              ${epPlayBtn}
               <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">TMDB</button>
               <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">Retirer</button>
             </div>
@@ -605,7 +689,13 @@
               <div class="detail-path">${escapeHtml(item.filePath)}</div>
             </div>
             <div class="series-hero-actions">
-              <button class="btn btn-primary btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">Corriger la fiche TMDB</button>
+              ${item.isAvailable
+                ? `<button class="btn btn-play" data-action="play" data-id="${escapeHtml(item.id)}">${escapeHtml(getResumeInfo(item).label)}</button>`
+                : `<button class="btn btn-play" disabled>Disque hors ligne</button>`}
+              ${item.isAvailable && getResumeInfo(item).isResume
+                ? `<button class="btn btn-sm" data-action="play-restart" data-id="${escapeHtml(item.id)}">Depuis le début</button>`
+                : ""}
+              <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">Corriger la fiche TMDB</button>
               <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">Retirer du catalogue</button>
             </div>
           </div>
@@ -625,10 +715,16 @@
   function applyProgressUpdates(updates) {
     if (!updates || typeof updates !== "object") return;
     const rootEl = document.getElementById("catalogList");
+    let detailOrSeriesAffected = false;
     for (const [id, progress] of Object.entries(updates)) {
       const item = itemById.get(id);
       if (item) {
         item.progress = progress;
+      }
+      if (state.nav.mode === "detail" && state.nav.itemId === id) {
+        detailOrSeriesAffected = true;
+      } else if (state.nav.mode === "series") {
+        detailOrSeriesAffected = true;
       }
       if (rootEl) {
         const safeId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&");
@@ -640,6 +736,9 @@
           });
         }
       }
+    }
+    if (detailOrSeriesAffected) {
+      renderCatalog();
     }
   }
 
@@ -798,7 +897,13 @@
     if (actionBtn) {
       e.stopPropagation();
       const action = actionBtn.dataset.action;
-      if (action === "remove") {
+      if (action === "play") {
+        const id = actionBtn.dataset.id;
+        if (id) postIpc("play_item", { id, startFromBeginning: false });
+      } else if (action === "play-restart") {
+        const id = actionBtn.dataset.id;
+        if (id) postIpc("play_item", { id, startFromBeginning: true });
+      } else if (action === "remove") {
         const id = actionBtn.dataset.id;
         if (id) postIpc("remove_item", { id });
       } else if (action === "tmdb") {
@@ -956,11 +1061,26 @@
     tmdbModal.classList.remove("open");
   });
 
-  // About modal
+  // About & Engine modals
   const aboutModal = document.getElementById("aboutModal");
   document.getElementById("btnAbout").addEventListener("click", () => aboutModal.classList.add("open"));
   document.getElementById("footerAboutBtn").addEventListener("click", () => aboutModal.classList.add("open"));
   document.getElementById("btnCloseAbout").addEventListener("click", () => aboutModal.classList.remove("open"));
+
+  const engineModal = document.getElementById("engineModal");
+  document.getElementById("btnCancelEngine").addEventListener("click", () => {
+    engineModal.classList.remove("open");
+    state.pendingPlayItemId = null;
+  });
+  document.getElementById("btnConfirmEngine").addEventListener("click", () => {
+    document.getElementById("btnConfirmEngine").disabled = true;
+    document.getElementById("btnCancelEngine").disabled = true;
+    document.getElementById("engineErrorText").style.display = "none";
+    document.getElementById("engineProgressWrap").style.display = "block";
+    document.getElementById("engineProgressLabel").textContent = "Préparation du téléchargement...";
+    document.getElementById("engineProgressFill").style.width = "2%";
+    postIpc("install_engine", { pendingItemId: state.pendingPlayItemId || null });
+  });
 
   // Close modals on backdrop click
   [settingsModal, tmdbModal, aboutModal].forEach((m) => {
@@ -1013,6 +1133,41 @@
         document.getElementById("btnInstallUpdate").disabled = false;
         document.getElementById("updateProgressWrap").classList.remove("visible");
         showToast(evt.message || "Erreur lors de la mise à jour.");
+        break;
+      case "engine_status":
+        state.engineStatus = evt.status || null;
+        break;
+      case "engine_required":
+        state.engineStatus = evt.status || null;
+        state.pendingPlayItemId = evt.itemId || null;
+        document.getElementById("engineTargetTitle").textContent = evt.title || "tes films et séries";
+        if (evt.status?.installDir) {
+          document.getElementById("engineInstallDir").textContent = evt.status.installDir;
+        }
+        document.getElementById("btnConfirmEngine").disabled = false;
+        document.getElementById("btnCancelEngine").disabled = false;
+        document.getElementById("engineProgressWrap").style.display = "none";
+        document.getElementById("engineErrorText").style.display = "none";
+        engineModal.classList.add("open");
+        break;
+      case "engine_progress":
+        document.getElementById("engineProgressWrap").style.display = "block";
+        document.getElementById("engineProgressLabel").textContent = `${evt.label || "Installation..."} (${evt.percent || 0}%)`;
+        document.getElementById("engineProgressFill").style.width = `${Math.min(100, Math.max(0, evt.percent || 0))}%`;
+        break;
+      case "engine_installed":
+        state.engineStatus = evt.status || null;
+        state.pendingPlayItemId = null;
+        document.getElementById("btnConfirmEngine").disabled = false;
+        document.getElementById("btnCancelEngine").disabled = false;
+        engineModal.classList.remove("open");
+        showToast("Moteur vidéo libmpv installé !");
+        break;
+      case "engine_error":
+        document.getElementById("btnConfirmEngine").disabled = false;
+        document.getElementById("btnCancelEngine").disabled = false;
+        document.getElementById("engineErrorText").textContent = evt.message || "Erreur lors de l'installation du moteur vidéo.";
+        document.getElementById("engineErrorText").style.display = "block";
         break;
     }
   };

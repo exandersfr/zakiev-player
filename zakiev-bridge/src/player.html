@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none';" />
+  <title>Zakiev Player</title>
+  <style>
+    :root {
+      --accent: #ff3b1d;
+      --accent-soft: rgba(255, 59, 29, 0.22);
+      --green: #22c55e;
+      --text: #f5f5f2;
+      --muted: rgba(243, 243, 238, 0.72);
+      --dim: rgba(243, 243, 238, 0.48);
+      --panel-bg: rgba(14, 16, 22, 0.90);
+      --panel-border: rgba(255, 255, 255, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      overflow: hidden;
+      user-select: none;
+    }
+    button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+    .stage {
+      position: fixed;
+      inset: 0;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .stage.cursor-hidden { cursor: none; }
+
+    /* Interactive backdrop click catcher behind controls */
+    .click-surface {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* Scrims & controls chrome */
+    .chrome {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 1;
+      transition: opacity 0.22s ease;
+    }
+    .stage.controls-hidden .chrome {
+      opacity: 0;
+    }
+    .stage.controls-hidden .chrome * {
+      pointer-events: none !important;
+    }
+
+    .top-scrim {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 112px;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0) 100%);
+      padding: 16px 20px 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1;
+      pointer-events: auto;
+    }
+    .top-drag-zone {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 2px 8px 2px 0;
+      cursor: grab;
+    }
+    .top-drag-zone:active { cursor: grabbing; }
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      pointer-events: auto;
+    }
+    .top-divider {
+      width: 1px;
+      height: 22px;
+      background: rgba(255, 255, 255, 0.16);
+      margin: 0 2px;
+    }
+    .icon-btn.close-video:hover {
+      background: rgba(255, 59, 29, 0.85);
+      border-color: rgba(255, 110, 82, 0.8);
+    }
+    .icon-btn.hidden { display: none; }
+    .video-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .video-sub {
+      font-size: 12px;
+      color: var(--muted);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      background: rgba(15, 17, 23, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      transition: background 0.14s, border-color 0.14s, transform 0.08s;
+      pointer-events: auto;
+    }
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+    .icon-btn:active { transform: scale(0.95); }
+    .icon-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .icon-btn svg { width: 20px; height: 20px; display: block; }
+
+    .cc-badge {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      line-height: 1;
+      padding: 3px 5px 4px;
+      border: 1.8px solid currentColor;
+      border-radius: 4px;
+    }
+
+    /* Center YouTube-style floating transport controls (no dark circle clutter) */
+    .center-controls {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      display: flex;
+      align-items: center;
+      gap: 34px;
+      pointer-events: auto;
+    }
+    .transport-btn {
+      width: 52px;
+      height: 52px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.75));
+      transition: transform 0.12s, opacity 0.14s, background 0.14s;
+    }
+    .transport-btn:hover { background: rgba(255, 255, 255, 0.14); transform: scale(1.06); }
+    .transport-btn:active { transform: scale(0.94); }
+    .transport-btn:disabled { opacity: 0.28; cursor: default; transform: none; background: none; }
+    .transport-btn.play-main { width: 68px; height: 68px; }
+    .transport-btn svg { width: 32px; height: 32px; display: block; }
+    .transport-btn.play-main svg { width: 46px; height: 46px; }
+    .transport-btn.hidden { display: none; }
+
+    /* Bottom scrim + seekbar + controls */
+    .bottom-scrim {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      background: linear-gradient(0deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.48) 62%, rgba(0, 0, 0, 0) 100%);
+      padding: 34px 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: auto;
+    }
+
+    .seek-wrap {
+      position: relative;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .seek-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.26);
+      transition: height 0.12s ease;
+    }
+    .seek-wrap:hover .seek-track,
+    .seek-wrap.dragging .seek-track { height: 6px; }
+    .seek-fill {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .seek-thumb {
+      position: absolute;
+      top: 50%;
+      left: 0%;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--accent);
+      border: 2px solid #fff;
+      transform: translate(-50%, -50%) scale(0);
+      transition: transform 0.12s ease;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+    }
+    .seek-wrap:hover .seek-thumb,
+    .seek-wrap.dragging .seek-thumb { transform: translate(-50%, -50%) scale(1); }
+    .seek-tooltip {
+      position: absolute;
+      bottom: 24px;
+      left: 0;
+      transform: translateX(-50%);
+      background: rgba(14, 16, 22, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 5px 8px 6px;
+      border-radius: 7px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.1s;
+      white-space: nowrap;
+    }
+    .seek-wrap:hover .seek-tooltip,
+    .seek-wrap.dragging .seek-tooltip { opacity: 1; }
+
+    .bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .bottom-left, .bottom-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .time-text {
+      font-size: 12.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: #fff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+      white-space: nowrap;
+    }
+    .time-text .dim { color: var(--muted); font-weight: 500; }
+
+    .vol-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .vol-slider {
+      width: 78px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .speed-chip {
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 6px 9px 7px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+    .speed-chip:hover { background: rgba(255, 255, 255, 0.22); }
+    .speed-chip.active { background: var(--accent); border-color: var(--accent); }
+
+    /* Bottom-right "Plus d'épisodes" button (matching Android Zakiev Player!) */
+    .more-ep-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px 7px;
+      border-radius: 10px;
+      background: rgba(20, 23, 31, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1;
+      transition: background 0.14s, border-color 0.14s;
+    }
+    .more-ep-btn:hover { background: rgba(255, 59, 29, 0.24); border-color: rgba(255, 59, 29, 0.6); }
+    .more-ep-btn.active { background: var(--accent); border-color: var(--accent); }
+    .more-ep-btn.hidden { display: none; }
+    .more-ep-btn svg { width: 16px; height: 16px; display: block; }
+
+    /* HUD pills (seek ±10s, volume, 2x hold, buffering, errors) */
+    .hud-pill {
+      position: absolute;
+      left: 50%;
+      top: 20%;
+      transform: translate(-50%, -50%);
+      z-index: 25;
+      background: rgba(14, 16, 22, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      padding: 9px 18px 10px;
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 1;
+      color: #fff;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.16s ease;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    }
+    .hud-pill.show { opacity: 1; }
+
+    .spinner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 44px;
+      height: 44px;
+      margin: -22px 0 0 -22px;
+      border: 3.5px solid rgba(255, 255, 255, 0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      z-index: 22;
+      pointer-events: none;
+      display: none;
+    }
+    .spinner.show { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Auto-next episode countdown banner */
+    .next-ep-toast {
+      position: absolute;
+      right: 22px;
+      bottom: 92px;
+      z-index: 28;
+      background: var(--panel-bg);
+      border: 1px solid rgba(255, 59, 29, 0.5);
+      border-radius: 14px;
+      padding: 13px 15px;
+      width: 310px;
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    }
+    .next-ep-toast.show { display: flex; }
+    .next-ep-head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #ff7a63; }
+    .next-ep-title { font-size: 13.5px; font-weight: 700; color: #fff; }
+    .next-ep-actions { display: flex; gap: 8px; }
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px 8.5px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      background: rgba(255, 255, 255, 0.11);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+    .pill-btn:hover { background: rgba(255, 255, 255, 0.19); }
+    .pill-btn.primary { background: var(--accent); border-color: var(--accent); }
+    .pill-btn.primary:hover { background: #e83216; }
+
+    /* Right-side slide-in drawer (Episodes / Infos TMDB / Paramètres) — NEVER stops playback */
+    .drawer {
+      position: absolute;
+      top: 0; right: 0; bottom: 0;
+      width: min(390px, 86vw);
+      z-index: 30;
+      background: var(--panel-bg);
+      backdrop-filter: blur(18px);
+      border-left: 1px solid var(--panel-border);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(102%);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: -16px 0 40px rgba(0, 0, 0, 0.55);
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-header {
+      padding: 15px 16px 13px;
+      border-bottom: 1px solid var(--panel-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .drawer-title { font-size: 15px; font-weight: 800; color: #fff; }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .drawer-body::-webkit-scrollbar { width: 6px; }
+    .drawer-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 999px; }
+
+    /* Season filter pills inside Episodes drawer */
+    .season-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .season-chip {
+      padding: 5.5px 11px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--muted);
+    }
+    .season-chip:hover { color: #fff; background: rgba(255, 255, 255, 0.15); }
+    .season-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* Episode row inside drawer */
+    .ep-row {
+      display: flex;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      cursor: pointer;
+      transition: background 0.14s, border-color 0.14s;
+      text-align: left;
+      width: 100%;
+    }
+    .ep-row:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.22); }
+    .ep-row.current { background: rgba(255, 59, 29, 0.18); border-color: rgba(255, 59, 29, 0.65); }
+    .ep-row.offline { opacity: 0.45; cursor: not-allowed; }
+    .ep-row-thumb {
+      width: 108px;
+      height: 62px;
+      border-radius: 7px;
+      overflow: hidden;
+      background: #181b24;
+      flex-shrink: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+    }
+    .ep-row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .ep-row-code {
+      position: absolute;
+      top: 4px; left: 4px;
+      background: rgba(11, 12, 15, 0.84);
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 1;
+      padding: 3px 5px 3.5px;
+      border-radius: 4px;
+    }
+    .ep-row-prog {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.18);
+    }
+    .ep-row-prog > div { height: 100%; background: var(--accent); }
+    .ep-row-info { min-width: 0; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+    .ep-row-name { font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ep-row-meta { font-size: 11px; color: var(--muted); }
+    .playing-tag { color: #ff7a63; font-weight: 800; }
+
+    /* Settings & Tracks drawer */
+    .sec-label {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--dim);
+      margin-top: 4px;
+    }
+    .choice-list { display: flex; flex-direction: column; gap: 6px; }
+    .choice-btn {
+      width: 100%;
+      text-align: left;
+      padding: 9px 11px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .choice-btn:hover { background: rgba(255, 255, 255, 0.12); }
+    .choice-btn.active { background: rgba(255, 59, 29, 0.22); border-color: var(--accent); }
+    .choice-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+    .chip-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* TMDB Info drawer */
+    .tmdb-head { display: flex; gap: 12px; align-items: flex-start; }
+    .tmdb-poster {
+      width: 86px;
+      height: 128px;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #181b24;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .tmdb-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .tmdb-title { font-size: 16px; font-weight: 800; color: #fff; }
+    .tmdb-sub { font-size: 12px; color: #ff7a63; font-weight: 700; margin-top: 3px; }
+    .tmdb-meta { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+    .tmdb-overview { font-size: 13px; color: rgba(243, 243, 238, 0.88); line-height: 1.55; }
+    .tmdb-credits { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+    .error-banner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 35;
+      background: rgba(18, 20, 27, 0.95);
+      border: 1px solid rgba(239, 68, 68, 0.6);
+      border-radius: 14px;
+      padding: 18px 22px;
+      max-width: 420px;
+      text-align: center;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .error-banner.show { display: flex; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="click-surface" id="clickSurface"></div>
+
+    <div class="spinner" id="spinner"></div>
+    <div class="hud-pill" id="hudPill"></div>
+
+    <div class="error-banner" id="errorBanner">
+      <strong style="color:#fca5a5;">Erreur de lecture</strong>
+      <div id="errorText" style="font-size:13px;color:var(--muted);"></div>
+      <div style="display:flex;justify-content:center;gap:8px;margin-top:4px;">
+        <button class="pill-btn primary" id="btnErrorClose">Retour à la bibliothèque</button>
+      </div>
+    </div>
+
+    <div class="next-ep-toast" id="nextEpToast">
+      <div class="next-ep-head" id="nextEpCountdown">Épisode suivant dans 5 s</div>
+      <div class="next-ep-title" id="nextEpTitle"></div>
+      <div class="next-ep-actions">
+        <button class="pill-btn primary" id="btnPlayNextNow">Regarder maintenant</button>
+        <button class="pill-btn" id="btnCancelNext">Annuler</button>
+      </div>
+    </div>
+
+    <div class="chrome" id="chrome">
+      <!-- Top bar -->
+      <div class="top-scrim">
+        <div class="top-left">
+          <button class="icon-btn" id="btnBack" title="Retour à la bibliothèque (Échap)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+          </button>
+          <div class="top-drag-zone" id="topDragZone" title="Glisser pour déplacer • Double-clic pour plein écran">
+            <div class="video-title" id="videoTitle">Zakiev Player</div>
+            <div class="video-sub" id="videoSub"></div>
+          </div>
+        </div>
+        <div class="top-right">
+          <button class="icon-btn" id="btnSubtitles" title="Sous-titres (C)">
+            <span class="cc-badge">CC</span>
+          </button>
+          <button class="icon-btn" id="btnInfo" title="Infos TMDB (I)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          </button>
+          <button class="icon-btn" id="btnSettings" title="Audio, sous-titres, vitesse &amp; format">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="icon-btn" id="btnFullscreen" title="Plein écran (F)">
+            <svg id="fsIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
+          <span class="top-divider"></span>
+          <button class="icon-btn" id="btnMinimize" title="Réduire la fenêtre">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>
+          </button>
+          <button class="icon-btn close-video" id="btnCloseVideo" title="Fermer la vidéo et revenir à la bibliothèque (Échap)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Center YouTube-style floating transport controls -->
+      <div class="center-controls">
+        <button class="transport-btn hidden" id="btnPrevEp" title="Épisode précédent (P)">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button class="transport-btn" id="btnBack10" title="Reculer de 10 s (←)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.5" font-weight="800">10</text></svg>
+        </button>
+        <button class="transport-btn play-main" id="btnPlayPause" title="Lecture / Pause (Espace)">
+          <svg id="playPauseIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+        <button class="transport-btn" id="btnFwd10" title="Avancer de 10 s (→)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.5" font-weight="800">10</text></svg>
+        </button>
+        <button class="transport-btn hidden" id="btnNextEp" title="Épisode suivant (N)">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+      </div>
+
+      <!-- Bottom seekbar & bar -->
+      <div class="bottom-scrim">
+        <div class="seek-wrap" id="seekWrap">
+          <div class="seek-tooltip" id="seekTooltip">00:00</div>
+          <div class="seek-track">
+            <div class="seek-fill" id="seekFill"></div>
+            <div class="seek-thumb" id="seekThumb"></div>
+          </div>
+        </div>
+
+        <div class="bottom-bar">
+          <div class="bottom-left">
+            <div class="vol-group">
+              <button class="icon-btn" id="btnMute" title="Muet (M)" style="width:34px;height:34px;">
+                <svg id="volIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <input class="vol-slider" id="volSlider" type="range" min="0" max="150" step="1" value="100" title="Volume" />
+            </div>
+            <div class="time-text">
+              <span id="timeCur">00:00</span> <span class="dim">/</span> <span class="dim" id="timeDur">00:00</span>
+            </div>
+          </div>
+
+          <div class="bottom-right">
+            <button class="speed-chip" id="btnSpeedChip" title="Vitesse de lecture">1×</button>
+            <button class="more-ep-btn hidden" id="btnMoreEpisodes" title="Plus d'épisodes (E)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10"/><polygon points="10 8 15 10 10 12 10 8" fill="currentColor" stroke="none"/></svg>
+              <span>Plus d'épisodes</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right-side slide-in drawer (Episodes / Infos TMDB / Paramètres) -->
+    <aside class="drawer" id="drawer">
+      <div class="drawer-header">
+        <div class="drawer-title" id="drawerTitle">Plus d'épisodes</div>
+        <button class="icon-btn" id="btnCloseDrawer" style="width:32px;height:32px;" title="Fermer (Échap)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <script src="/player.js"></script>
+</body>
+</html>

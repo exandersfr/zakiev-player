@@ -27,9 +27,10 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
 
 | Application | Plateforme | Fichier |
 |---|---|---|
-| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (téléphones récents 64 bits) | `ZakievPlayer-vX.Y.Z-arm64-v8a.apk` |
+| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (téléphones & TV 64 bits) | `ZakievPlayer-vX.Y.Z-arm64-v8a.apk` |
+| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android TV / boîtiers 32 bits | `ZakievPlayer-vX.Y.Z-armeabi-v7a.apk` |
 | <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (universel ARM64 + ARMv7) | `ZakievPlayer-vX.Y.Z-universal.apk` |
-| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits) | `Zakiev Bridge.exe` |
+| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits, lecteur PC + passerelle LAN) | `Zakiev Bridge.exe` |
 
 ---
 
@@ -47,6 +48,7 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
 - **Vérification des mises à jour** : détection automatique sur GitHub Releases publiques (zéro token, aucune permission `REQUEST_INSTALL_PACKAGES`) avec ouverture directe de GitHub dans le navigateur.
 
 ### Zakiev Bridge (Windows PC)
+- **Lecteur vidéo PC intégré (`libmpv` LGPL à la demande)** : lis tes films et séries (MKV 4K HDR, HEVC/AV1, AC3/DTS, multi-audio, sous-titres internes et externes `.srt`/`.ass`/`.vtt`) directement dans Zakiev Bridge en mode cinéma sans barre de titre, avec tiroir latéral **« Plus d'épisodes »**, **Infos TMDB**, raccourcis clavier complets et **reprise synchronisée en temps réel** entre PC, Android et Android TV. Le moteur vidéo (~28 Mo) est téléchargé une seule fois à la demande avec double vérification SHA-256 dans `%APPDATA%\Zakiev Bridge\engine` (zéro demande administrateur, zéro fichier créé à côté du `.exe`).
 - **Fenêtre Windows native (WebView2)** : aucune fenêtre noire de terminal (ni au lancement, ni pendant les mises à jour).
 - **Affichage en mosaïque par séries et saisons** : grille d'affiches avec navigation **Série → S1/S2/S3 → Épisodes**, fiche directe pour les films et correction TMDB par série entière en un clic.
 - **Glisser-Déposer natif — zéro copie** : glisse tes films, séries ou dossiers depuis l'Explorateur Windows directement dans Zakiev Bridge ; seul un lien vers le fichier disque est enregistré avec ses métadonnées TMDB automatiques.

@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=assets/zakiev-bridge.ico");
     #[cfg(target_os = "windows")]
     {
         let mut res = winresource::WindowsResource::new();

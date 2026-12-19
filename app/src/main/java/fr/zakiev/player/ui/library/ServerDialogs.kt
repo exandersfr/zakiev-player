@@ -125,16 +125,35 @@ fun ZakievBrandBadge(
                 val ledCenter = Offset(w * 0.79f, h * 0.21f)
                 val ledHaloColor = ledColor.copy(alpha = 0.28f)
                 val diagPath = Path().apply {
-                    moveTo(w * 0.65f, h * 0.29f)
-                    lineTo(w * 0.77f, h * 0.29f)
-                    lineTo(w * 0.35f, h * 0.71f)
-                    lineTo(w * 0.23f, h * 0.71f)
+                    if (isBridge) {
+                        moveTo(w * 0.426f, h * 0.387f)
+                        lineTo(w * 0.566f, h * 0.387f)
+                        lineTo(w * 0.574f, h * 0.613f)
+                        lineTo(w * 0.434f, h * 0.613f)
+                    } else {
+                        moveTo(w * 0.65f, h * 0.29f)
+                        lineTo(w * 0.77f, h * 0.29f)
+                        lineTo(w * 0.35f, h * 0.71f)
+                        lineTo(w * 0.23f, h * 0.71f)
+                    }
                     close()
                 }
                 val barCorner = CornerRadius(w * 0.03f, h * 0.03f)
-                val topBarTopLeft = Offset(w * 0.23f, h * 0.255f)
-                val bottomBarTopLeft = Offset(w * 0.23f, h * 0.635f)
-                val barSize = Size(w * 0.54f, h * 0.11f)
+                val topBarTopLeft = if (isBridge) {
+                    Offset(w * 0.230f, h * 0.297f)
+                } else {
+                    Offset(w * 0.23f, h * 0.255f)
+                }
+                val bottomBarTopLeft = if (isBridge) {
+                    Offset(w * 0.418f, h * 0.598f)
+                } else {
+                    Offset(w * 0.23f, h * 0.635f)
+                }
+                val barSize = if (isBridge) {
+                    Size(w * 0.352f, h * 0.106f)
+                } else {
+                    Size(w * 0.54f, h * 0.11f)
+                }
 
                 onDrawBehind {
                     drawRoundRect(brush = bgBrush, cornerRadius = corner)

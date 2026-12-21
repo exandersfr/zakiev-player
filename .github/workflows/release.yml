@@ -87,16 +87,19 @@ jobs:
             echo "Missing AAB: $AAB"
             exit 1
           fi
-          VERIFY_OUT="$(jarsigner -verify -verbose -certs "$AAB")"
-          echo "$VERIFY_OUT" | tail -n 30
-          if ! echo "$VERIFY_OUT" | grep -qi "jar verified"; then
+          VERIFY_LOG="$RUNNER_TEMP/aab-verify.log"
+          jarsigner -verify -verbose -certs "$AAB" > "$VERIFY_LOG"
+          grep -E "(Signed by|jar verified|expire)" "$VERIFY_LOG" || true
+          if ! grep -qi "jar verified" "$VERIFY_LOG"; then
             echo "AAB signature verification failed!"
+            tail -n 40 "$VERIFY_LOG"
             exit 1
           fi
-          if echo "$VERIFY_OUT" | grep -qi "Android Debug"; then
+          if grep -qi "Android Debug" "$VERIFY_LOG"; then
             echo "Refusing to package debug-signed AAB!"
             exit 1
           fi
+          rm -f "$VERIFY_LOG"
           cp "$AAB" "$RUNNER_TEMP/release-android-aab/ZakievPlayer-${APP_VERSION}-play.aab"
 
       - name: Clean up signing keystore

@@ -23,14 +23,13 @@
 
 ## Téléchargement
 
-Les versions officielles signées (APK Android + exécutable Windows + fichier d'intégrité `SHA256SUMS.txt`) sont disponibles dans l'onglet **[Releases](https://github.com/exandersfr/zakiev-player/releases/latest)** :
+- **Zakiev Player (Android 8.0+, téléphones & tablettes)** : distribué sur **Google Play** *(bientôt disponible — voir [zakiev.fr/player/](https://zakiev.fr/player/))*.
+- **Zakiev Bridge (Windows 10 / 11, 64 bits)** : exécutable officiel et fichier d'intégrité `SHA256SUMS.txt` disponibles dans l'onglet **[Releases](https://github.com/exandersfr/zakiev-player/releases/latest)** :
 
-| Application | Plateforme | Fichier |
+| Application | Plateforme | Distribution |
 |---|---|---|
-| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (téléphones & TV 64 bits) | `ZakievPlayer-vX.Y.Z-arm64-v8a.apk` |
-| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android TV / boîtiers 32 bits | `ZakievPlayer-vX.Y.Z-armeabi-v7a.apk` |
-| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (universel ARM64 + ARMv7) | `ZakievPlayer-vX.Y.Z-universal.apk` |
-| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits, lecteur PC + passerelle LAN) | `Zakiev Bridge.exe` |
+| <img src="assets/zakiev-player-icon.svg" width="22" align="absmiddle" /> **Zakiev Player** | Android 8.0+ (téléphones & tablettes) | **Google Play** *(bientôt disponible)* |
+| <img src="assets/zakiev-bridge-icon.svg" width="22" align="absmiddle" /> **Zakiev Bridge** | Windows 10 / 11 (64 bits, lecteur PC + passerelle LAN) | `Zakiev Bridge.exe` ([GitHub Releases](https://github.com/exandersfr/zakiev-player/releases/latest)) |
 
 ---
 
@@ -45,10 +44,9 @@ Les versions officielles signées (APK Android + exécutable Windows + fichier d
   - **Infos TMDB** : affiches, synopsis, notes et épisodes consultables en un clic depuis la bibliothèque ou pendant la lecture.
   - **Picture-in-Picture (PiP)** et lecture en arrière-plan avec contrôles de notification.
 - **Affichage en mosaïque & séries par saisons** : grille d'affiches TMDB avec regroupement automatique **Série → S1/S2/S3 → Épisodes** et ouverture directe des films.
-- **Vérification des mises à jour** : détection automatique sur GitHub Releases publiques (zéro token, aucune permission `REQUEST_INSTALL_PACKAGES`) avec ouverture directe de GitHub dans le navigateur.
 
 ### Zakiev Bridge (Windows PC)
-- **Lecteur vidéo PC intégré (`libmpv` LGPL à la demande)** : lis tes films et séries (MKV 4K HDR, HEVC/AV1, AC3/DTS, multi-audio, sous-titres internes et externes `.srt`/`.ass`/`.vtt`) directement dans Zakiev Bridge en mode cinéma sans barre de titre, avec tiroir latéral **« Plus d'épisodes »**, **Infos TMDB**, raccourcis clavier complets et **reprise synchronisée en temps réel** entre PC, Android et Android TV. Le moteur vidéo (~28 Mo) est téléchargé une seule fois à la demande avec double vérification SHA-256 dans `%APPDATA%\Zakiev Bridge\engine` (zéro demande administrateur, zéro fichier créé à côté du `.exe`).
+- **Lecteur vidéo PC intégré (`libmpv` LGPL à la demande)** : lis tes films et séries (MKV 4K HDR, HEVC/AV1, AC3/DTS, multi-audio, sous-titres internes et externes `.srt`/`.ass`/`.vtt`) directement dans Zakiev Bridge en mode cinéma sans barre de titre, avec tiroir latéral **« Plus d'épisodes »**, **Infos TMDB**, raccourcis clavier complets et **reprise synchronisée en temps réel** entre PC et Android. Le moteur vidéo (~28 Mo) est téléchargé une seule fois à la demande avec double vérification SHA-256 dans `%APPDATA%\Zakiev Bridge\engine` (zéro demande administrateur, zéro fichier créé à côté du `.exe`).
 - **Fenêtre Windows native (WebView2)** : aucune fenêtre noire de terminal (ni au lancement, ni pendant les mises à jour).
 - **Affichage en mosaïque par séries et saisons** : grille d'affiches avec navigation **Série → S1/S2/S3 → Épisodes**, fiche directe pour les films et correction TMDB par série entière en un clic.
 - **Glisser-Déposer natif — zéro copie** : glisse tes films, séries ou dossiers depuis l'Explorateur Windows directement dans Zakiev Bridge ; seul un lien vers le fichier disque est enregistré avec ses métadonnées TMDB automatiques.
@@ -84,7 +82,7 @@ Prérequis : JDK 21, Android SDK (API 36).
 # sdk.dir=...
 # tmdb.apiKey=VOTRE_CLE_TMDB_OPTIONNELLE
 # github.repo=exandersfr/zakiev-player
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest bundleDebug
 ```
 
 ### Windows (`Zakiev Bridge`)
@@ -99,7 +97,8 @@ cargo build --release
 
 ## Crédits & licences
 
-- **Projet** : Un projet [Zakiev](https://zakiev.fr) • par [Exanders.com](https://exanders.com)
+- **Projet** : Un projet [Zakiev](https://zakiev.fr/player/) • par [Exanders.com](https://exanders.com) (**Exanders - Zakiev**)
+- **Confidentialité & Mentions** : [Politique de confidentialité](https://zakiev.fr/player/privacy/) • [Mentions légales](https://zakiev.fr/player/legal/)
 - **Licence** : [MIT](LICENSE) — voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) pour la liste complète des bibliothèques (LibVLC sous **LGPL v2.1+**, Jetpack Compose / AndroidX sous **Apache 2.0**, crates Rust).
 - **TMDB** : *Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.*
 - **Clause d'usage** : Zakiev Player et Zakiev Bridge sont des outils de lecture locale et réseau personnel. Ils ne fournissent aucun contenu vidéo.

@@ -48,8 +48,8 @@ android {
         applicationId = "fr.zakiev.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.2.0"
+        versionCode = 12
+        versionName = "2.2.1"
 
         buildConfigField("String", "TMDB_API_KEY", "\"${escapeBuildConfigString(tmdbApiKey)}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfigString(githubRepo)}\"")

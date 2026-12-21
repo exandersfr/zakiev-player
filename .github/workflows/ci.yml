@@ -1,0 +1,130 @@
+name: CI (Android & Zakiev Bridge)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-ci:
+    name: Android Unit Tests, Lint & i18n Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify 6-language i18n parity (Android & Bridge)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys, xml.etree.ElementTree as ET
+
+          errors = []
+
+          # 1) Android strings.xml parity across all language locales
+          spec_re = re.compile(r'%(?:(\d+)\$)?([-#+ 0,(<]*)?(\d+)?(?:\.(\d+))?([a-zA-Z%])')
+          def parse_xml(path):
+              root = ET.parse(path).getroot()
+              return {
+                  el.attrib["name"]: (el.text or "", el.attrib.get("formatted", "true"))
+                  for el in root.findall("string")
+              }
+
+          en = parse_xml("app/src/main/res/values/strings.xml")
+          for lang in ("fr", "es", "pt", "de", "it"):
+              path = f"app/src/main/res/values-{lang}/strings.xml"
+              d = parse_xml(path)
+              missing = sorted(set(en) - set(d))
+              extra = sorted(set(d) - set(en))
+              if missing:
+                  errors.append(f"{path}: missing keys {missing[:5]} (total {len(missing)})")
+              if extra:
+                  errors.append(f"{path}: extra keys {extra[:5]} (total {len(extra)})")
+              for k, (txt, fmt) in d.items():
+                  if k not in en:
+                      continue
+                  en_txt, en_fmt = en[k]
+                  if fmt != en_fmt:
+                      errors.append(f"{path}:{k}: formatted={fmt} != {en_fmt}")
+                  if fmt != "false":
+                      en_sp = sorted((m.group(1), m.group(5)) for m in spec_re.finditer(en_txt) if m.group(5) != "%")
+                      sp = sorted((m.group(1), m.group(5)) for m in spec_re.finditer(txt) if m.group(5) != "%")
+                      if en_sp != sp:
+                          errors.append(f"{path}:{k}: placeholder mismatch {sp} != {en_sp}")
+                  if not (txt.startswith('"') and txt.endswith('"')):
+                      if re.search(r"(?<!\\)'", txt):
+                          errors.append(f"{path}:{k}: unescaped single quote")
+
+          # 2) Bridge JS/HTML i18n parity across all 6 languages
+          for js_path, html_path in (
+              ("zakiev-bridge/src/app.js", "zakiev-bridge/src/ui.html"),
+              ("zakiev-bridge/src/player.js", "zakiev-bridge/src/player.html"),
+          ):
+              src = open(js_path, encoding="utf-8").read()
+              html = open(html_path, encoding="utf-8").read()
+              used = set(re.findall(r'\bt\(\s*["\']([a-zA-Z0-9_]+)["\']', src))
+              used |= set(re.findall(r'data-i18n(?:-[a-z-]+)?="([a-zA-Z0-9_]+)"', html))
+              dicts = {}
+              for lm in re.finditer(r'^\s{4}(fr|en|es|pt|de|it):\s*\{(.*?)^\s{4}\},?\s*$', src, re.M | re.S):
+                  entries = dict(re.findall(r'^\s{6}([a-zA-Z0-9_]+)\s*:\s*"((?:[^"\\]|\\.)*)"', lm.group(2), re.M))
+                  if len(entries) > 20:
+                      dicts[lm.group(1)] = entries
+              if sorted(dicts.keys()) != ["de", "en", "es", "fr", "it", "pt"]:
+                  errors.append(f"{js_path}: expected 6 langs, got {sorted(dicts.keys())}")
+                  continue
+              base = dicts["en"]
+              for lang, entries in sorted(dicts.items()):
+                  for label, diff in (
+                      ("missing vs en", set(base) - set(entries)),
+                      ("extra vs en", set(entries) - set(base)),
+                      ("missing used", used - set(entries)),
+                  ):
+                      if diff:
+                          errors.append(f"{js_path} [{lang}] {label}: {sorted(diff)[:5]}")
+                  for k, v in entries.items():
+                      if k in base:
+                          if sorted(re.findall(r'\{[a-zA-Z0-9_]+\}', base[k])) != sorted(re.findall(r'\{[a-zA-Z0-9_]+\}', v)):
+                              errors.append(f"{js_path} [{lang}].{k}: placeholder mismatch")
+
+          if errors:
+              print("i18n parity check FAILED:")
+              for e in errors:
+                  print(" -", e)
+              sys.exit(1)
+          print(f"i18n parity check OK ({len(en)} Android keys x 6 langs + Bridge JS/HTML x 6 langs)")
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run unit tests & lintVitalRelease (en_US)
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon testDebugUnitTest lintVitalRelease
+
+  bridge-ci:
+    name: Zakiev Bridge Rust Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Run Rust unit tests (--locked)
+        shell: pwsh
+        working-directory: zakiev-bridge
+        run: cargo test --locked

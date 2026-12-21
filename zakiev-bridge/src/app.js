@@ -891,7 +891,7 @@
 
   const state = {
     serverName: "Zakiev Bridge",
-    version: "2.2.0",
+    version: "2.2.1",
     port: 8765,
     lanUrls: [],
     pin: "",

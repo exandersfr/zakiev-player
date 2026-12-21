@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 
@@ -75,7 +76,7 @@ class VideoThumbnailCache(private val context: Context) {
     }
 
     private fun decodeThumbnail(uri: Uri, filePath: String?, durationMs: Long): Bitmap? {
-        val scheme = uri.scheme?.lowercase()
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme == "http" || scheme == "https") {
             return null
         }

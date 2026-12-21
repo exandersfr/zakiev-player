@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import java.io.File
+import java.util.Locale
 
 /**
  * Strictly filtered public entry point for "Open with Zakiev Player" from file managers.
@@ -36,14 +37,15 @@ class ExternalPlayerActivity : ComponentActivity() {
     }
 
     private fun isAllowedExternalUri(incoming: Intent, uri: Uri): Boolean {
-        val scheme = uri.scheme?.lowercase() ?: return false
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
         return when (scheme) {
             "content" -> {
-                val authority = uri.authority?.lowercase().orEmpty()
+                val authority = uri.authority?.lowercase(Locale.ROOT).orEmpty()
                 if (authority.isBlank()) return false
                 // Never allow external callers to read our own FileProvider or internal providers
-                if (authority == "${packageName.lowercase()}.fileprovider") return false
-                if (authority.startsWith(packageName.lowercase())) return false
+                val lowerPkg = packageName.lowercase(Locale.ROOT)
+                if (authority == "$lowerPkg.fileprovider") return false
+                if (authority.startsWith(lowerPkg)) return false
                 // Require explicit temporary read grant from the caller (prevents confused-deputy MediaStore abuse)
                 val hasGrant = (incoming.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
                 if (!hasGrant) return false

@@ -115,11 +115,16 @@ android {
     }
 }
 
-// Fail closed: never allow an unsigned or debug-signed release build
+// Fail closed: never allow an unsigned or debug-signed final release APK/AAB
+val signedReleaseTasks = setOf(
+    "assembleRelease",
+    "bundleRelease",
+    "packageRelease",
+    "packageReleaseBundle",
+    "packageReleaseUniversalApk",
+)
 tasks.configureEach {
-    if (name.contains("Release", ignoreCase = true) &&
-        (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package"))
-    ) {
+    if (name in signedReleaseTasks) {
         doFirst {
             if (!hasReleaseSigning) {
                 throw GradleException(

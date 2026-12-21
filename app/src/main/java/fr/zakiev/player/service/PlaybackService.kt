@@ -409,7 +409,10 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_zakiev)
             .setContentTitle(displayTitle)
-            .setContentText(if (state.isPlaying) "Lecture en cours" else "En pause")
+            .setContentText(
+                if (state.isPlaying) getString(R.string.playback_playing)
+                else getString(R.string.playback_paused)
+            )
             .setLargeIcon(currentArtwork)
             .setContentIntent(contentIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

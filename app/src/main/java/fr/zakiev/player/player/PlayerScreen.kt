@@ -73,12 +73,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.zakiev.player.R
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.VideoThumbnailCache
 import fr.zakiev.player.engine.PlaybackProgress
@@ -555,7 +557,7 @@ fun PlayerScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Vitesse 2x",
+                        text = stringResource(R.string.player_speed_2x),
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -741,13 +743,13 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Reprise à ${TimeFormatter.formatDuration(resumedMs)}",
+                            text = stringResource(R.string.player_resumed_at, TimeFormatter.formatDuration(resumedMs)),
                             color = Color.White,
                             fontSize = 13.sp,
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = "Recommencer",
+                            text = stringResource(R.string.player_restart),
                             color = Color(0xFFFF2A3B),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -801,7 +803,7 @@ fun PlayerScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.width(170.dp)) {
                             Text(
-                                text = "Suivant dans ${upNextSecondsLeft}s",
+                                text = stringResource(R.string.player_up_next_in, upNextSecondsLeft),
                                 color = Color(0xFFFF4B5C),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -817,7 +819,7 @@ fun PlayerScreen(
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "Lire",
+                                    text = stringResource(R.string.player_play_short),
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -827,7 +829,7 @@ fun PlayerScreen(
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
                                 Text(
-                                    text = "Annuler",
+                                    text = stringResource(R.string.action_cancel),
                                     color = ZakievColors.TextSecondary,
                                     fontSize = 12.sp,
                                     modifier = Modifier
@@ -891,13 +893,13 @@ fun PlayerScreen(
                             onClick = onRetry,
                             colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
                         ) {
-                            Text("Réessayer")
+                            Text(stringResource(R.string.action_retry))
                         }
                         Button(
                             onClick = onBack,
                             colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
                         ) {
-                            Text("Retour")
+                            Text(stringResource(R.string.action_back))
                         }
                     }
                 }
@@ -990,7 +992,7 @@ private fun PlayerControlsOverlay(
             TvIconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Réduire",
+                    contentDescription = stringResource(R.string.cd_minimize),
                     tint = Color.White,
                     modifier = Modifier.size(30.dp),
                 )
@@ -1018,7 +1020,7 @@ private fun PlayerControlsOverlay(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Outlined.ClosedCaption,
-                        contentDescription = "Sous-titres",
+                        contentDescription = stringResource(R.string.player_subtitles),
                         tint = Color.White,
                         modifier = Modifier.size(26.dp),
                     )
@@ -1038,7 +1040,7 @@ private fun PlayerControlsOverlay(
             TvIconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
-                    contentDescription = "Paramètres",
+                    contentDescription = stringResource(R.string.settings_title),
                     tint = Color.White,
                     modifier = Modifier.size(25.dp),
                 )
@@ -1064,7 +1066,7 @@ private fun PlayerControlsOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Replay10,
-                        contentDescription = "Reculer de 10 secondes",
+                        contentDescription = stringResource(R.string.cd_rewind_10s),
                         tint = Color.White,
                         modifier = Modifier.size(36.dp),
                     )
@@ -1097,7 +1099,7 @@ private fun PlayerControlsOverlay(
                     }
                     Icon(
                         imageVector = icon,
-                        contentDescription = "Lecture / Pause",
+                        contentDescription = stringResource(R.string.cd_play_pause),
                         tint = Color.White,
                         modifier = Modifier.size(if (isTv) 56.dp else 52.dp),
                     )
@@ -1111,7 +1113,7 @@ private fun PlayerControlsOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Forward10,
-                        contentDescription = "Avancer de 10 secondes",
+                        contentDescription = stringResource(R.string.cd_forward_10s),
                         tint = Color.White,
                         modifier = Modifier.size(36.dp),
                     )
@@ -1126,7 +1128,7 @@ private fun PlayerControlsOverlay(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Suivant",
+                    contentDescription = stringResource(R.string.cd_next),
                     tint = if (nextEnabled) Color.White else Color(0x55FFFFFF),
                     modifier = Modifier.size(36.dp),
                 )
@@ -1177,7 +1179,7 @@ private fun PlayerControlsOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Plus d'épisodes",
+                        text = stringResource(R.string.player_more_episodes),
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1227,7 +1229,7 @@ private fun PreviousTransportButton(
     ) {
         Icon(
             imageVector = Icons.Rounded.SkipPrevious,
-            contentDescription = "Précédent",
+            contentDescription = stringResource(R.string.cd_previous),
             tint = if (prevEnabled) Color.White else Color(0x55FFFFFF),
             modifier = Modifier.size(36.dp),
         )
@@ -1307,7 +1309,7 @@ private fun PlayerTimeAndSeekBar(
 
             if (manualZoomFactor > 1.01f) {
                 Text(
-                    text = "Zoom ${(manualZoomFactor * 100f).roundToInt()}%",
+                    text = stringResource(R.string.player_zoom_badge, (manualZoomFactor * 100f).roundToInt()),
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -1327,7 +1329,7 @@ private fun PlayerTimeAndSeekBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AspectRatio,
-                    contentDescription = "Format d'affichage",
+                    contentDescription = stringResource(R.string.player_scale_mode),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -1339,7 +1341,7 @@ private fun PlayerTimeAndSeekBar(
             ) {
                 Icon(
                     imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                    contentDescription = "Plein écran / Pivoter",
+                    contentDescription = stringResource(R.string.cd_fullscreen_rotate),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -1461,9 +1463,9 @@ private fun ManualZoomHudPill(
     val progress = ((zoom - VideoZoomMath.MIN_MANUAL_ZOOM) /
         (VideoZoomMath.MAX_MANUAL_ZOOM - VideoZoomMath.MIN_MANUAL_ZOOM)).coerceIn(0f, 1f)
     val subtitle = when {
-        zoom <= 1.01f -> "Adapter"
-        VideoZoomMath.isNearAutoFillZoom(zoom, autoFillZoom) -> "Plein écran (4 bords)"
-        else -> "Zoom manuel"
+        zoom <= 1.01f -> stringResource(R.string.scale_fit_label)
+        VideoZoomMath.isNearAutoFillZoom(zoom, autoFillZoom) -> stringResource(R.string.player_zoom_fullscreen_4_edges)
+        else -> stringResource(R.string.player_manual_zoom)
     }
 
     Surface(

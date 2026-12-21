@@ -1,6 +1,7 @@
 package fr.zakiev.player.data
 
 import android.content.Context
+import fr.zakiev.player.R
 import fr.zakiev.player.model.DiscoveredServer
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.RemoteMediaItem
@@ -195,18 +196,18 @@ class RemoteServerClient(private val context: Context) {
                         if (token.isNotBlank()) {
                             AuthTokenResult.Ok(token)
                         } else {
-                            AuthTokenResult.Rejected("Réponse d'authentification invalide.")
+                            AuthTokenResult.Rejected(context.getString(R.string.server_err_invalid_auth))
                         }
                     }
-                    401, 403 -> AuthTokenResult.Rejected("Code PIN requis ou incorrect.")
-                    429 -> AuthTokenResult.Rejected("Trop de tentatives PIN. Patiente quelques secondes.")
-                    else -> AuthTokenResult.Network("Erreur serveur PC (HTTP ${conn.responseCode}).")
+                    401, 403 -> AuthTokenResult.Rejected(context.getString(R.string.server_err_pin_required))
+                    429 -> AuthTokenResult.Rejected(context.getString(R.string.server_err_pin_rate_limit))
+                    else -> AuthTokenResult.Network(context.getString(R.string.server_err_http, conn.responseCode))
                 }
             } finally {
                 conn.disconnect()
             }
         } catch (_: Throwable) {
-            AuthTokenResult.Network("Zakiev Bridge inaccessible. Vérifie qu'il est lancé sur le même réseau.")
+            AuthTokenResult.Network(context.getString(R.string.server_err_unreachable_network))
         }
     }
 
@@ -235,7 +236,7 @@ class RemoteServerClient(private val context: Context) {
         val cfg = _config.value
         val rawUrl = baseUrlOverride ?: cfg.baseUrl
         val baseUrl = normalizeBaseUrl(rawUrl)
-            ?: return@withContext RemoteLibraryResult.NetworkError("Adresse Zakiev Bridge invalide (IP locale ou HTTPS requise).")
+            ?: return@withContext RemoteLibraryResult.NetworkError(context.getString(R.string.server_err_invalid_bridge_addr))
 
         val firstAuth = ensureSessionToken(baseUrl, explicitPin = pinOverride, forceRefresh = pinOverride != null)
         val token = when (firstAuth) {
@@ -287,15 +288,15 @@ class RemoteServerClient(private val context: Context) {
                         }
                         RemoteLibraryResult.Success(serverName, version, items)
                     }
-                    401, 403 -> RemoteLibraryResult.AuthError("Session expirée ou code PIN incorrect.")
-                    429 -> RemoteLibraryResult.AuthError("Trop de requêtes. Réessaie dans quelques secondes.")
-                    else -> RemoteLibraryResult.NetworkError("Erreur serveur PC (HTTP ${conn.responseCode}).")
+                    401, 403 -> RemoteLibraryResult.AuthError(context.getString(R.string.server_err_session_expired))
+                    429 -> RemoteLibraryResult.AuthError(context.getString(R.string.server_err_too_many_requests))
+                    else -> RemoteLibraryResult.NetworkError(context.getString(R.string.server_err_http, conn.responseCode))
                 }
             } finally {
                 conn.disconnect()
             }
         } catch (_: Throwable) {
-            RemoteLibraryResult.NetworkError("Zakiev Bridge inaccessible. Vérifie qu'il est lancé sur le même réseau.")
+            RemoteLibraryResult.NetworkError(context.getString(R.string.server_err_unreachable_network))
         }
     }
 
@@ -439,7 +440,7 @@ class RemoteServerClient(private val context: Context) {
                     add(
                         RemoteSubtitleItem(
                             index = idx,
-                            name = s.optString("name", "Sous-titres ${i + 1}").take(120),
+                            name = s.optString("name", context.getString(R.string.track_subtitle_numbered, i + 1)).take(120),
                             extension = s.optString("extension", "srt").take(10),
                         )
                     )
@@ -454,7 +455,7 @@ class RemoteServerClient(private val context: Context) {
         return RemoteMediaItem(
             id = id,
             fileName = obj.optString("fileName", "video").take(260),
-            title = obj.optString("title", "Vidéo").take(200),
+            title = obj.optString("title", context.getString(R.string.remote_video_fallback)).take(200),
             folderName = obj.optString("folderName", "PC").take(120),
             folderId = obj.optString("folderId", "").take(64),
             sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),

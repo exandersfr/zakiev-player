@@ -1,6 +1,7 @@
 package fr.zakiev.player.data
 
 import android.content.Context
+import fr.zakiev.player.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +65,16 @@ data class DurationFilterConfig(
     val maxLabel: String
         get() = DurationFilterSteps.stops.getOrNull(maxStepIndex)?.label ?: "Illimité"
 
+    fun minLabel(context: Context): String {
+        val stop = DurationFilterSteps.stops.getOrNull(minStepIndex) ?: return "0 min"
+        return if (stop.durationMs == null) context.getString(R.string.duration_unlimited) else stop.label
+    }
+
+    fun maxLabel(context: Context): String {
+        val stop = DurationFilterSteps.stops.getOrNull(maxStepIndex)
+        return if (stop == null || stop.durationMs == null) context.getString(R.string.duration_unlimited) else stop.label
+    }
+
     /**
      * Returns true if a local video with [durationMs] should be displayed.
      * Videos with unknown duration (`<= 0L`, e.g. some MKVs not indexed by Android MediaStore)
@@ -88,6 +99,20 @@ data class DurationFilterConfig(
             hasMin -> "Exclut les vidéos de moins de $minLabel (clips courts, TikToks, captures...)."
             hasMax -> "Exclut les vidéos de plus de $maxLabel."
             else -> "Aucune limite définie — toutes les durées sont affichées."
+        }
+    }
+
+    fun summaryText(context: Context): String {
+        if (!enabled) return context.getString(R.string.duration_summary_disabled)
+        val hasMin = minDurationMs > 0L
+        val hasMax = maxDurationMs != null
+        val minTxt = minLabel(context)
+        val maxTxt = maxLabel(context)
+        return when {
+            hasMin && hasMax -> context.getString(R.string.duration_summary_range, minTxt, maxTxt)
+            hasMin -> context.getString(R.string.duration_summary_min, minTxt)
+            hasMax -> context.getString(R.string.duration_summary_max, maxTxt)
+            else -> context.getString(R.string.duration_summary_none)
         }
     }
 }

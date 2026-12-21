@@ -207,10 +207,10 @@ async fn security_headers_and_host_guard(
 ) -> Response {
     let expected_port = state.port;
     let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return (StatusCode::BAD_REQUEST, "En-tête Host requis").into_response();
+        return (StatusCode::BAD_REQUEST, crate::i18n::pick("En-tête Host requis", "Host header required")).into_response();
     };
     if !is_valid_host_header(host_val, expected_port) {
-        return (StatusCode::FORBIDDEN, "Host non autorisé").into_response();
+        return (StatusCode::FORBIDDEN, crate::i18n::pick("Host non autorisé", "Host not allowed")).into_response();
     }
 
     let mut resp = next.run(req).await;
@@ -240,12 +240,12 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
 
 fn require_session(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     let Some(token) = extract_bearer_token(headers) else {
-        return Err((StatusCode::UNAUTHORIZED, "Authentification requise").into_response());
+        return Err((StatusCode::UNAUTHORIZED, crate::i18n::pick("Authentification requise", "Authentication required")).into_response());
     };
     if state.tokens.verify_session_token(token) {
         Ok(())
     } else {
-        Err((StatusCode::UNAUTHORIZED, "Session expirée ou invalide").into_response())
+        Err((StatusCode::UNAUTHORIZED, crate::i18n::pick("Session expirée ou invalide", "Session expired or invalid")).into_response())
     }
 }
 
@@ -297,14 +297,23 @@ async fn auth_handler(
     if state.rate_limiter.is_locked(ip) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            "Trop de tentatives PIN. Réessaie dans quelques instants.",
+            crate::i18n::pick(
+                "Trop de tentatives PIN. Réessaie dans quelques instants.",
+                "Too many PIN attempts. Please try again shortly.",
+            ),
         )
             .into_response();
     }
 
     let _argon_permit = match state.auth_semaphore.clone().acquire_owned().await {
         Ok(p) => p,
-        Err(_) => return (StatusCode::SERVICE_UNAVAILABLE, "Serveur occupé").into_response(),
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::i18n::pick("Serveur occupé", "Server busy"),
+            )
+                .into_response()
+        }
     };
     let pin_hash = state.config.read().await.pin_hash.clone();
     let candidate = req.pin.trim().to_string();
@@ -318,7 +327,11 @@ async fn auth_handler(
 
     if !verified {
         state.rate_limiter.record_failure(ip);
-        return (StatusCode::UNAUTHORIZED, "Code PIN incorrect").into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            crate::i18n::pick("Code PIN incorrect", "Incorrect PIN"),
+        )
+            .into_response();
     }
 
     state.rate_limiter.record_success(ip);
@@ -533,12 +546,16 @@ async fn stream_handler(
         .unwrap_or(false);
 
     if !authed_header && !authed_stream_token {
-        return (StatusCode::UNAUTHORIZED, "Jeton de lecture requis ou expiré").into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            crate::i18n::pick("Jeton de lecture requis ou expiré", "Stream token required or expired"),
+        )
+            .into_response();
     }
 
     let item_opt = state.catalog.read().await.iter().find(|i| i.id == id).cloned();
     let Some(item) = item_opt else {
-        return (StatusCode::NOT_FOUND, "Média introuvable").into_response();
+        return (StatusCode::NOT_FOUND, crate::i18n::pick("Média introuvable", "Media not found")).into_response();
     };
 
     let stream_permit = match state.stream_semaphore.clone().try_acquire_owned() {
@@ -546,7 +563,10 @@ async fn stream_handler(
         Err(_) => {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
-                "Trop de flux vidéo simultanés sur Zakiev Bridge",
+                crate::i18n::pick(
+                    "Trop de flux vidéo simultanés sur Zakiev Bridge",
+                    "Too many concurrent video streams on Zakiev Bridge",
+                ),
             )
                 .into_response();
         }
@@ -562,10 +582,16 @@ async fn stream_handler(
     .await
     .unwrap_or(false);
     if !safe_check {
-        let drive = item.drive_label.unwrap_or_else(|| "Disque externe".to_string());
+        let drive = item
+            .drive_label
+            .unwrap_or_else(|| crate::i18n::pick("Disque externe", "External drive").to_string());
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("Fichier hors ligne ({drive} débranché sur le PC)"),
+            if crate::i18n::is_fr() {
+                format!("Fichier hors ligne ({drive} débranché sur le PC)")
+            } else {
+                format!("File offline ({drive} disconnected on PC)")
+            },
         )
             .into_response();
     }
@@ -573,12 +599,19 @@ async fn stream_handler(
     let mut file = match File::open(&item.file_path).await {
         Ok(f) => f,
         Err(_) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, "Fichier inaccessible sur le PC")
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::i18n::pick("Fichier inaccessible sur le PC", "File inaccessible on PC"),
+            )
                 .into_response();
         }
     };
     let Ok(meta) = file.metadata().await else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Erreur métadonnées fichier").into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::i18n::pick("Erreur métadonnées fichier", "File metadata error"),
+        )
+            .into_response();
     };
     let file_size = meta.len();
     let content_type = mime_for_video_ext(&item.extension);

@@ -21,6 +21,7 @@ import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.data.DiscoveredSubtitle
 import fr.zakiev.player.util.NetBounds
 import fr.zakiev.player.util.VideoZoomMath
+import fr.zakiev.player.R
 import fr.zakiev.player.data.FolderPlaylistResolver
 import fr.zakiev.player.data.PlaybackHistoryStore
 import fr.zakiev.player.data.PlayerPreferencesStore
@@ -37,6 +38,8 @@ import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.service.PlaybackService
 import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AudioTrackCandidate
+import fr.zakiev.player.util.AudioTrackSelector
 import fr.zakiev.player.util.UriMetaResolver
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -113,7 +116,12 @@ class ZakievPlayerController(
     private var pendingSavedSubtitleTrackId: Int? = null
     private var pendingSavedSubtitleDelayMs: Long = 0L
     private var hasAppliedInitialRestore: Boolean = false
+    private var hasAppliedPreferredAudio: Boolean = false
     private var hasAutoSelectedSiblingSub: Boolean = false
+    private var needsVideoSurfaceRefreshOnReattach: Boolean = false
+    private var pendingPostReattachFrameRefresh: Boolean = false
+    private var sawVoutLossDuringPlayback: Boolean = false
+    private var lastKnownVideoTrackId: Int? = null
     private var discoveredSiblingSubtitles: List<DiscoveredSubtitle> = emptyList()
     private val externalSubtitleNames = mutableSetOf<String>()
 
@@ -200,6 +208,47 @@ class ZakievPlayerController(
         }
     }
 
+    private val postReattachFrameRefreshRunnable = Runnable {
+        if (!pendingPostReattachFrameRefresh) return@Runnable
+        pendingPostReattachFrameRefresh = false
+        if (!isLayoutAttachedToPlayer || attachedLayout == null || isInPipMode) return@Runnable
+        val player = mediaPlayer ?: return@Runnable
+        val snap = _state.value
+        if (!snap.hasMedia || snap.isEnded) return@Runnable
+
+        // If LibVLC disabled the video track when the surface detached, restore it cleanly
+        if (player.videoTrack == -1) {
+            val tracks = player.videoTracks?.toList().orEmpty()
+            val targetVt = lastKnownVideoTrackId?.takeIf { id -> tracks.any { it.id == id } }
+                ?: tracks.firstOrNull { it.id != -1 }?.id
+            if (targetVt != null) {
+                runCatching { player.videoTrack = targetVt }
+            }
+        }
+
+        runCatching { player.updateVideoSurfaces() }
+
+        // Trigger a single fast keyframe flush at the current playback position so MediaCodec
+        // immediately renders the 4K/HEVC frame instead of staying black until the next IDR keyframe.
+        val currentPos = player.time.takeIf { it > 0L } ?: _progress.value.positionMs
+        if (currentPos > 0L) {
+            lastSeekElapsedMs = SystemClock.elapsedRealtime()
+            runCatching { player.setTime(currentPos, true) }
+                .onFailure { runCatching { player.time = currentPos } }
+        }
+
+        if (_zoomFactor.value > 1.001f) {
+            mainHandler.removeCallbacks(reapplyZoomRunnable)
+            mainHandler.post(reapplyZoomRunnable)
+        }
+    }
+
+    private fun schedulePostReattachFrameRefresh(delayMs: Long) {
+        pendingPostReattachFrameRefresh = true
+        mainHandler.removeCallbacks(postReattachFrameRefreshRunnable)
+        mainHandler.postDelayed(postReattachFrameRefreshRunnable, delayMs)
+    }
+
     private val layoutBoundsChangeListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
             if (!isInPipMode && _zoomFactor.value > 1.001f) {
@@ -270,8 +319,8 @@ class ZakievPlayerController(
     ) {
         runOnMain {
             if (!item.isAvailable) {
-                val label = item.driveLabel ?: "disque externe"
-                showBanner("Fichier hors ligne ($label débranché sur le PC)")
+                val label = item.driveLabel ?: appContext.getString(R.string.external_drive_fallback)
+                showBanner(appContext.getString(R.string.banner_file_offline_pc, label))
                 return@runOnMain
             }
 
@@ -316,7 +365,7 @@ class ZakievPlayerController(
                             it.copy(
                                 isBuffering = false,
                                 errorMessage = TvBranding.sanitizeText(
-                                    "Authentification Zakiev Bridge requise ou expirée.",
+                                    appContext.getString(R.string.err_bridge_auth_expired),
                                     isTvDevice,
                                 ),
                             )
@@ -470,7 +519,13 @@ class ZakievPlayerController(
         pendingSavedSubtitleTrackId = savedRecord?.subtitleTrackId
         pendingSavedSubtitleDelayMs = savedRecord?.subtitleDelayMs ?: 0L
         hasAppliedInitialRestore = false
+        hasAppliedPreferredAudio = false
         hasAutoSelectedSiblingSub = false
+        needsVideoSurfaceRefreshOnReattach = false
+        pendingPostReattachFrameRefresh = false
+        sawVoutLossDuringPlayback = false
+        lastKnownVideoTrackId = null
+        mainHandler.removeCallbacks(postReattachFrameRefreshRunnable)
         externalSubtitleNames.clear()
         normalSpeed = 1.0f
 
@@ -482,7 +537,7 @@ class ZakievPlayerController(
             _state.update {
                 it.copy(
                     hasMedia = false,
-                    errorMessage = "Impossible d'ouvrir ce fichier vidéo.",
+                    errorMessage = appContext.getString(R.string.err_cannot_open_video),
                 )
             }
             return
@@ -561,9 +616,9 @@ class ZakievPlayerController(
         if (discoveredSiblingSubtitles.isNotEmpty()) {
             val count = discoveredSiblingSubtitles.size
             val label = if (count == 1) {
-                "Sous-titres détectés : ${discoveredSiblingSubtitles.first().displayName}"
+                appContext.getString(R.string.banner_sub_detected_one, discoveredSiblingSubtitles.first().displayName)
             } else {
-                "$count fichiers de sous-titres détectés"
+                appContext.getString(R.string.banner_sub_detected_many, count)
             }
             showBanner(label)
         }
@@ -660,8 +715,8 @@ class ZakievPlayerController(
             val list = _state.value.playlist
             val item: PlaylistItem = list.getOrNull(index) ?: return@runOnMain
             if (!item.isAvailable) {
-                val label = item.driveLabel ?: "disque externe"
-                showBanner("Hors ligne ($label débranché sur le PC)")
+                val label = item.driveLabel ?: appContext.getString(R.string.external_drive_fallback)
+                showBanner(appContext.getString(R.string.banner_offline_pc, label))
                 return@runOnMain
             }
             if (index == _state.value.currentPlaylistIndex && !_state.value.isEnded) {
@@ -671,7 +726,7 @@ class ZakievPlayerController(
             if (!remoteId.isNullOrBlank()) {
                 val baseUrl = remoteServerClient.config.value.baseUrl
                 if (baseUrl.isBlank()) {
-                    showBanner(TvBranding.sanitizeText("Zakiev Bridge non connecté", isTvDevice))
+                    showBanner(TvBranding.sanitizeText(appContext.getString(R.string.banner_bridge_not_connected), isTvDevice))
                     return@runOnMain
                 }
                 mediaGeneration += 1L
@@ -687,7 +742,7 @@ class ZakievPlayerController(
                                 it.copy(
                                     isBuffering = false,
                                     errorMessage = TvBranding.sanitizeText(
-                                        "Session Zakiev Bridge expirée.",
+                                        appContext.getString(R.string.err_bridge_session_expired),
                                         isTvDevice,
                                     ),
                                 )
@@ -797,6 +852,10 @@ class ZakievPlayerController(
                 isLayoutAttachedToPlayer = true
             }
             updateVideoDimensions()
+            if (needsVideoSurfaceRefreshOnReattach && _state.value.hasMedia && !_state.value.isEnded) {
+                needsVideoSurfaceRefreshOnReattach = false
+                schedulePostReattachFrameRefresh(220L)
+            }
             if (!isInPipMode && _zoomFactor.value > 1.001f) {
                 mainHandler.removeCallbacks(reapplyZoomRunnable)
                 mainHandler.post(reapplyZoomRunnable)
@@ -808,8 +867,14 @@ class ZakievPlayerController(
         runOnMain {
             if (attachedLayout !== layout) return@runOnMain
             mainHandler.removeCallbacks(reapplyZoomRunnable)
+            mainHandler.removeCallbacks(postReattachFrameRefreshRunnable)
+            pendingPostReattachFrameRefresh = false
             layout.removeOnLayoutChangeListener(layoutBoundsChangeListener)
             attachedLayout = null
+            if (_state.value.hasMedia && !_state.value.isEnded) {
+                needsVideoSurfaceRefreshOnReattach = true
+                mediaPlayer?.videoTrack?.takeIf { it != -1 }?.let { lastKnownVideoTrackId = it }
+            }
             if (isLayoutAttachedToPlayer) {
                 runCatching { mediaPlayer?.detachViews() }
                 isLayoutAttachedToPlayer = false
@@ -931,6 +996,7 @@ class ZakievPlayerController(
     fun selectAudioTrack(trackId: Int) {
         runOnMain {
             val player = mediaPlayer ?: return@runOnMain
+            hasAppliedPreferredAudio = true
             player.audioTrack = trackId
             refreshTracks()
             if (currentMediaKey.isNotBlank()) {
@@ -959,16 +1025,16 @@ class ZakievPlayerController(
             val currentState = _state.value
             val tracks = currentState.subtitleTracks.filter { it.id != -1 }
             if (tracks.isEmpty()) {
-                showBanner("Aucun sous-titre disponible")
+                showBanner(appContext.getString(R.string.banner_no_subtitles))
                 return@runOnMain
             }
             if (currentState.activeSubtitleTrackId != -1) {
                 selectSubtitleTrack(-1)
-                showBanner("Sous-titres désactivés")
+                showBanner(appContext.getString(R.string.banner_subtitles_disabled))
             } else {
                 val target = tracks.first()
                 selectSubtitleTrack(target.id)
-                showBanner("Sous-titres : ${target.name}")
+                showBanner(appContext.getString(R.string.banner_subtitles_selected, target.name))
             }
         }
     }
@@ -995,7 +1061,7 @@ class ZakievPlayerController(
             val cached = SubtitleFinder.copySubtitleUriToCache(appContext, uri)
             runOnMain {
                 if (cached == null) {
-                    showBanner("Impossible de charger le fichier de sous-titres")
+                    showBanner(appContext.getString(R.string.banner_sub_load_failed))
                     return@runOnMain
                 }
                 externalSubtitleNames += cached.name
@@ -1005,11 +1071,11 @@ class ZakievPlayerController(
                     true,
                 ) ?: false
                 if (added) {
-                    showBanner("Sous-titres chargés : ${cached.name}")
+                    showBanner(appContext.getString(R.string.banner_sub_loaded, cached.name))
                     mainHandler.removeCallbacks(refreshTracksRunnable)
                     mainHandler.postDelayed(refreshTracksRunnable, 250L)
                 } else {
-                    showBanner("Format de sous-titres non pris en charge")
+                    showBanner(appContext.getString(R.string.banner_sub_unsupported))
                 }
             }
         }
@@ -1022,7 +1088,7 @@ class ZakievPlayerController(
             mediaPlayer?.videoScale = mode.toVlcScaleType()
             _state.update { it.copy(scaleMode = mode, manualZoomFactor = VideoZoomMath.MIN_MANUAL_ZOOM) }
             if (showFeedback) {
-                showBanner("Format : ${mode.label}")
+                showBanner(appContext.getString(R.string.banner_scale_mode, appContext.getString(mode.labelRes)))
             }
         }
     }
@@ -1041,8 +1107,8 @@ class ZakievPlayerController(
             }
             if (showFeedback) {
                 showBanner(
-                    if (enabled) "Zoom manuel activé (pince avec 2 doigts)"
-                    else "Zoom auto activé (adapte aux 4 bords)"
+                    if (enabled) appContext.getString(R.string.banner_manual_zoom_on)
+                    else appContext.getString(R.string.banner_manual_zoom_off)
                 )
             }
         }
@@ -1123,7 +1189,7 @@ class ZakievPlayerController(
     fun resetManualZoom(showFeedback: Boolean = true) {
         setScaleMode(VideoScaleMode.FIT, showFeedback = false)
         if (showFeedback) {
-            showBanner("Zoom réinitialisé (100%)")
+            showBanner(appContext.getString(R.string.banner_zoom_reset))
         }
     }
 
@@ -1249,6 +1315,10 @@ class ZakievPlayerController(
             }
             attachedLayout = null
             isInPipMode = false
+            needsVideoSurfaceRefreshOnReattach = false
+            pendingPostReattachFrameRefresh = false
+            sawVoutLossDuringPlayback = false
+            lastKnownVideoTrackId = null
 
             // Release native LibVLC & MediaPlayer memory/threads completely when closed
             runCatching {
@@ -1350,7 +1420,7 @@ class ZakievPlayerController(
                     it.copy(
                         isPlaying = false,
                         isBuffering = false,
-                        errorMessage = "Erreur de lecture sur ce fichier vidéo.",
+                        errorMessage = appContext.getString(R.string.err_playback_failed),
                     )
                 }
             }
@@ -1382,8 +1452,20 @@ class ZakievPlayerController(
             }
             MediaPlayer.Event.ESAdded,
             MediaPlayer.Event.ESDeleted,
-            MediaPlayer.Event.ESSelected,
+            MediaPlayer.Event.ESSelected -> {
+                scheduleCoalescedTrackUpdate()
+            }
             MediaPlayer.Event.Vout -> {
+                if (hasAppliedInitialRestore && _state.value.hasMedia && !_state.value.isEnded) {
+                    if (event.voutCount == 0) {
+                        sawVoutLossDuringPlayback = true
+                    } else if (event.voutCount > 0) {
+                        if (pendingPostReattachFrameRefresh || sawVoutLossDuringPlayback) {
+                            sawVoutLossDuringPlayback = false
+                            schedulePostReattachFrameRefresh(80L)
+                        }
+                    }
+                }
                 scheduleCoalescedTrackUpdate()
             }
         }
@@ -1424,10 +1506,25 @@ class ZakievPlayerController(
 
     private fun restoreSavedTracksIfPresent() {
         val player = mediaPlayer ?: return
-        val audioTracks = player.audioTracks?.toList().orEmpty()
+        val audioTracks = player.audioTracks?.filter { it.id != -1 }.orEmpty()
         val savedAudio = pendingSavedAudioTrackId
         if (savedAudio != null && audioTracks.any { it.id == savedAudio }) {
             player.audioTrack = savedAudio
+            hasAppliedPreferredAudio = true
+        } else if (!hasAppliedPreferredAudio && audioTracks.size > 1) {
+            val pref = playerPreferencesStore.preferences.value.preferredAudioLanguage
+            val candidates = audioTracks.map { desc ->
+                AudioTrackCandidate(
+                    id = desc.id,
+                    name = desc.name.orEmpty(),
+                    isDefault = desc.id == player.audioTrack,
+                )
+            }
+            val chosen = AudioTrackSelector.selectPreferredTrackId(candidates, pref)
+            if (chosen != null && chosen != player.audioTrack) {
+                runCatching { player.audioTrack = chosen }
+            }
+            hasAppliedPreferredAudio = true
         }
 
         val spuTracks = player.spuTracks?.toList().orEmpty()
@@ -1451,33 +1548,51 @@ class ZakievPlayerController(
 
     private fun refreshTracks() {
         val player = mediaPlayer ?: return
-        val activeAudio = player.audioTrack
+        var activeAudio = player.audioTrack
         val activeSpu = player.spuTrack
 
-        val audioList = player.audioTracks
-            ?.filter { it.id != -1 }
-            ?.mapIndexed { idx, desc ->
-                val cleanName = desc.name?.takeIf { it.isNotBlank() } ?: "Piste audio ${idx + 1}"
+        val rawAudioTracks = player.audioTracks?.filter { it.id != -1 }.orEmpty()
+        if (!hasAppliedPreferredAudio && pendingSavedAudioTrackId == null && rawAudioTracks.size > 1) {
+            val pref = playerPreferencesStore.preferences.value.preferredAudioLanguage
+            val candidates = rawAudioTracks.map { desc ->
+                AudioTrackCandidate(
+                    id = desc.id,
+                    name = desc.name.orEmpty(),
+                    isDefault = desc.id == activeAudio,
+                )
+            }
+            val chosen = AudioTrackSelector.selectPreferredTrackId(candidates, pref)
+            hasAppliedPreferredAudio = true
+            if (chosen != null && chosen != activeAudio) {
+                runCatching {
+                    player.audioTrack = chosen
+                    activeAudio = chosen
+                }
+            }
+        }
+
+        val audioList = rawAudioTracks
+            .mapIndexed { idx, desc ->
+                val cleanName = desc.name?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.track_audio_numbered, idx + 1)
                 TrackOption(
                     id = desc.id,
                     name = cleanName,
                     isSelected = desc.id == activeAudio,
                 )
             }
-            .orEmpty()
 
         val subtitleList = buildList {
             add(
                 TrackOption(
                     id = -1,
-                    name = "Désactivé",
+                    name = appContext.getString(R.string.track_disabled),
                     isSelected = activeSpu == -1,
                 )
             )
             player.spuTracks
                 ?.filter { it.id != -1 }
                 ?.forEachIndexed { idx, desc ->
-                    val rawName = desc.name?.takeIf { it.isNotBlank() } ?: "Sous-titres ${idx + 1}"
+                    val rawName = desc.name?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.track_subtitle_numbered, idx + 1)
                     val isExt = externalSubtitleNames.any { extName ->
                         rawName.contains(extName, ignoreCase = true) ||
                             rawName.contains("Track", ignoreCase = true) && discoveredSiblingSubtitles.isNotEmpty()

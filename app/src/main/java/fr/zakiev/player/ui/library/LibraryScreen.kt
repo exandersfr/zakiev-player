@@ -84,11 +84,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.zakiev.player.R
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
@@ -108,6 +110,7 @@ import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.TimeFormatter
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -165,7 +168,7 @@ fun LibraryScreen(
     onDiscoverServers: () -> Unit,
     onConnectServer: (url: String, pin: String, onSuccess: () -> Unit) -> Unit,
     onDisconnectServer: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean, preferredAudioLanguage: AudioLanguagePreference) -> Unit,
     onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
@@ -220,7 +223,7 @@ fun LibraryScreen(
                     },
                     text = {
                         Text(
-                            text = "Ouvrir",
+                            text = stringResource(R.string.lib_open_fab),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -375,11 +378,12 @@ fun LibraryScreen(
             cachedTmdbCount = uiState.metadataMap.size,
             durationFilter = uiState.durationFilter,
             manualZoomEnabled = uiState.manualZoomEnabled,
+            preferredAudioLanguage = uiState.preferredAudioLanguage,
             totalLocalVideos = uiState.videos.size,
             hiddenByDurationCount = uiState.hiddenByDurationCount,
             onDismiss = { showSettingsDialog = false },
-            onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom ->
-                onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom)
+            onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang ->
+                onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang)
                 showSettingsDialog = false
             },
             onClearTmdbCache = {
@@ -466,7 +470,7 @@ private fun SourceSwitchRow(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isTv) "Appareil / USB" else "Téléphone",
+                        text = stringResource(if (isTv) R.string.source_device_tv else R.string.source_phone),
                         color = if (localSelected) Color.White else ZakievColors.TextSecondary,
                         fontSize = if (isTv) 14.sp else 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -516,9 +520,12 @@ private fun SourceSwitchRow(
                     Text(
                         text = when {
                             serverConnected && remoteCount > 0 ->
-                                if (isTv) "Serveur PC ($remoteCount)" else "PC Bridge ($remoteCount)"
+                                stringResource(
+                                    if (isTv) R.string.source_server_tv_count else R.string.source_bridge_count,
+                                    remoteCount,
+                                )
                             displayServerLabel.isNotBlank() -> displayServerLabel
-                            else -> if (isTv) "Serveur PC" else "PC (Bridge)"
+                            else -> stringResource(if (isTv) R.string.bridge_title_tv else R.string.source_pc_bridge)
                         },
                         color = if (serverSelected) Color.White else ZakievColors.TextSecondary,
                         fontSize = if (isTv) 14.sp else 13.sp,
@@ -587,17 +594,13 @@ private fun RemoteServerLibraryContent(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isTv) "Connecter le serveur PC" else "Connecte ton PC avec Zakiev Bridge",
+                                text = stringResource(if (isTv) R.string.bridge_onboard_title_tv else R.string.bridge_onboard_title_phone),
                                 color = Color.White,
                                 fontSize = if (isTv) 18.sp else 16.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = if (isTv) {
-                                    "Regarde tes films et séries PC sur la TV via le réseau local, sans rien copier."
-                                } else {
-                                    "Regarde tes films et séries PC sur ton téléphone en Wi-Fi, sans rien copier."
-                                },
+                                text = stringResource(if (isTv) R.string.bridge_onboard_sub_tv else R.string.bridge_onboard_sub_phone),
                                 color = ZakievColors.TextSecondary,
                                 fontSize = if (isTv) 13.sp else 12.sp,
                             )
@@ -608,32 +611,20 @@ private fun RemoteServerLibraryContent(
 
                     BridgeOnboardingStep(
                         step = "1",
-                        title = if (isTv) "Lance le serveur média sur le PC" else "Télécharge Zakiev Bridge sur ton PC Windows",
-                        subtitle = if (isTv) {
-                            "Assure-toi que le PC Windows et la TV sont connectés sur le même réseau local (Wi-Fi ou câble Ethernet)."
-                        } else {
-                            "Le logiciel compagnon gratuit s'appelle Zakiev Bridge (disponible sur zakiev.fr)."
-                        },
+                        title = stringResource(if (isTv) R.string.bridge_step1_title_tv else R.string.bridge_step1_title_phone),
+                        subtitle = stringResource(if (isTv) R.string.bridge_step1_sub_tv else R.string.bridge_step1_sub_phone),
                     )
                     Spacer(Modifier.height(10.dp))
                     BridgeOnboardingStep(
                         step = "2",
-                        title = "Glisse-dépose tes films ou dossiers",
-                        subtitle = if (isTv) {
-                            "Aucune copie sur le disque : les films et séries partagés sur le PC apparaissent automatiquement avec leurs affiches."
-                        } else {
-                            "Aucune copie sur ton disque : Zakiev Bridge relie tes fichiers et récupère automatiquement les infos TMDB."
-                        },
+                        title = stringResource(R.string.bridge_step2_title),
+                        subtitle = stringResource(if (isTv) R.string.bridge_step2_sub_tv else R.string.bridge_step2_sub_phone),
                     )
                     Spacer(Modifier.height(10.dp))
                     BridgeOnboardingStep(
                         step = "3",
-                        title = if (isTv) "Connecte la TV avec le code PIN" else "Connecte ton téléphone avec le code PIN",
-                        subtitle = if (isTv) {
-                            "Sur le même réseau local, ZK Player détecte automatiquement le PC et demande le code PIN affiché sur l'écran du PC."
-                        } else {
-                            "Sur le même Wi-Fi, Zakiev Player détecte ton PC et demande le code PIN affiché sur Zakiev Bridge."
-                        },
+                        title = stringResource(if (isTv) R.string.bridge_step3_title_tv else R.string.bridge_step3_title_phone),
+                        subtitle = stringResource(if (isTv) R.string.bridge_step3_sub_tv else R.string.bridge_step3_sub_phone),
                     )
 
                     Spacer(Modifier.height(18.dp))
@@ -654,10 +645,10 @@ private fun RemoteServerLibraryContent(
                         Spacer(Modifier.width(8.dp))
                         val foundCount = uiState.discoveredServers.size
                         Text(
-                            text = if (foundCount > 0) {
-                                "Connecter mon PC ($foundCount détecté${if (foundCount > 1) "s" else ""})"
-                            } else {
-                                "Connecter mon PC"
+                            text = when {
+                                foundCount == 1 -> stringResource(R.string.bridge_connect_my_pc_detected_one, foundCount)
+                                foundCount > 1 -> stringResource(R.string.bridge_connect_my_pc_detected_many, foundCount)
+                                else -> stringResource(R.string.bridge_connect_my_pc)
                             },
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -675,7 +666,7 @@ private fun RemoteServerLibraryContent(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Télécharger Zakiev Bridge", color = ZakievColors.TextPrimary)
+                            Text(stringResource(R.string.bridge_download_btn), color = ZakievColors.TextPrimary)
                         }
                     }
                 }
@@ -754,9 +745,9 @@ private fun RemoteServerLibraryContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val statusDetail = when {
-                    uiState.isLoadingServer -> "Synchronisation..."
+                    uiState.isLoadingServer -> stringResource(R.string.remote_syncing)
                     uiState.serverError != null -> TvBranding.sanitizeText(uiState.serverError, isTv)
-                    else -> "${uiState.remoteOnlineCount} en ligne • ${uiState.remoteOfflineCount} hors ligne"
+                    else -> stringResource(R.string.remote_status_counts, uiState.remoteOnlineCount, uiState.remoteOfflineCount)
                 }
                 Text(
                     text = statusDetail,
@@ -766,7 +757,7 @@ private fun RemoteServerLibraryContent(
                 )
             }
             Text(
-                text = "Configurer",
+                text = stringResource(R.string.action_configure),
                 color = ZakievColors.Accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -785,28 +776,28 @@ private fun RemoteServerLibraryContent(
                         onSetFilter(RemoteFilter.ALL)
                         onSelectFolder(null)
                     },
-                    label = { Text("Tout (${uiState.allGroupedRemoteEntries.size})") },
+                    label = { Text(stringResource(R.string.filter_all_count, uiState.allGroupedRemoteEntries.size)) },
                 )
             }
             item("rf_movies") {
                 TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.MOVIES,
                     onClick = { onSetFilter(RemoteFilter.MOVIES) },
-                    label = { Text("Films") },
+                    label = { Text(stringResource(R.string.filter_movies)) },
                 )
             }
             item("rf_series") {
                 TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.SERIES,
                     onClick = { onSetFilter(RemoteFilter.SERIES) },
-                    label = { Text("Séries") },
+                    label = { Text(stringResource(R.string.filter_series)) },
                 )
             }
             item("rf_online") {
                 TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.ONLINE,
                     onClick = { onSetFilter(RemoteFilter.ONLINE) },
-                    label = { Text("En ligne (${uiState.remoteOnlineCount})") },
+                    label = { Text(stringResource(R.string.filter_online_count, uiState.remoteOnlineCount)) },
                 )
             }
             if (uiState.remoteOfflineCount > 0) {
@@ -814,7 +805,7 @@ private fun RemoteServerLibraryContent(
                     TvFilterChip(
                         selected = uiState.remoteFilter == RemoteFilter.OFFLINE,
                         onClick = { onSetFilter(RemoteFilter.OFFLINE) },
-                        label = { Text("Hors ligne (${uiState.remoteOfflineCount})") },
+                        label = { Text(stringResource(R.string.filter_offline_count, uiState.remoteOfflineCount)) },
                     )
                 }
             }
@@ -855,22 +846,20 @@ private fun RemoteServerLibraryContent(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = when {
-                            uiState.serverError != null -> if (isTv) "Serveur PC hors ligne" else "Zakiev Bridge hors ligne"
-                            isTv -> "Aucune vidéo disponible sur le serveur PC"
-                            else -> "Aucune vidéo dans Zakiev Bridge"
-                        },
+                        text = stringResource(
+                            when {
+                                uiState.serverError != null -> if (isTv) R.string.remote_offline_tv else R.string.remote_offline_phone
+                                isTv -> R.string.remote_empty_tv
+                                else -> R.string.remote_empty_phone
+                            }
+                        ),
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = uiState.serverError?.let { TvBranding.sanitizeText(it, isTv) }
-                            ?: if (isTv) {
-                                "Ajoute des films ou séries sur le PC puis actualise."
-                            } else {
-                                "Glisse-dépose tes films ou dossiers dans Zakiev Bridge sur ton PC."
-                            },
+                            ?: stringResource(if (isTv) R.string.remote_empty_hint_tv else R.string.remote_empty_hint_phone),
                         color = ZakievColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -880,10 +869,10 @@ private fun RemoteServerLibraryContent(
                             onClick = onRefreshServer,
                             colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
                         ) {
-                            Text("Réessayer")
+                            Text(stringResource(R.string.action_retry))
                         }
                         OutlinedButton(onClick = onOpenServerSettings) {
-                            Text("Configurer", color = Color.White)
+                            Text(stringResource(R.string.action_configure), color = Color.White)
                         }
                     }
                     Spacer(Modifier.height(18.dp))
@@ -924,9 +913,13 @@ private fun RemoteServerLibraryContent(
                                 } else {
                                     "S${entry.seasons.first().seasonNumber}"
                                 }
+                                val seasonsText = stringResource(
+                                    if (sCount > 1) R.string.season_count_many else R.string.season_count_one,
+                                    sCount,
+                                )
                                 val subline = buildList {
                                     entry.year?.let { add(it) }
-                                    add("$sCount saison${if (sCount > 1) "s" else ""}")
+                                    add(seasonsText)
                                 }.joinToString(" • ")
 
                                 MosaicPosterCard(
@@ -935,7 +928,7 @@ private fun RemoteServerLibraryContent(
                                     topLeftBadge = seasonBadge,
                                     topLeftIsSeries = true,
                                     topLeftIsOffline = entry.onlineCount == 0,
-                                    ratingText = entry.rating?.let { String.format(Locale.FRANCE, "%.1f", it) },
+                                    ratingText = entry.rating?.let { MediaMetadata.formatRating(it) },
                                     watchPositionMs = 0L,
                                     watchDurationMs = 0L,
                                     dimCard = entry.onlineCount == 0,
@@ -962,7 +955,7 @@ private fun RemoteServerLibraryContent(
                                 MosaicPosterCard(
                                     title = meta?.title?.ifBlank { item.title } ?: item.title,
                                     subtitle = subline,
-                                    topLeftBadge = if (!item.isAvailable) "Hors ligne" else item.extension,
+                                    topLeftBadge = if (!item.isAvailable) stringResource(R.string.badge_offline) else item.extension,
                                     topLeftIsSeries = false,
                                     topLeftIsOffline = !item.isAvailable,
                                     ratingText = meta?.formattedRating,
@@ -1020,7 +1013,7 @@ private fun RemoteSeriesSeasonsView(
                 overview = series.overview,
                 seasonCount = series.seasons.size,
                 episodeCount = series.episodeCount,
-                backLabel = "Bibliothèque PC",
+                backLabel = stringResource(R.string.lib_pc_library),
                 onBack = onBackToLibrary,
                 onRefreshTmdb = null,
                 posterContent = {
@@ -1035,7 +1028,7 @@ private fun RemoteSeriesSeasonsView(
 
         item(key = "rseasons_label", span = { GridItemSpan(maxLineSpan) }) {
             Text(
-                text = "Saisons",
+                text = stringResource(R.string.lib_seasons_heading),
                 color = ZakievColors.TextPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 4.dp),
@@ -1047,9 +1040,9 @@ private fun RemoteSeriesSeasonsView(
                 ?: series.backdropUrl
                 ?: series.posterUrl
             val statusText = if (season.onlineCount == 0) {
-                "Hors ligne"
+                stringResource(R.string.badge_offline)
             } else if (season.onlineCount < season.episodes.size) {
-                "${season.onlineCount}/${season.episodes.size} en ligne"
+                stringResource(R.string.season_online_ratio, season.onlineCount, season.episodes.size)
             } else {
                 null
             }
@@ -1248,7 +1241,7 @@ private fun LocalLibraryContent(
                         CircularProgressIndicator(color = ZakievColors.Accent)
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "Analyse des vidéos locales...",
+                            text = stringResource(R.string.lib_scanning_local),
                             color = ZakievColors.TextSecondary,
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -1312,12 +1305,14 @@ private fun LocalLibraryContent(
                             val title = uiState.selectedFolderPath?.let { path ->
                                 uiState.visibleFolders.firstOrNull { it.path == path }?.name
                                     ?: uiState.folders.firstOrNull { it.path == path }?.name
-                                    ?: "Dossier"
-                            } ?: when (uiState.localFilter) {
-                                LocalFilter.MOVIES -> "Films"
-                                LocalFilter.SERIES -> "Séries"
-                                LocalFilter.ALL -> "Bibliothèque"
-                            }
+                                    ?: stringResource(R.string.lib_folder_fallback)
+                            } ?: stringResource(
+                                when (uiState.localFilter) {
+                                    LocalFilter.MOVIES -> R.string.filter_movies
+                                    LocalFilter.SERIES -> R.string.filter_series
+                                    LocalFilter.ALL -> R.string.lib_library_heading
+                                }
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1336,7 +1331,7 @@ private fun LocalLibraryContent(
                                 ) {
                                     if (uiState.hiddenByDurationCount > 0) {
                                         Text(
-                                            text = "${uiState.hiddenByDurationCount} masquées",
+                                            text = stringResource(R.string.lib_hidden_count, uiState.hiddenByDurationCount),
                                             color = ZakievColors.Accent,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1347,7 +1342,10 @@ private fun LocalLibraryContent(
                                         )
                                     }
                                     Text(
-                                        text = "${entries.size} titre${if (entries.size > 1) "s" else ""}",
+                                        text = stringResource(
+                                            if (entries.size > 1) R.string.lib_title_count_many else R.string.lib_title_count_one,
+                                            entries.size,
+                                        ),
                                         color = ZakievColors.TextSecondary,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
@@ -1370,9 +1368,13 @@ private fun LocalLibraryContent(
                                     } else {
                                         "S${entry.seasons.first().seasonNumber}"
                                     }
+                                    val seasonsText = stringResource(
+                                        if (sCount > 1) R.string.season_count_many else R.string.season_count_one,
+                                        sCount,
+                                    )
                                     val subline = buildList {
                                         entry.year?.let { add(it) }
-                                        add("$sCount saison${if (sCount > 1) "s" else ""}")
+                                        add(seasonsText)
                                     }.joinToString(" • ")
 
                                     MosaicPosterCard(
@@ -1381,7 +1383,7 @@ private fun LocalLibraryContent(
                                         topLeftBadge = seasonBadge,
                                         topLeftIsSeries = true,
                                         topLeftIsOffline = false,
-                                        ratingText = entry.rating?.let { String.format(Locale.FRANCE, "%.1f", it) },
+                                        ratingText = entry.rating?.let { MediaMetadata.formatRating(it) },
                                         watchPositionMs = 0L,
                                         watchDurationMs = 0L,
                                         dimCard = false,
@@ -1487,7 +1489,7 @@ private fun LocalSeriesSeasonsView(
                 overview = series.overview,
                 seasonCount = series.seasons.size,
                 episodeCount = series.episodeCount,
-                backLabel = "Téléphone",
+                backLabel = stringResource(R.string.source_phone),
                 onBack = onBackToLibrary,
                 onRefreshTmdb = onRefreshSeriesTmdb,
                 posterContent = {
@@ -1507,7 +1509,7 @@ private fun LocalSeriesSeasonsView(
 
         item(key = "lseasons_label", span = { GridItemSpan(maxLineSpan) }) {
             Text(
-                text = "Saisons",
+                text = stringResource(R.string.lib_seasons_heading),
                 color = ZakievColors.TextPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 4.dp),
@@ -1694,7 +1696,7 @@ private fun RemoteContinueWatchingSection(
     val isTv = LocalIsTv.current
     Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
         Text(
-            text = "Reprendre la lecture",
+            text = stringResource(R.string.lib_continue_watching),
             color = ZakievColors.TextPrimary,
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
@@ -1733,7 +1735,7 @@ private fun RemoteContinueWatchingSection(
                                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
                         )
                         val pillText = if (dur > 0L) {
-                            "Reste ${TimeFormatter.formatDuration(remaining)}"
+                            stringResource(R.string.lib_remaining_time, TimeFormatter.formatDuration(remaining))
                         } else {
                             TimeFormatter.formatDuration(pos)
                         }
@@ -1878,7 +1880,7 @@ private fun MosaicPosterCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Info,
-                        contentDescription = "Fiche TMDB",
+                        contentDescription = stringResource(R.string.cd_tmdb_details),
                         tint = Color.White,
                         modifier = Modifier.size(15.dp),
                     )
@@ -1952,7 +1954,7 @@ private fun SeriesOverviewHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Retour",
+                    contentDescription = stringResource(R.string.action_back),
                     tint = Color.White,
                     modifier = Modifier.size(16.dp),
                 )
@@ -1969,7 +1971,7 @@ private fun SeriesOverviewHeader(
                 TvIconButton(onClick = onRefreshTmdb) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Actualiser infos TMDB",
+                        contentDescription = stringResource(R.string.cd_refresh_tmdb_info),
                         tint = ZakievColors.TextSecondary,
                     )
                 }
@@ -2005,11 +2007,16 @@ private fun SeriesOverviewHeader(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(4.dp))
+                        val seasonsText = stringResource(
+                            if (seasonCount > 1) R.string.season_count_many else R.string.season_count_one,
+                            seasonCount,
+                        )
+                        val epShortText = stringResource(R.string.episode_count_short, episodeCount)
                         val metaLine = buildList {
                             year?.let { add(it) }
-                            rating?.takeIf { it > 0.0 }?.let { add("★ ${String.format(Locale.FRANCE, "%.1f", it)}") }
-                            add("$seasonCount saison${if (seasonCount > 1) "s" else ""}")
-                            add("$episodeCount ép.")
+                            rating?.takeIf { it > 0.0 }?.let { add("★ ${MediaMetadata.formatRating(it)}") }
+                            add(seasonsText)
+                            add(epShortText)
                         }.joinToString(" • ")
                         Text(
                             text = metaLine,
@@ -2114,13 +2121,16 @@ private fun SeasonMosaicTile(
         }
         Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
             Text(
-                text = "Saison $seasonNumber",
+                text = stringResource(R.string.season_numbered, seasonNumber),
                 color = ZakievColors.TextPrimary,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "$episodeCount épisode${if (episodeCount > 1) "s" else ""}",
+                text = stringResource(
+                    if (episodeCount > 1) R.string.episode_count_many else R.string.episode_count_one,
+                    episodeCount,
+                ),
                 color = ZakievColors.TextSecondary,
                 fontSize = 11.5.sp,
             )
@@ -2158,7 +2168,7 @@ private fun SeasonDrillHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Retour",
+                    contentDescription = stringResource(R.string.action_back),
                     tint = Color.White,
                     modifier = Modifier.size(16.dp),
                 )
@@ -2174,7 +2184,7 @@ private fun SeasonDrillHeader(
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "S$activeSeasonNumber • $episodeCount ép.",
+                text = stringResource(R.string.season_drill_meta, activeSeasonNumber, episodeCount),
                 color = ZakievColors.TextSecondary,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2254,7 +2264,7 @@ private fun EpisodeMosaicCard(
             )
             if (isOffline) {
                 Text(
-                    text = "Hors ligne",
+                    text = stringResource(R.string.badge_offline),
                     color = Color.White,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -2279,7 +2289,7 @@ private fun EpisodeMosaicCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Info,
-                        contentDescription = "Infos épisode",
+                        contentDescription = stringResource(R.string.cd_episode_info),
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
@@ -2395,7 +2405,7 @@ private fun LibraryTopBar(
                 TvIconButton(onClick = onRefresh) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Actualiser",
+                        contentDescription = stringResource(R.string.cd_refresh),
                         tint = ZakievColors.TextPrimary,
                     )
                 }
@@ -2403,14 +2413,14 @@ private fun LibraryTopBar(
             TvIconButton(onClick = onToggleSearch) {
                 Icon(
                     imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = "Rechercher",
+                    contentDescription = stringResource(R.string.action_search),
                     tint = ZakievColors.TextPrimary,
                 )
             }
             TvIconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
-                    contentDescription = "Paramètres",
+                    contentDescription = stringResource(R.string.settings_title),
                     tint = ZakievColors.TextPrimary,
                 )
             }
@@ -2420,7 +2430,7 @@ private fun LibraryTopBar(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text("Rechercher un film, série, dossier...", color = ZakievColors.TextMuted) },
+                placeholder = { Text(stringResource(R.string.lib_search_placeholder), color = ZakievColors.TextMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -2463,7 +2473,7 @@ private fun TabAndFolderHeader(
                     onSelectFolder(null)
                     onSetLocalFilter(LocalFilter.ALL)
                 },
-                label = { Text("Tout ($totalEntries)") },
+                label = { Text(stringResource(R.string.filter_all_count, totalEntries)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.VideoLibrary,
@@ -2477,21 +2487,21 @@ private fun TabAndFolderHeader(
             TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.MOVIES,
                 onClick = { onSetLocalFilter(LocalFilter.MOVIES) },
-                label = { Text("Films") },
+                label = { Text(stringResource(R.string.filter_movies)) },
             )
         }
         item(key = "tab_series") {
             TvFilterChip(
                 selected = activeTab == LibraryTab.VIDEOS && localFilter == LocalFilter.SERIES,
                 onClick = { onSetLocalFilter(LocalFilter.SERIES) },
-                label = { Text("Séries") },
+                label = { Text(stringResource(R.string.filter_series)) },
             )
         }
         item(key = "tab_folders") {
             TvFilterChip(
                 selected = activeTab == LibraryTab.FOLDERS,
                 onClick = { onSelectTab(LibraryTab.FOLDERS) },
-                label = { Text("Dossiers (${folders.size})") },
+                label = { Text(stringResource(R.string.filter_folders_count, folders.size)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Folder,
@@ -2556,7 +2566,7 @@ private fun ContinueWatchingSection(
 ) {
     Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
         Text(
-            text = "Reprendre la lecture",
+            text = stringResource(R.string.lib_continue_watching),
             color = ZakievColors.TextPrimary,
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
@@ -2634,14 +2644,14 @@ private fun ContinueWatchingCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Retirer",
+                        contentDescription = stringResource(R.string.cd_remove),
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
                 }
             }
             val pillText = if (record.durationMs > 0L) {
-                "Reste ${TimeFormatter.formatDuration(record.remainingMs)}"
+                stringResource(R.string.lib_remaining_time, TimeFormatter.formatDuration(record.remainingMs))
             } else {
                 TimeFormatter.formatDuration(record.positionMs)
             }
@@ -2912,11 +2922,11 @@ private fun VideoDetailsModalSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val playLabel = when {
                     record != null && ResumePolicy.shouldResume(record.positionMs, record.durationMs) ->
-                        "Reprendre à ${TimeFormatter.formatDuration(record.positionMs)}"
+                        stringResource(R.string.details_resume_at, TimeFormatter.formatDuration(record.positionMs))
                     record != null && ResumePolicy.isCompleted(record.positionMs, record.durationMs) ->
-                        "Regarder à nouveau"
+                        stringResource(R.string.details_watch_again)
                     else ->
-                        "Lire maintenant"
+                        stringResource(R.string.details_play_now)
                 }
                 Button(
                     onClick = onPlay,
@@ -2928,31 +2938,35 @@ private fun VideoDetailsModalSheet(
                     Text(playLabel, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(onClick = onRefreshTmdb) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser TMDB", tint = ZakievColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.cd_refresh_tmdb), tint = ZakievColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
             }
 
             if (metadata != null && metadata.overview.isNotBlank()) {
                 Spacer(Modifier.height(16.dp))
-                Text("Synopsis", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(stringResource(R.string.label_synopsis), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(metadata.overview, color = ZakievColors.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
             } else if (metadata == null) {
                 Spacer(Modifier.height(14.dp))
-                Text("Aucune fiche TMDB trouvée pour « ${video.displayName} ».", color = ZakievColors.TextSecondary, fontSize = 13.sp)
+                Text(stringResource(R.string.details_tmdb_not_found_file, video.displayName), color = ZakievColors.TextSecondary, fontSize = 13.sp)
             }
 
             if (!metadata?.director.isNullOrBlank()) {
                 Spacer(Modifier.height(12.dp))
-                Text("Réalisation : ${metadata!!.director}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                Text(stringResource(R.string.label_director, metadata!!.director!!), color = ZakievColors.TextSecondary, fontSize = 12.sp)
             }
             if (!metadata?.cast.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text("Avec : ${metadata!!.cast.joinToString(", ")}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                Text(stringResource(R.string.label_cast, metadata!!.cast.joinToString(", ")), color = ZakievColors.TextSecondary, fontSize = 12.sp)
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("Fichier : ${video.displayName} (${TimeFormatter.formatFileSize(video.sizeBytes)})", color = ZakievColors.TextMuted, fontSize = 11.sp)
+            Text(
+                text = stringResource(R.string.details_file_info, video.displayName, TimeFormatter.formatFileSize(video.sizeBytes)),
+                color = ZakievColors.TextMuted,
+                fontSize = 11.sp,
+            )
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -2972,20 +2986,20 @@ private fun PermissionCard(
             .border(1.dp, ZakievColors.Divider, RoundedCornerShape(16.dp)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text("Accéder à tes films locaux", color = ZakievColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.perm_title), color = ZakievColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Autorise l'accès aux vidéos pour afficher automatiquement tes dossiers MP4/MKV, ou ouvre directement un fichier manuellement.",
+                text = stringResource(R.string.perm_desc),
                 color = ZakievColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onGrantClick, colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent)) {
-                    Text("Autoriser")
+                    Text(stringResource(R.string.perm_allow_btn))
                 }
                 OutlinedButton(onClick = onPickFileClick) {
-                    Text("Choisir un fichier", color = ZakievColors.TextPrimary)
+                    Text(stringResource(R.string.perm_pick_file_btn), color = ZakievColors.TextPrimary)
                 }
             }
         }
@@ -3004,8 +3018,8 @@ private fun PartialAccessBanner(onGrantFullClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Accès limité à certains fichiers sélectionnés.", color = ZakievColors.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        Text("Gérer", color = ZakievColors.Accent, style = MaterialTheme.typography.labelSmall)
+        Text(stringResource(R.string.perm_partial_banner), color = ZakievColors.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.perm_manage_btn), color = ZakievColors.Accent, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -3028,23 +3042,23 @@ private fun EmptyVideosState(
         Spacer(Modifier.height(14.dp))
         Text(
             text = when {
-                hasSearch -> "Aucune vidéo ne correspond à ta recherche."
-                !hasPermission -> "Aucun fichier affiché pour le moment."
-                hiddenByDurationCount > 0 -> "$hiddenByDurationCount vidéo(s) masquée(s) par le filtre de durée."
-                else -> "Aucune vidéo locale détectée."
+                hasSearch -> stringResource(R.string.empty_search)
+                !hasPermission -> stringResource(R.string.empty_no_permission)
+                hiddenByDurationCount > 0 -> stringResource(R.string.empty_hidden_by_duration, hiddenByDurationCount)
+                else -> stringResource(R.string.empty_no_local)
             },
             color = ZakievColors.TextPrimary,
             style = MaterialTheme.typography.titleSmall,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (hiddenByDurationCount > 0 && !hasSearch) {
-                "Ajuste ou désactive le filtre de durée dans les Paramètres (⚙️), ou ouvre directement un fichier."
-            } else if (isTv) {
-                "Tu peux ouvrir un fichier vidéo depuis un stockage local/USB, ou utiliser l'onglet Serveur PC."
-            } else {
-                "Tu peux ouvrir un fichier MP4 ou MKV depuis ton téléphone, ou connecter ton PC via Zakiev Bridge."
-            },
+            text = stringResource(
+                when {
+                    hiddenByDurationCount > 0 && !hasSearch -> R.string.empty_hint_duration
+                    isTv -> R.string.empty_hint_tv
+                    else -> R.string.empty_hint_phone
+                }
+            ),
             color = ZakievColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -3052,13 +3066,13 @@ private fun EmptyVideosState(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (hiddenByDurationCount > 0 && onOpenSettings != null) {
                 OutlinedButton(onClick = onOpenSettings) {
-                    Text("Régler le filtre", color = ZakievColors.TextPrimary)
+                    Text(stringResource(R.string.empty_adjust_filter_btn), color = ZakievColors.TextPrimary)
                 }
             }
             Button(onClick = onPickFile, colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent)) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Ouvrir un fichier")
+                Text(stringResource(R.string.empty_open_file_btn))
             }
         }
     }
@@ -3156,12 +3170,12 @@ private fun MiniPlayerBar(
             TvIconButton(onClick = onTogglePlayPause) {
                 Icon(
                     imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = "Lecture / Pause",
+                    contentDescription = stringResource(R.string.cd_play_pause),
                     tint = Color.White,
                 )
             }
             TvIconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = ZakievColors.TextSecondary)
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = ZakievColors.TextSecondary)
             }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
+import fr.zakiev.player.R
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
 import fr.zakiev.player.util.UriMetaResolver
@@ -108,8 +109,8 @@ class LocalVideoScanner(private val context: Context) {
                     val folderName = when {
                         !bucketName.isNullOrBlank() -> bucketName
                         !filePath.isNullOrBlank() ->
-                            File(filePath).parentFile?.name ?: "Stockage interne"
-                        else -> "Vidéos"
+                            File(filePath).parentFile?.name ?: context.getString(R.string.folder_internal_storage)
+                        else -> context.getString(R.string.folder_videos)
                     }
                     val folderPath = when {
                         !filePath.isNullOrBlank() -> File(filePath).parent ?: folderName

@@ -934,7 +934,8 @@
       color: var(--muted);
       margin-bottom: 5px;
     }
-    .field input {
+    .field input,
+    .field select {
       width: 100%;
       background: var(--elevated);
       border: 1px solid var(--border);
@@ -943,8 +944,10 @@
       color: var(--text);
       font-size: 13px;
       outline: none;
+      color-scheme: dark;
     }
-    .field input:focus { border-color: var(--accent); }
+    .field input:focus,
+    .field select:focus { border-color: var(--accent); }
     .field-hint { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
     .modal-footer {
       display: flex;
@@ -1031,30 +1034,30 @@
             <span id="brandServerName">Zakiev Bridge</span>
             <span class="version-pill" id="versionPill">v2.0.0</span>
           </div>
-          <div class="brand-sub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
+          <div class="brand-sub" data-i18n="brandSub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
         </div>
       </div>
 
       <div class="actions">
-        <button class="btn btn-primary" id="btnPickFiles">+ Fichiers</button>
-        <button class="btn" id="btnPickFolder">+ Dossier</button>
-        <button class="btn" id="btnRescan">Actualiser</button>
-        <button class="btn" id="btnSettings">Paramètres</button>
-        <button class="btn" id="btnAbout">À propos</button>
+        <button class="btn btn-primary" id="btnPickFiles" data-i18n="btnPickFiles">+ Fichiers</button>
+        <button class="btn" id="btnPickFolder" data-i18n="btnPickFolder">+ Dossier</button>
+        <button class="btn" id="btnRescan" data-i18n="btnRescan">Actualiser</button>
+        <button class="btn" id="btnSettings" data-i18n="btnSettings">Paramètres</button>
+        <button class="btn" id="btnAbout" data-i18n="btnAbout">À propos</button>
       </div>
     </header>
 
     <section class="update-banner" id="updateBanner">
       <div>
-        <strong id="updateTitle">Mise à jour disponible</strong>
-        <div id="updateSubtitle" style="font-size:12px;color:#d6dce8;">Mise à jour officielle vérifiée (SHA-256) • Redémarrage automatique.</div>
+        <strong id="updateTitle" data-i18n="updateAvailable">Mise à jour disponible</strong>
+        <div id="updateSubtitle" data-i18n="updateSubtitle" style="font-size:12px;color:#d6dce8;">Mise à jour officielle vérifiée (SHA-256) • Redémarrage automatique.</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <button class="btn btn-primary btn-sm" id="btnInstallUpdate">Installer maintenant</button>
-        <button class="btn btn-sm" id="btnReleasePage">Voir sur GitHub</button>
+        <button class="btn btn-primary btn-sm" id="btnInstallUpdate" data-i18n="btnInstallUpdate">Installer maintenant</button>
+        <button class="btn btn-sm" id="btnReleasePage" data-i18n="btnReleasePage">Voir sur GitHub</button>
       </div>
       <div class="update-progress-wrap" id="updateProgressWrap">
-        <div style="font-size:12px;margin-bottom:5px;color:#f3f3ee;" id="updateProgressLabel">Préparation...</div>
+        <div style="font-size:12px;margin-bottom:5px;color:#f3f3ee;" id="updateProgressLabel" data-i18n="preparing">Préparation...</div>
         <div class="progress-track"><div class="progress-fill" id="updateProgressFill"></div></div>
       </div>
     </section>
@@ -1063,9 +1066,9 @@
       <div>
         <div class="status-row">
           <span class="led-dot"></span>
-          <span>Serveur LAN actif — prêt pour Zakiev Player</span>
+          <span data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
         </div>
-        <div style="font-size:12px;color:var(--muted);">
+        <div style="font-size:12px;color:var(--muted);" data-i18n="lanHint">
           Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
         </div>
         <div class="lan-urls" id="lanUrls"></div>
@@ -1073,56 +1076,56 @@
 
       <div class="pin-box">
         <div>
-          <div class="pin-label">Code PIN d'accès</div>
+          <div class="pin-label" data-i18n="pinLabel">Code PIN d'accès</div>
           <div class="pin-value" id="pinDisplay">••••••</div>
         </div>
         <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm" id="btnTogglePin" title="Afficher ou masquer">Afficher</button>
-          <button class="btn btn-sm" id="btnCopyPin" title="Copier le PIN">Copier</button>
-          <button class="btn btn-sm" id="btnRegenPin" title="Générer un nouveau PIN">Nouveau</button>
+          <button class="btn btn-sm" id="btnTogglePin" data-i18n="pinShow" data-i18n-title="pinToggleTitle" title="Afficher ou masquer">Afficher</button>
+          <button class="btn btn-sm" id="btnCopyPin" data-i18n="pinCopy" data-i18n-title="pinCopyTitle" title="Copier le PIN">Copier</button>
+          <button class="btn btn-sm" id="btnRegenPin" data-i18n="pinNew" data-i18n-title="pinNewTitle" title="Générer un nouveau PIN">Nouveau</button>
         </div>
       </div>
 
       <div class="stats-col">
         <div class="stat-pill">
           <div class="stat-num online" id="statOnline">0</div>
-          <div class="stat-lbl">En ligne</div>
+          <div class="stat-lbl" data-i18n="statOnline">En ligne</div>
         </div>
         <div class="stat-pill">
           <div class="stat-num offline" id="statOffline">0</div>
-          <div class="stat-lbl">Hors ligne</div>
+          <div class="stat-lbl" data-i18n="statOffline">Hors ligne</div>
         </div>
       </div>
     </section>
 
     <section class="drop-hint">
-      <div><strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.</div>
+      <div data-i18n-html="dropHintHtml"><strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm btn-green" id="btnRefreshTmdb">Compléter TMDB</button>
+        <button class="btn btn-sm btn-green" id="btnRefreshTmdb" data-i18n="btnRefreshTmdb">Compléter TMDB</button>
       </div>
     </section>
 
     <section class="toolbar" id="toolbar">
-      <input class="search-input" id="searchInput" type="search" placeholder="Rechercher un film, une série, un dossier..." />
-      <button class="chip active" data-filter="all">Tous</button>
-      <button class="chip" data-filter="movies">Films</button>
-      <button class="chip" data-filter="series">Séries</button>
-      <button class="chip" data-filter="online">En ligne</button>
-      <button class="chip" data-filter="offline">Hors ligne</button>
-      <button class="chip" data-filter="notmdb">Sans TMDB</button>
+      <input class="search-input" id="searchInput" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="Rechercher un film, une série, un dossier..." />
+      <button class="chip active" data-filter="all" data-i18n="filterAll">Tous</button>
+      <button class="chip" data-filter="movies" data-i18n="filterMovies">Films</button>
+      <button class="chip" data-filter="series" data-i18n="filterSeries">Séries</button>
+      <button class="chip" data-filter="online" data-i18n="filterOnline">En ligne</button>
+      <button class="chip" data-filter="offline" data-i18n="filterOffline">Hors ligne</button>
+      <button class="chip" data-filter="notmdb" data-i18n="filterNoTmdb">Sans TMDB</button>
     </section>
 
     <main class="catalog-root" id="catalogList"></main>
 
     <footer class="footer">
       <div class="footer-links">
-        <span>Un projet</span>
+        <span data-i18n="footerPrefix">Un projet</span>
         <button class="link-btn" data-open-url="https://zakiev.fr">Zakiev</button>
-        <span>• par</span>
+        <span data-i18n="footerMid">• par</span>
         <button class="link-btn accent" data-open-url="https://exanders.com">Exanders.com</button>
       </div>
       <div>
-        <button class="link-btn muted" id="footerAboutBtn">Zakiev Bridge • À propos &amp; mentions légales</button>
+        <button class="link-btn muted" id="footerAboutBtn" data-i18n="footerAbout">Zakiev Bridge • À propos &amp; mentions légales</button>
       </div>
     </footer>
   </div>
@@ -1130,43 +1133,54 @@
   <!-- Native Drag-and-Drop Overlay -->
   <div class="drop-overlay" id="dropOverlay">
     <div class="drop-overlay-box">
-      <h2>Dépose tes films ou dossiers ici</h2>
-      <p>Importation instantanée sans copie sur le disque + métadonnées TMDB automatiques.</p>
+      <h2 data-i18n="dropOverlayTitle">Dépose tes films ou dossiers ici</h2>
+      <p data-i18n="dropOverlayDesc">Importation instantanée sans copie sur le disque + métadonnées TMDB automatiques.</p>
     </div>
   </div>
 
   <!-- Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal">
-      <h3>Paramètres — Zakiev Bridge</h3>
+      <h3 data-i18n="settingsTitle">Paramètres — Zakiev Bridge</h3>
       <div class="field">
-        <label for="cfgServerName">Nom affiché sur le réseau Wi-Fi</label>
+        <label for="cfgServerName" data-i18n="cfgServerNameLabel">Nom affiché sur le réseau Wi-Fi</label>
         <input id="cfgServerName" type="text" maxlength="48" placeholder="Zakiev Bridge" />
       </div>
       <div class="field">
-        <label for="cfgPin">Nouveau code PIN (laisser vide pour conserver l'actuel)</label>
-        <input id="cfgPin" type="password" maxlength="32" placeholder="Minimum 4 caractères" autocomplete="off" />
-        <div class="field-hint">Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.</div>
+        <label for="cfgPin" data-i18n="cfgPinLabel">Nouveau code PIN (laisser vide pour conserver l'actuel)</label>
+        <input id="cfgPin" type="password" maxlength="32" data-i18n-placeholder="cfgPinPlaceholder" placeholder="Minimum 4 caractères" autocomplete="off" />
+        <div class="field-hint" data-i18n="cfgPinHint">Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.</div>
       </div>
       <div class="field">
-        <label for="cfgTmdb">Clé API TMDB personnelle (optionnelle)</label>
-        <input id="cfgTmdb" type="password" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />
-        <div class="field-hint" id="cfgTmdbHint">Chiffrée au repos via Windows DPAPI.</div>
+        <label for="cfgAudioLang" data-i18n="cfgAudioLangLabel">Langue audio préférée (lecteur PC)</label>
+        <select id="cfgAudioLang">
+          <option value="auto" data-i18n="audioLangAuto">Auto (langue de Windows)</option>
+          <option value="fr_vff" data-i18n="audioLangFrVff">Français (VFF prioritaire)</option>
+          <option value="fr_vfq" data-i18n="audioLangFrVfq">Français (VFQ prioritaire)</option>
+          <option value="en" data-i18n="audioLangEn">Anglais (EN)</option>
+          <option value="default" data-i18n="audioLangDefault">Défaut du fichier</option>
+        </select>
+        <div class="field-hint" data-i18n="cfgAudioLangHint">Sélectionne automatiquement la piste préférée sur les vidéos multi-audio, sans écraser tes choix manuels.</div>
+      </div>
+      <div class="field">
+        <label for="cfgTmdb" data-i18n="cfgTmdbLabel">Clé API TMDB personnelle (optionnelle)</label>
+        <input id="cfgTmdb" type="password" data-i18n-placeholder="cfgTmdbPlaceholder" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />
+        <div class="field-hint" id="cfgTmdbHint" data-i18n="cfgTmdbHintDefault">Chiffrée au repos via Windows DPAPI.</div>
         <div style="margin-top:8px;">
-          <button class="btn btn-sm" id="btnRefreshAllTmdb">Tout ré-analyser TMDB (corriger anciennes fiches)</button>
+          <button class="btn btn-sm" id="btnRefreshAllTmdb" data-i18n="btnRefreshAllTmdb">Tout ré-analyser TMDB (corriger anciennes fiches)</button>
         </div>
       </div>
       <div class="field">
-        <label>Mises à jour GitHub (source officielle verrouillée)</label>
+        <label data-i18n="cfgUpdatesLabel">Mises à jour GitHub (source officielle verrouillée)</label>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span class="lan-chip" id="cfgOfficialRepo">exandersfr/zakiev-player</span>
-          <button class="btn btn-sm" id="btnCheckUpdateModal">Vérifier maintenant</button>
+          <button class="btn btn-sm" id="btnCheckUpdateModal" data-i18n="btnCheckUpdate">Vérifier maintenant</button>
         </div>
-        <div class="field-hint" id="cfgUpdateStatus">Zéro token requis • Vérification SHA-256 avant installation.</div>
+        <div class="field-hint" id="cfgUpdateStatus" data-i18n="cfgUpdateHintDefault">Zéro token requis • Vérification SHA-256 avant installation.</div>
       </div>
       <div class="modal-footer">
-        <button class="btn" id="btnCloseSettings">Annuler</button>
-        <button class="btn btn-primary" id="btnSaveSettings">Enregistrer</button>
+        <button class="btn" id="btnCloseSettings" data-i18n="btnCancel">Annuler</button>
+        <button class="btn btn-primary" id="btnSaveSettings" data-i18n="btnSave">Enregistrer</button>
       </div>
     </div>
   </div>
@@ -1174,19 +1188,19 @@
   <!-- TMDB Manual Match Modal -->
   <div class="modal-backdrop" id="tmdbModal">
     <div class="modal">
-      <h3 id="tmdbModalHeading">Associer une fiche TMDB</h3>
+      <h3 id="tmdbModalHeading" data-i18n="tmdbModalTitle">Associer une fiche TMDB</h3>
       <div style="font-size:12px;color:var(--muted);margin-bottom:10px;" id="tmdbTargetName"></div>
       <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <input class="search-input" id="tmdbSearchInput" type="text" placeholder="Titre du film ou de la série..." />
-        <button class="btn btn-primary btn-sm" id="btnTmdbSearch">Chercher</button>
+        <input class="search-input" id="tmdbSearchInput" type="text" data-i18n-placeholder="tmdbSearchPlaceholder" placeholder="Titre du film ou de la série..." />
+        <button class="btn btn-primary btn-sm" id="btnTmdbSearch" data-i18n="btnSearch">Chercher</button>
       </div>
       <div id="tmdbSeRow" style="display:flex;gap:8px;margin-bottom:8px;">
-        <input class="search-input" id="tmdbSeasonInput" type="number" min="1" placeholder="Saison (optionnel)" style="min-width:0;" />
-        <input class="search-input" id="tmdbEpisodeInput" type="number" min="1" placeholder="Épisode (optionnel)" style="min-width:0;" />
+        <input class="search-input" id="tmdbSeasonInput" type="number" min="1" data-i18n-placeholder="tmdbSeasonPlaceholder" placeholder="Saison (optionnel)" style="min-width:0;" />
+        <input class="search-input" id="tmdbEpisodeInput" type="number" min="1" data-i18n-placeholder="tmdbEpisodePlaceholder" placeholder="Épisode (optionnel)" style="min-width:0;" />
       </div>
       <div class="tmdb-results" id="tmdbResults"></div>
       <div class="modal-footer">
-        <button class="btn" id="btnCloseTmdb">Fermer</button>
+        <button class="btn" id="btnCloseTmdb" data-i18n="btnClose">Fermer</button>
       </div>
     </div>
   </div>
@@ -1204,44 +1218,49 @@
         </svg>
         <div>
           <h3 style="margin:0;">Zakiev Bridge</h3>
-          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.0.0</div>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.2.0</div>
         </div>
       </div>
 
       <div style="margin-bottom:10px;font-size:13.5px;">
-        Un projet
+        <span data-i18n="footerPrefix">Un projet</span>
         <button class="link-btn" data-open-url="https://zakiev.fr">Zakiev</button>
-        • par
+        <span data-i18n="footerMid">• par</span>
         <button class="link-btn accent" data-open-url="https://exanders.com">Exanders.com</button>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-        Dépôt officiel :
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">
+        <span data-i18n="aboutRepoLabel">Dépôt officiel :</span>
         <button class="link-btn muted" data-open-url="https://github.com/exandersfr/zakiev-player">github.com/exandersfr/zakiev-player</button>
       </div>
-
-      <div class="legal-block">
-        <h4>Clause d'usage</h4>
-        Zakiev Bridge est une passerelle locale personnelle destinée à indexer et diffuser vos propres fichiers vidéo sur votre réseau local (LAN) vers Zakiev Player. Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button class="link-btn muted" data-open-url="https://zakiev.fr/player/privacy/" data-i18n="aboutPrivacy">Politique de confidentialité</button>
+        <span>•</span>
+        <button class="link-btn muted" data-open-url="https://zakiev.fr/player/legal/" data-i18n="aboutLegal">Mentions légales</button>
       </div>
 
       <div class="legal-block">
-        <h4>Attribution TMDB</h4>
-        Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.
+        <h4 data-i18n="aboutUsageTitle">Clause d'usage</h4>
+        <span data-i18n="aboutUsageBody">Zakiev Bridge est une passerelle locale personnelle destinée à indexer et diffuser vos propres fichiers vidéo sur votre réseau local (LAN) vers Zakiev Player. Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.</span>
+      </div>
+
+      <div class="legal-block">
+        <h4 data-i18n="aboutTmdbTitle">Attribution TMDB</h4>
+        <span data-i18n="aboutTmdbBody">Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.</span>
         <button class="link-btn muted" data-open-url="https://www.themoviedb.org/">themoviedb.org</button>
       </div>
 
       <div class="legal-block">
-        <h4>Licences open-source</h4>
-        • Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />
+        <h4 data-i18n="aboutLicensesTitle">Licences open-source</h4>
+        <span data-i18n-html="aboutLicensesHtml">• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />
         • libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class="link-btn muted" data-open-url="https://mpv.io/">mpv.io</button>)<br />
         • Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />
         • Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />
         • Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />
-        • Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC
+        • Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC</span>
       </div>
 
       <div class="modal-footer">
-        <button class="btn btn-primary" id="btnCloseAbout">Fermer</button>
+        <button class="btn btn-primary" id="btnCloseAbout" data-i18n="btnClose">Fermer</button>
       </div>
     </div>
   </div>
@@ -1249,24 +1268,24 @@
   <!-- On-Demand libmpv Video Engine Installer Modal (Option 1B) -->
   <div class="modal-backdrop" id="engineModal">
     <div class="modal">
-      <h3 style="margin-bottom:6px;">Activer le lecteur vidéo intégré</h3>
-      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:12px;">
+      <h3 style="margin-bottom:6px;" data-i18n="engineTitle">Activer le lecteur vidéo intégré</h3>
+      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:12px;" data-i18n-html="engineDescHtml">
         Pour lire <strong id="engineTargetTitle" style="color:var(--text);">tes films et séries</strong> (MKV 4K HDR, multi-audio, sous-titres internes) directement dans Zakiev Bridge, le moteur open-source <strong>libmpv (LGPL)</strong> doit être téléchargé une seule fois (~28,4 Mo).
       </p>
       <div class="legal-block" style="margin-top:0;">
-        <h4>Installation propre &amp; vérifiée</h4>
-        • Vérification cryptographique <strong>SHA-256</strong> stricte avant chargement<br />
+        <h4 data-i18n="engineCleanTitle">Installation propre &amp; vérifiée</h4>
+        <span data-i18n-html="engineCleanHtml">• Vérification cryptographique <strong>SHA-256</strong> stricte avant chargement<br />
         • Aucune demande administrateur (UAC) et aucun fichier créé à côté du <code>.exe</code><br />
-        • Emplacement : <code id="engineInstallDir" style="word-break:break-all;">%APPDATA%\Zakiev Bridge\engine</code>
+        • Emplacement : <code id="engineInstallDir" style="word-break:break-all;">%APPDATA%\Zakiev Bridge\engine</code></span>
       </div>
       <div id="engineProgressWrap" style="display:none;margin-top:12px;">
-        <div id="engineProgressLabel" style="font-size:12px;color:var(--text);margin-bottom:6px;">Préparation...</div>
+        <div id="engineProgressLabel" data-i18n="preparing" style="font-size:12px;color:var(--text);margin-bottom:6px;">Préparation...</div>
         <div class="progress-track"><div class="progress-fill" id="engineProgressFill"></div></div>
       </div>
       <div id="engineErrorText" style="display:none;margin-top:10px;font-size:12px;color:#fca5a5;"></div>
       <div class="modal-footer">
-        <button class="btn" id="btnCancelEngine">Annuler</button>
-        <button class="btn btn-play" id="btnConfirmEngine">▶ Télécharger et regarder</button>
+        <button class="btn" id="btnCancelEngine" data-i18n="btnCancel">Annuler</button>
+        <button class="btn btn-play" id="btnConfirmEngine" data-i18n="btnConfirmEngine">▶ Télécharger et regarder</button>
       </div>
     </div>
   </div>

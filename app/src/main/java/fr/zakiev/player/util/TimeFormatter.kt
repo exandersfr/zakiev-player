@@ -24,14 +24,16 @@ object TimeFormatter {
     }
 
     fun formatFileSize(bytes: Long): String {
-        if (bytes <= 0L) return "0 Mo"
+        val isFr = Locale.getDefault().language.equals("fr", ignoreCase = true)
+        if (bytes <= 0L) return if (isFr) "0 Mo" else "0 MB"
         val kb = 1024.0
         val mb = kb * 1024.0
         val gb = mb * 1024.0
+        val locale = if (isFr) Locale.FRANCE else Locale.US
         return when {
-            bytes >= gb -> String.format(Locale.FRANCE, "%.2f Go", bytes / gb)
-            bytes >= mb -> String.format(Locale.FRANCE, "%.0f Mo", bytes / mb)
-            else -> String.format(Locale.FRANCE, "%.0f Ko", bytes / kb)
+            bytes >= gb -> String.format(locale, if (isFr) "%.2f Go" else "%.2f GB", bytes / gb)
+            bytes >= mb -> String.format(locale, if (isFr) "%.0f Mo" else "%.0f MB", bytes / mb)
+            else -> String.format(locale, if (isFr) "%.0f Ko" else "%.0f KB", bytes / kb)
         }
     }
 

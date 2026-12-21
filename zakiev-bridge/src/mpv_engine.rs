@@ -271,10 +271,10 @@ fn shared_engine_http_client() -> Result<&'static Client, String> {
         .get_or_init(|| {
             let policy = Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 {
-                    return attempt.error("Trop de redirections GitHub.");
+                    return attempt.error(crate::i18n::pick("Trop de redirections GitHub.", "Too many GitHub redirects."));
                 }
                 if !is_allowed_github_url(attempt.url().as_str()) {
-                    return attempt.error("Redirection hors domaine GitHub refusée.");
+                    return attempt.error(crate::i18n::pick("Redirection hors domaine GitHub refusée.", "Redirect outside GitHub domain blocked."));
                 }
                 attempt.follow()
             });
@@ -284,7 +284,7 @@ fn shared_engine_http_client() -> Result<&'static Client, String> {
                 .redirect(policy)
                 .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
                 .build()
-                .map_err(|_| "Impossible d'initialiser le client HTTPS.".to_string())
+                .map_err(|_| crate::i18n::pick("Impossible d'initialiser le client HTTPS.", "Failed to initialize HTTPS client.").to_string())
         })
         .as_ref()
         .map_err(Clone::clone)
@@ -300,7 +300,13 @@ where
     if let Some(existing) = find_installed_engine_dll() {
         let actual = sha256_hex_file(&existing)?;
         if actual.eq_ignore_ascii_case(ENGINE_DLL_SHA256) {
-            on_progress(100, "Moteur vidéo déjà installé et vérifié.");
+            on_progress(
+                100,
+                crate::i18n::pick(
+                    "Moteur vidéo déjà installé et vérifié.",
+                    "Video engine already installed and verified.",
+                ),
+            );
             return Ok(existing);
         }
         // Corrupted or stale DLL -> remove and reinstall cleanly
@@ -309,10 +315,19 @@ where
 
     let install_dir = resolve_engine_install_dir();
     if is_reparse_point_or_symlink(&install_dir) {
-        return Err("Dossier d'installation du moteur invalide (lien symbolique).".to_string());
+        return Err(crate::i18n::pick(
+            "Dossier d'installation du moteur invalide (lien symbolique).",
+            "Invalid engine installation directory (symbolic link).",
+        )
+        .to_string());
     }
-    fs::create_dir_all(&install_dir)
-        .map_err(|e| format!("Impossible de créer le dossier du moteur vidéo : {e}"))?;
+    fs::create_dir_all(&install_dir).map_err(|e| {
+        if crate::i18n::is_fr() {
+            format!("Impossible de créer le dossier du moteur vidéo : {e}")
+        } else {
+            format!("Unable to create video engine folder: {e}")
+        }
+    })?;
 
     let archive_tmp = install_dir.join("libmpv-engine.7z.part");
     let dll_tmp = install_dir.join("libmpv-2.dll.part");
@@ -321,7 +336,7 @@ where
     let _ = fs::remove_file(&dll_tmp);
 
     let client = shared_engine_http_client()?;
-    on_progress(2, "Connexion à GitHub...");
+    on_progress(2, crate::i18n::pick("Connexion à GitHub...", "Connecting to GitHub..."));
 
     let mut response_opt = None;
     let mut last_err = String::new();
@@ -344,91 +359,153 @@ where
     }
 
     let resp = response_opt.ok_or_else(|| {
-        format!("Impossible de télécharger le moteur vidéo libmpv ({last_err}).")
+        if crate::i18n::is_fr() {
+            format!("Impossible de télécharger le moteur vidéo libmpv ({last_err}).")
+        } else {
+            format!("Failed to download libmpv video engine ({last_err}).")
+        }
     })?;
 
     let total = resp.content_length().unwrap_or(29_735_068);
     if total > MAX_ENGINE_ARCHIVE_BYTES {
-        return Err("Archive du moteur vidéo trop volumineuse.".to_string());
+        return Err(crate::i18n::pick(
+            "Archive du moteur vidéo trop volumineuse.",
+            "Video engine archive is too large.",
+        )
+        .to_string());
     }
 
-    let mut file = tokio::fs::File::create(&archive_tmp)
-        .await
-        .map_err(|e| format!("Impossible d'écrire le fichier temporaire : {e}"))?;
+    let mut file = tokio::fs::File::create(&archive_tmp).await.map_err(|e| {
+        if crate::i18n::is_fr() {
+            format!("Impossible d'écrire le fichier temporaire : {e}")
+        } else {
+            format!("Unable to write temporary file: {e}")
+        }
+    })?;
 
     let mut downloaded: u64 = 0;
     let mut last_pct: u8 = 0;
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|_| "Erreur réseau pendant le téléchargement.".to_string())?;
+        let chunk = chunk_res.map_err(|_| {
+            crate::i18n::pick(
+                "Erreur réseau pendant le téléchargement.",
+                "Network error during download.",
+            )
+            .to_string()
+        })?;
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > MAX_ENGINE_ARCHIVE_BYTES {
             let _ = tokio::fs::remove_file(&archive_tmp).await;
-            return Err("Archive du moteur vidéo dépassant la taille autorisée.".to_string());
+            return Err(crate::i18n::pick(
+                "Archive du moteur vidéo dépassant la taille autorisée.",
+                "Video engine archive exceeded allowed size.",
+            )
+            .to_string());
         }
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Erreur d'écriture disque : {e}"))?;
+        file.write_all(&chunk).await.map_err(|e| {
+            if crate::i18n::is_fr() {
+                format!("Erreur d'écriture disque : {e}")
+            } else {
+                format!("Disk write error: {e}")
+            }
+        })?;
 
         let pct = ((downloaded as f64 / total.max(1) as f64) * 76.0).clamp(3.0, 76.0) as u8;
         if pct >= last_pct.saturating_add(2) || pct == 76 {
             last_pct = pct;
             let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
             let tot_mb = total as f64 / (1024.0 * 1024.0);
-            on_progress(
-                pct,
-                &format!("Téléchargement du moteur vidéo... {dl_mb:.1} / {tot_mb:.1} Mo"),
-            );
+            let msg = if crate::i18n::is_fr() {
+                format!("Téléchargement du moteur vidéo... {dl_mb:.1} / {tot_mb:.1} Mo")
+            } else {
+                format!("Downloading video engine... {dl_mb:.1} / {tot_mb:.1} MB")
+            };
+            on_progress(pct, &msg);
         }
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("Impossible de finaliser l'écriture : {e}"))?;
+    file.flush().await.map_err(|e| {
+        if crate::i18n::is_fr() {
+            format!("Impossible de finaliser l'écriture : {e}")
+        } else {
+            format!("Failed to flush file: {e}")
+        }
+    })?;
     drop(file);
 
-    on_progress(79, "Vérification SHA-256 de l'archive...");
+    on_progress(
+        79,
+        crate::i18n::pick("Vérification SHA-256 de l'archive...", "Verifying archive SHA-256..."),
+    );
     let archive_path_verify = archive_tmp.clone();
     let archive_sha = tokio::task::spawn_blocking(move || sha256_hex_file(&archive_path_verify))
         .await
-        .map_err(|_| "Erreur interne lors de la vérification SHA-256.".to_string())??;
+        .map_err(|_| {
+            crate::i18n::pick(
+                "Erreur interne lors de la vérification SHA-256.",
+                "Internal error during SHA-256 verification.",
+            )
+            .to_string()
+        })??;
 
     if !archive_sha.eq_ignore_ascii_case(ENGINE_ARCHIVE_SHA256) {
         let _ = fs::remove_file(&archive_tmp);
-        return Err(
-            "Échec de vérification SHA-256 de l'archive libmpv : téléchargement refusé par sécurité."
-                .to_string(),
-        );
+        return Err(crate::i18n::pick(
+            "Échec de vérification SHA-256 de l'archive libmpv : téléchargement refusé par sécurité.",
+            "libmpv archive SHA-256 verification failed: download rejected for security.",
+        )
+        .to_string());
     }
 
-    on_progress(84, "Extraction sécurisée de libmpv-2.dll...");
+    on_progress(
+        84,
+        crate::i18n::pick("Extraction sécurisée de libmpv-2.dll...", "Extracting libmpv-2.dll securely..."),
+    );
     let archive_path_ext = archive_tmp.clone();
     let dll_tmp_ext = dll_tmp.clone();
     tokio::task::spawn_blocking(move || extract_libmpv_dll_from_7z(&archive_path_ext, &dll_tmp_ext))
         .await
-        .map_err(|_| "Erreur interne lors de l'extraction.".to_string())??;
+        .map_err(|_| {
+            crate::i18n::pick("Erreur interne lors de l'extraction.", "Internal error during extraction.").to_string()
+        })??;
     let _ = fs::remove_file(&archive_tmp);
 
-    on_progress(95, "Vérification SHA-256 de libmpv-2.dll...");
+    on_progress(
+        95,
+        crate::i18n::pick("Vérification SHA-256 de libmpv-2.dll...", "Verifying libmpv-2.dll SHA-256..."),
+    );
     let dll_verify = dll_tmp.clone();
     let dll_sha = tokio::task::spawn_blocking(move || sha256_hex_file(&dll_verify))
         .await
-        .map_err(|_| "Erreur interne lors de la vérification DLL.".to_string())??;
+        .map_err(|_| {
+            crate::i18n::pick(
+                "Erreur interne lors de la vérification DLL.",
+                "Internal error during DLL verification.",
+            )
+            .to_string()
+        })??;
 
     if !dll_sha.eq_ignore_ascii_case(ENGINE_DLL_SHA256) {
         let _ = fs::remove_file(&dll_tmp);
-        return Err(
-            "Échec de vérification SHA-256 de libmpv-2.dll : fichier refusé par sécurité."
-                .to_string(),
-        );
+        return Err(crate::i18n::pick(
+            "Échec de vérification SHA-256 de libmpv-2.dll : fichier refusé par sécurité.",
+            "libmpv-2.dll SHA-256 verification failed: file rejected for security.",
+        )
+        .to_string());
     }
 
     if dll_final.exists() {
         let _ = fs::remove_file(&dll_final);
     }
-    fs::rename(&dll_tmp, &dll_final)
-        .map_err(|e| format!("Impossible d'installer libmpv-2.dll : {e}"))?;
+    fs::rename(&dll_tmp, &dll_final).map_err(|e| {
+        if crate::i18n::is_fr() {
+            format!("Impossible d'installer libmpv-2.dll : {e}")
+        } else {
+            format!("Failed to install libmpv-2.dll: {e}")
+        }
+    })?;
 
-    on_progress(100, "Moteur vidéo libmpv prêt !");
+    on_progress(100, crate::i18n::pick("Moteur vidéo libmpv prêt !", "libmpv video engine ready!"));
     Ok(dll_final)
 }
 
@@ -536,18 +613,28 @@ unsafe impl Sync for MpvApi {}
 impl MpvApi {
     fn load(dll_path: &Path) -> Result<Arc<Self>, String> {
         if is_reparse_point_or_symlink(dll_path) {
-            return Err("Chargement refusé : libmpv-2.dll est un lien symbolique.".to_string());
+            return Err(crate::i18n::pick(
+                "Chargement refusé : libmpv-2.dll est un lien symbolique.",
+                "Load rejected: libmpv-2.dll is a symbolic link.",
+            )
+            .to_string());
         }
         let actual_sha = sha256_hex_file(dll_path)?;
         if !actual_sha.eq_ignore_ascii_case(ENGINE_DLL_SHA256) {
-            return Err(
-                "Empreinte SHA-256 de libmpv-2.dll invalide. Supprime le dossier engine ou réinstalle le moteur."
-                    .to_string(),
-            );
+            return Err(crate::i18n::pick(
+                "Empreinte SHA-256 de libmpv-2.dll invalide. Supprime le dossier engine ou réinstalle le moteur.",
+                "Invalid SHA-256 hash for libmpv-2.dll. Delete the engine folder or reinstall the engine.",
+            )
+            .to_string());
         }
 
-        let lib = unsafe { Library::new(dll_path) }
-            .map_err(|e| format!("Impossible de charger libmpv-2.dll : {e}"))?;
+        let lib = unsafe { Library::new(dll_path) }.map_err(|e| {
+            if crate::i18n::is_fr() {
+                format!("Impossible de charger libmpv-2.dll : {e}")
+            } else {
+                format!("Failed to load libmpv-2.dll: {e}")
+            }
+        })?;
 
         macro_rules! load_sym {
             ($name:literal, $ty:ty) => {{
@@ -605,6 +692,8 @@ fn load_or_get_shared_api(dll_path: &Path) -> Result<Arc<MpvApi>, String> {
 struct PendingLoadState {
     seek_secs: Option<f64>,
     external_subtitles: Vec<String>,
+    preferred_audio_lang: String,
+    audio_pref_applied: bool,
 }
 
 pub struct MpvPlayer {
@@ -665,8 +754,8 @@ impl MpvPlayer {
         set_opt_str("input-cursor", "no");
         set_opt_str("cursor-autohide", "no");
         set_opt_str("sub-auto", "fuzzy");
-        set_opt_str("slang", "fr,fre,fra,en,eng");
-        set_opt_str("alang", "fr,fre,fra,en,eng,jpn,ja");
+        set_opt_str("slang", crate::i18n::slang_default());
+        set_opt_str("alang", crate::i18n::alang_default());
         set_opt_str("volume-max", "150");
         set_opt_str("hr-seek", "yes");
         set_opt_str("demuxer-max-bytes", "64MiB");
@@ -737,9 +826,14 @@ impl MpvPlayer {
                             break;
                         }
                         MPV_EVENT_FILE_LOADED => {
-                            let (seek_to, ext_subs) = {
+                            let (seek_to, ext_subs, pref_lang, already_applied) = {
                                 let mut p = pend_bg.lock().unwrap_or_else(|e| e.into_inner());
-                                (p.seek_secs.take(), std::mem::take(&mut p.external_subtitles))
+                                (
+                                    p.seek_secs.take(),
+                                    std::mem::take(&mut p.external_subtitles),
+                                    p.preferred_audio_lang.clone(),
+                                    p.audio_pref_applied,
+                                )
                             };
                             if let Some(secs) = seek_to {
                                 if secs > 1.0 {
@@ -757,7 +851,30 @@ impl MpvPlayer {
                                     &["sub-add", &sub_path, "auto"],
                                 );
                             }
-                            let (audio, subs) = read_tracks(&api_bg, handle_addr);
+                            let (mut audio, mut subs) = read_tracks(&api_bg, handle_addr);
+                            if !already_applied && audio.len() > 1 {
+                                if let Ok(mut p) = pend_bg.lock() {
+                                    p.audio_pref_applied = true;
+                                }
+                                let active_id = audio.iter().find(|t| t.selected).map(|t| t.id);
+                                if let Some(chosen_id) = select_preferred_audio_track(
+                                    &audio,
+                                    &pref_lang,
+                                    crate::i18n::is_fr(),
+                                ) {
+                                    if active_id != Some(chosen_id) {
+                                        let _ = set_mpv_prop_str(
+                                            &api_bg,
+                                            handle_addr,
+                                            "aid",
+                                            &chosen_id.to_string(),
+                                        );
+                                        let refreshed = read_tracks(&api_bg, handle_addr);
+                                        audio = refreshed.0;
+                                        subs = refreshed.1;
+                                    }
+                                }
+                            }
                             if let Ok(mut st) = snap_bg.lock() {
                                 st.active = true;
                                 st.eof = false;
@@ -781,10 +898,12 @@ impl MpvPlayer {
                             if !ev.data.is_null() {
                                 let end = unsafe { &*(ev.data as *const MpvEventEndFile) };
                                 if end.reason == MPV_END_FILE_REASON_ERROR {
-                                    let msg = format!(
-                                        "Impossible de lire cette vidéo ({}).",
-                                        api_bg.err_msg(end.error)
-                                    );
+                                    let err_txt = api_bg.err_msg(end.error);
+                                    let msg = if crate::i18n::is_fr() {
+                                        format!("Impossible de lire cette vidéo ({err_txt}).")
+                                    } else {
+                                        format!("Unable to play this video ({err_txt}).")
+                                    };
                                     if let Ok(mut st) = snap_bg.lock() {
                                         st.error = Some(msg.clone());
                                     }
@@ -896,7 +1015,45 @@ impl MpvPlayer {
                                         }
                                     }
                                     OBS_TRACK_LIST | OBS_AID | OBS_SID => {
-                                        let (audio, subs) = read_tracks(&api_bg, handle_addr);
+                                        let (mut audio, mut subs) =
+                                            read_tracks(&api_bg, handle_addr);
+                                        if ev.reply_userdata == OBS_TRACK_LIST && audio.len() > 1 {
+                                            let pref_to_apply = {
+                                                let mut p = pend_bg
+                                                    .lock()
+                                                    .unwrap_or_else(|e| e.into_inner());
+                                                if !p.audio_pref_applied {
+                                                    p.audio_pref_applied = true;
+                                                    Some(p.preferred_audio_lang.clone())
+                                                } else {
+                                                    None
+                                                }
+                                            };
+                                            if let Some(pref_lang) = pref_to_apply {
+                                                let active_id =
+                                                    audio.iter().find(|t| t.selected).map(|t| t.id);
+                                                if let Some(chosen_id) =
+                                                    select_preferred_audio_track(
+                                                        &audio,
+                                                        &pref_lang,
+                                                        crate::i18n::is_fr(),
+                                                    )
+                                                {
+                                                    if active_id != Some(chosen_id) {
+                                                        let _ = set_mpv_prop_str(
+                                                            &api_bg,
+                                                            handle_addr,
+                                                            "aid",
+                                                            &chosen_id.to_string(),
+                                                        );
+                                                        let refreshed =
+                                                            read_tracks(&api_bg, handle_addr);
+                                                        audio = refreshed.0;
+                                                        subs = refreshed.1;
+                                                    }
+                                                }
+                                            }
+                                        }
                                         if let Ok(mut st) = snap_bg.lock() {
                                             st.audio_tracks = audio;
                                             st.subtitle_tracks = subs;
@@ -969,12 +1126,24 @@ impl MpvPlayer {
         video_path: &str,
         start_secs: Option<f64>,
         external_subtitles: Vec<String>,
+        preferred_audio_lang: &str,
     ) -> Result<(), String> {
+        let normalized_pref = crate::models::normalize_preferred_audio_lang(preferred_audio_lang);
         {
             let mut p = self.pending_load.lock().unwrap_or_else(|e| e.into_inner());
             p.seek_secs = start_secs.filter(|s| *s > 1.0);
             p.external_subtitles = external_subtitles;
+            p.preferred_audio_lang = normalized_pref.to_string();
+            p.audio_pref_applied = false;
         }
+        // Align mpv's native alang hint with user preference ("default" clears alang so container default wins)
+        let alang_hint = match normalized_pref {
+            "fr_vff" | "fr_vfq" => "fr,fre,fra,en,eng",
+            "en" => "en,eng,fr,fre,fra",
+            "default" => "",
+            _ => crate::i18n::alang_default(),
+        };
+        let _ = self.set_prop_str("alang", alang_hint);
         {
             if let Ok(mut st) = self.snapshot.lock() {
                 st.active = true;
@@ -1038,6 +1207,9 @@ impl MpvPlayer {
     }
 
     pub fn set_audio_track(&self, id: i64) -> Result<(), String> {
+        if let Ok(mut p) = self.pending_load.lock() {
+            p.audio_pref_applied = true;
+        }
         self.set_prop_str("aid", &id.to_string())
     }
 
@@ -1155,6 +1327,17 @@ impl Drop for MpvPlayer {
     }
 }
 
+fn set_mpv_prop_str(api: &MpvApi, handle: usize, name: &str, value: &str) -> Result<(), String> {
+    let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
+    let cv = CString::new(value).map_err(|_| "Valeur de propriété invalide.".to_string())?;
+    let rc = unsafe { (api.set_property_string)(handle as *mut c_void, cn.as_ptr(), cv.as_ptr()) };
+    if rc < 0 {
+        Err(api.err_msg(rc))
+    } else {
+        Ok(())
+    }
+}
+
 fn send_mpv_cmd(api: &MpvApi, handle: usize, args: &[&str]) -> Result<(), String> {
     let c_args: Vec<CString> = args
         .iter()
@@ -1188,6 +1371,242 @@ pub fn normalize_aspect_mode(mode: &str) -> &'static str {
         "fill" | "remplir" | "crop" => "fill",
         "stretch" | "etirer" | "étirer" => "stretch",
         _ => "fit",
+    }
+}
+
+fn fold_ascii_lower(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' => out.push('a'),
+            'ç' | 'Ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' | 'È' | 'É' | 'Ê' | 'Ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' | 'Ì' | 'Í' | 'Î' | 'Ï' => out.push('i'),
+            'ñ' | 'Ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' => out.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => out.push('u'),
+            'ý' | 'ÿ' | 'Ý' | 'Ÿ' => out.push('y'),
+            'œ' | 'Œ' => out.push_str("oe"),
+            'æ' | 'Æ' => out.push_str("ae"),
+            _ => {
+                for lc in ch.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn tokenize_track_text(normalized: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let flush = |cur: &mut String, tokens: &mut Vec<String>| {
+        if !cur.is_empty() {
+            let tok = std::mem::take(cur);
+            if tok.contains('-') || tok.contains('_') {
+                for part in tok.split(|c| c == '-' || c == '_') {
+                    if !part.is_empty() {
+                        tokens.push(part.to_string());
+                    }
+                }
+            }
+            tokens.push(tok);
+        }
+    };
+    for ch in normalized.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            cur.push(ch);
+        } else {
+            flush(&mut cur, &mut tokens);
+        }
+    }
+    flush(&mut cur, &mut tokens);
+    tokens
+}
+
+fn has_any_token(tokens: &[String], needles: &[&str]) -> bool {
+    tokens.iter().any(|t| needles.iter().any(|n| t == n))
+}
+
+/// Deterministic, sub-millisecond audio track selector supporting VFF vs VFQ priority.
+/// Returns `None` when the file's original default track should be preserved.
+pub fn select_preferred_audio_track(
+    tracks: &[PlayerTrack],
+    preference: &str,
+    system_is_fr: bool,
+) -> Option<i64> {
+    if tracks.len() <= 1 {
+        return None;
+    }
+    let effective = match crate::models::normalize_preferred_audio_lang(preference) {
+        "auto" => {
+            if system_is_fr {
+                "fr_vff"
+            } else {
+                "en"
+            }
+        }
+        "default" => return None,
+        other => other,
+    };
+
+    const VFF_TOKENS: &[&str] = &[
+        "vff",
+        "truefrench",
+        "france",
+        "parisian",
+        "metropolitain",
+        "metropolitaine",
+        "fr-fr",
+        "fr_fr",
+    ];
+    const VFQ_TOKENS: &[&str] = &[
+        "vfq",
+        "quebec",
+        "quebecois",
+        "quebecoise",
+        "canada",
+        "canadian",
+        "fr-ca",
+        "fr_ca",
+    ];
+    const VFI_TOKENS: &[&str] = &["vfi", "vf2"];
+    const FR_LANG_CODES: &[&str] = &[
+        "fr", "fre", "fra", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "fr-be", "fr_be", "fr-ch", "fr_ch",
+    ];
+    const FR_TEXT_TOKENS: &[&str] = &[
+        "fr",
+        "fre",
+        "fra",
+        "french",
+        "francais",
+        "francaise",
+        "vf",
+        "vff",
+        "vfq",
+        "vfi",
+        "vf2",
+        "truefrench",
+        "subfrench",
+        "fr-fr",
+        "fr_fr",
+        "fr-ca",
+        "fr_ca",
+        "quebec",
+        "quebecois",
+        "quebecoise",
+        "france",
+        "parisian",
+        "metropolitain",
+        "metropolitaine",
+    ];
+    const EN_LANG_CODES: &[&str] = &[
+        "en", "eng", "en-us", "en_us", "en-gb", "en_gb", "en-au", "en_au", "en-ca", "en_ca",
+    ];
+    const EN_TEXT_TOKENS: &[&str] = &[
+        "en", "eng", "english", "anglais", "anglaise", "en-us", "en_us", "en-gb", "en_gb", "vo",
+        "voa",
+    ];
+    const COMMENTARY_PHRASES: &[&str] = &[
+        "commentary",
+        "commentaire",
+        "audio description",
+        "audiodescription",
+        "visually impaired",
+        "descriptive",
+        "director",
+        "realisateur",
+    ];
+
+    let mut best_id: Option<i64> = None;
+    let mut best_score: i32 = 0;
+
+    for track in tracks {
+        let norm_lang = fold_ascii_lower(track.lang.trim());
+        let norm_title = fold_ascii_lower(track.title.trim());
+        let combined = format!("{norm_lang} {norm_title}");
+        let tokens = tokenize_track_text(&combined);
+
+        let is_vff = has_any_token(&tokens, VFF_TOKENS)
+            || combined.contains("true french")
+            || combined.contains("french (france)")
+            || combined.contains("francais (france)");
+        let is_vfq = has_any_token(&tokens, VFQ_TOKENS)
+            || combined.contains("canadian french")
+            || combined.contains("french (canada)")
+            || combined.contains("francais (canada)");
+        let is_vfi = has_any_token(&tokens, VFI_TOKENS)
+            || (combined.contains("international")
+                && (FR_LANG_CODES.contains(&norm_lang.as_str())
+                    || has_any_token(&tokens, FR_TEXT_TOKENS)));
+
+        let is_french = FR_LANG_CODES.contains(&norm_lang.as_str())
+            || is_vff
+            || is_vfq
+            || is_vfi
+            || has_any_token(&tokens, FR_TEXT_TOKENS);
+        let is_english = (EN_LANG_CODES.contains(&norm_lang.as_str())
+            || has_any_token(&tokens, EN_TEXT_TOKENS))
+            && !is_french;
+
+        let base_score = match effective {
+            "fr_vff" => {
+                if is_vff && !is_vfq {
+                    120
+                } else if is_french && !is_vfq && !is_vfi {
+                    95
+                } else if is_vfi {
+                    85
+                } else if is_vfq {
+                    60
+                } else {
+                    0
+                }
+            }
+            "fr_vfq" => {
+                if is_vfq && !is_vff {
+                    120
+                } else if is_vfi {
+                    90
+                } else if is_french && !is_vff {
+                    85
+                } else if is_vff {
+                    60
+                } else {
+                    0
+                }
+            }
+            "en" => {
+                if is_english {
+                    100
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+
+        if base_score <= 0 {
+            continue;
+        }
+
+        let is_commentary = COMMENTARY_PHRASES.iter().any(|p| combined.contains(p))
+            || (tokens.iter().any(|t| t == "ad") && combined.contains("audio"));
+        let penalty = if is_commentary { 40 } else { 0 };
+        let default_bonus = if track.default_track { 2 } else { 0 };
+        let score = (base_score - penalty + default_bonus).max(1);
+
+        if score > best_score {
+            best_score = score;
+            best_id = Some(track.id);
+        }
+    }
+
+    if best_score > 0 {
+        best_id
+    } else {
+        None
     }
 }
 
@@ -1310,6 +1729,56 @@ mod tests {
                 assert_ne!(dir, exe_dir);
             }
         }
+    }
+
+    #[test]
+    fn prefers_vff_over_vfq_and_supports_vfq_en_default() {
+        let mk = |id: i64, lang: &str, title: &str, default_track: bool| PlayerTrack {
+            id,
+            track_type: "audio".to_string(),
+            title: title.to_string(),
+            lang: lang.to_string(),
+            codec: "AC3".to_string(),
+            selected: default_track,
+            external: false,
+            default_track,
+        };
+
+        let hp = vec![
+            mk(1, "fre", "VFQ 5.1", true),
+            mk(2, "fre", "VFF TrueHD 7.1", false),
+            mk(3, "eng", "VO Atmos", false),
+        ];
+        assert_eq!(select_preferred_audio_track(&hp, "fr_vff", true), Some(2));
+        assert_eq!(select_preferred_audio_track(&hp, "fr_vfq", true), Some(1));
+        assert_eq!(select_preferred_audio_track(&hp, "en", true), Some(3));
+        assert_eq!(select_preferred_audio_track(&hp, "auto", true), Some(2));
+        assert_eq!(select_preferred_audio_track(&hp, "auto", false), Some(3));
+        assert_eq!(select_preferred_audio_track(&hp, "default", true), None);
+
+        let quebec_vs_generic = vec![
+            mk(10, "fre", "Français (Québec)", true),
+            mk(11, "fre", "Français 5.1", false),
+        ];
+        assert_eq!(
+            select_preferred_audio_track(&quebec_vs_generic, "fr_vff", true),
+            Some(11)
+        );
+
+        let commentary = vec![
+            mk(1, "fre", "VFF Commentaire réalisateur", false),
+            mk(2, "fre", "Français 5.1", false),
+        ];
+        assert_eq!(
+            select_preferred_audio_track(&commentary, "fr_vff", true),
+            Some(2)
+        );
+
+        let anime = vec![
+            mk(1, "jpn", "Japanese 5.1", true),
+            mk(2, "deu", "German", false),
+        ];
+        assert_eq!(select_preferred_audio_track(&anime, "fr_vff", true), None);
     }
 
     #[test]

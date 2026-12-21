@@ -56,10 +56,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.zakiev.player.R
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
@@ -211,7 +213,7 @@ private fun EpisodesPanelContent(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Plus d'épisodes",
+                text = stringResource(R.string.player_more_episodes),
                 color = Color.White,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -236,7 +238,7 @@ private fun EpisodesPanelContent(
         TvIconButton(onClick = onOpenInfo) {
             Icon(
                 imageVector = Icons.Rounded.Info,
-                contentDescription = "Infos TMDB",
+                contentDescription = stringResource(R.string.panel_tmdb_info),
                 tint = ZakievColors.TextSecondary,
                 modifier = Modifier.size(20.dp),
             )
@@ -247,7 +249,7 @@ private fun EpisodesPanelContent(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Fermer",
+                contentDescription = stringResource(R.string.action_close),
                 tint = Color.White,
                 modifier = Modifier.size(22.dp),
             )
@@ -329,7 +331,7 @@ private fun EpisodeDrawerRow(
 
             if (!item.isAvailable) {
                 Text(
-                    text = "Hors ligne",
+                    text = stringResource(R.string.badge_offline),
                     color = Color.White,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
@@ -357,7 +359,7 @@ private fun EpisodeDrawerRow(
                         modifier = Modifier.size(11.dp),
                     )
                     Text(
-                        text = "En cours",
+                        text = stringResource(R.string.badge_now_playing),
                         color = Color.White,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
@@ -482,7 +484,7 @@ private fun MediaInfoPanelContent(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Infos TMDB",
+            text = stringResource(R.string.panel_tmdb_info),
             color = Color.White,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
@@ -490,7 +492,7 @@ private fun MediaInfoPanelContent(
         )
         if (hasEpisodes) {
             Text(
-                text = "Épisodes",
+                text = stringResource(R.string.panel_episodes),
                 color = Color(0xFFFF4B5C),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -502,7 +504,7 @@ private fun MediaInfoPanelContent(
         TvIconButton(onClick = onRefreshTmdb) {
             Icon(
                 imageVector = Icons.Rounded.Refresh,
-                contentDescription = "Actualiser TMDB",
+                contentDescription = stringResource(R.string.cd_refresh_tmdb),
                 tint = ZakievColors.TextSecondary,
                 modifier = Modifier.size(19.dp),
             )
@@ -513,7 +515,7 @@ private fun MediaInfoPanelContent(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Fermer",
+                contentDescription = stringResource(R.string.action_close),
                 tint = Color.White,
                 modifier = Modifier.size(22.dp),
             )
@@ -538,7 +540,7 @@ private fun MediaInfoPanelContent(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Aucune fiche TMDB trouvée pour ce fichier (vérifie la connexion ou le nom du fichier).",
+                text = stringResource(R.string.panel_tmdb_not_found),
                 color = ZakievColors.TextSecondary,
                 fontSize = 13.sp,
             )
@@ -661,7 +663,7 @@ private fun MediaInfoPanelContent(
         if (metadata.overview.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Synopsis",
+                text = stringResource(R.string.label_synopsis),
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -678,7 +680,7 @@ private fun MediaInfoPanelContent(
         if (!metadata.director.isNullOrBlank()) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Réalisation : ${metadata.director}",
+                text = stringResource(R.string.label_director, metadata.director),
                 color = ZakievColors.TextSecondary,
                 fontSize = 12.sp,
             )
@@ -687,7 +689,7 @@ private fun MediaInfoPanelContent(
         if (metadata.cast.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Avec : ${metadata.cast.joinToString(", ")}",
+                text = stringResource(R.string.label_cast, metadata.cast.joinToString(", ")),
                 color = ZakievColors.TextSecondary,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

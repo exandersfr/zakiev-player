@@ -592,19 +592,19 @@
     <div class="hud-pill" id="hudPill"></div>
 
     <div class="error-banner" id="errorBanner">
-      <strong style="color:#fca5a5;">Erreur de lecture</strong>
+      <strong style="color:#fca5a5;" data-i18n="errorTitle">Erreur de lecture</strong>
       <div id="errorText" style="font-size:13px;color:var(--muted);"></div>
       <div style="display:flex;justify-content:center;gap:8px;margin-top:4px;">
-        <button class="pill-btn primary" id="btnErrorClose">Retour à la bibliothèque</button>
+        <button class="pill-btn primary" id="btnErrorClose" data-i18n="btnBackLibrary">Retour à la bibliothèque</button>
       </div>
     </div>
 
     <div class="next-ep-toast" id="nextEpToast">
-      <div class="next-ep-head" id="nextEpCountdown">Épisode suivant dans 5 s</div>
+      <div class="next-ep-head" id="nextEpCountdown" data-i18n="nextEpDefault">Épisode suivant dans 5 s</div>
       <div class="next-ep-title" id="nextEpTitle"></div>
       <div class="next-ep-actions">
-        <button class="pill-btn primary" id="btnPlayNextNow">Regarder maintenant</button>
-        <button class="pill-btn" id="btnCancelNext">Annuler</button>
+        <button class="pill-btn primary" id="btnPlayNextNow" data-i18n="btnWatchNow">Regarder maintenant</button>
+        <button class="pill-btn" id="btnCancelNext" data-i18n="btnCancel">Annuler</button>
       </div>
     </div>
 
@@ -612,32 +612,32 @@
       <!-- Top bar -->
       <div class="top-scrim">
         <div class="top-left">
-          <button class="icon-btn" id="btnBack" title="Retour à la bibliothèque (Échap)">
+          <button class="icon-btn" id="btnBack" data-i18n-title="titleBack" title="Retour à la bibliothèque (Échap)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
           </button>
-          <div class="top-drag-zone" id="topDragZone" title="Glisser pour déplacer • Double-clic pour plein écran">
+          <div class="top-drag-zone" id="topDragZone" data-i18n-title="titleDragZone" title="Glisser pour déplacer • Double-clic pour plein écran">
             <div class="video-title" id="videoTitle">Zakiev Player</div>
             <div class="video-sub" id="videoSub"></div>
           </div>
         </div>
         <div class="top-right">
-          <button class="icon-btn" id="btnSubtitles" title="Sous-titres (C)">
+          <button class="icon-btn" id="btnSubtitles" data-i18n-title="titleSubtitles" title="Sous-titres (C)">
             <span class="cc-badge">CC</span>
           </button>
-          <button class="icon-btn" id="btnInfo" title="Infos TMDB (I)">
+          <button class="icon-btn" id="btnInfo" data-i18n-title="titleInfo" title="Infos TMDB (I)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
           </button>
-          <button class="icon-btn" id="btnSettings" title="Audio, sous-titres, vitesse &amp; format">
+          <button class="icon-btn" id="btnSettings" data-i18n-title="titleSettings" title="Audio, sous-titres, vitesse &amp; format">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
-          <button class="icon-btn" id="btnFullscreen" title="Plein écran (F)">
+          <button class="icon-btn" id="btnFullscreen" data-i18n-title="titleFullscreen" title="Plein écran (F)">
             <svg id="fsIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
           </button>
           <span class="top-divider"></span>
-          <button class="icon-btn" id="btnMinimize" title="Réduire la fenêtre">
+          <button class="icon-btn" id="btnMinimize" data-i18n-title="titleMinimize" title="Réduire la fenêtre">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>
           </button>
-          <button class="icon-btn close-video" id="btnCloseVideo" title="Fermer la vidéo et revenir à la bibliothèque (Échap)">
+          <button class="icon-btn close-video" id="btnCloseVideo" data-i18n-title="titleCloseVideo" title="Fermer la vidéo et revenir à la bibliothèque (Échap)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
@@ -645,19 +645,19 @@
 
       <!-- Center YouTube-style floating transport controls -->
       <div class="center-controls">
-        <button class="transport-btn hidden" id="btnPrevEp" title="Épisode précédent (P)">
+        <button class="transport-btn hidden" id="btnPrevEp" data-i18n-title="titlePrevEp" title="Épisode précédent (P)">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
         </button>
-        <button class="transport-btn" id="btnBack10" title="Reculer de 10 s (←)">
+        <button class="transport-btn" id="btnBack10" data-i18n-title="titleBack10" title="Reculer de 10 s (←)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.5" font-weight="800">10</text></svg>
         </button>
-        <button class="transport-btn play-main" id="btnPlayPause" title="Lecture / Pause (Espace)">
+        <button class="transport-btn play-main" id="btnPlayPause" data-i18n-title="titlePlayPause" title="Lecture / Pause (Espace)">
           <svg id="playPauseIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
         </button>
-        <button class="transport-btn" id="btnFwd10" title="Avancer de 10 s (→)">
+        <button class="transport-btn" id="btnFwd10" data-i18n-title="titleFwd10" title="Avancer de 10 s (→)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.5" font-weight="800">10</text></svg>
         </button>
-        <button class="transport-btn hidden" id="btnNextEp" title="Épisode suivant (N)">
+        <button class="transport-btn hidden" id="btnNextEp" data-i18n-title="titleNextEp" title="Épisode suivant (N)">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
         </button>
       </div>
@@ -675,10 +675,10 @@
         <div class="bottom-bar">
           <div class="bottom-left">
             <div class="vol-group">
-              <button class="icon-btn" id="btnMute" title="Muet (M)" style="width:34px;height:34px;">
+              <button class="icon-btn" id="btnMute" data-i18n-title="titleMute" title="Muet (M)" style="width:34px;height:34px;">
                 <svg id="volIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
               </button>
-              <input class="vol-slider" id="volSlider" type="range" min="0" max="150" step="1" value="100" title="Volume" />
+              <input class="vol-slider" id="volSlider" type="range" min="0" max="150" step="1" value="100" data-i18n-title="titleVolume" title="Volume" />
             </div>
             <div class="time-text">
               <span id="timeCur">00:00</span> <span class="dim">/</span> <span class="dim" id="timeDur">00:00</span>
@@ -686,10 +686,10 @@
           </div>
 
           <div class="bottom-right">
-            <button class="speed-chip" id="btnSpeedChip" title="Vitesse de lecture">1×</button>
-            <button class="more-ep-btn hidden" id="btnMoreEpisodes" title="Plus d'épisodes (E)">
+            <button class="speed-chip" id="btnSpeedChip" data-i18n-title="titleSpeed" title="Vitesse de lecture">1×</button>
+            <button class="more-ep-btn hidden" id="btnMoreEpisodes" data-i18n-title="titleMoreEpisodes" title="Plus d'épisodes (E)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10"/><polygon points="10 8 15 10 10 12 10 8" fill="currentColor" stroke="none"/></svg>
-              <span>Plus d'épisodes</span>
+              <span data-i18n="moreEpisodes">Plus d'épisodes</span>
             </button>
           </div>
         </div>
@@ -699,8 +699,8 @@
     <!-- Right-side slide-in drawer (Episodes / Infos TMDB / Paramètres) -->
     <aside class="drawer" id="drawer">
       <div class="drawer-header">
-        <div class="drawer-title" id="drawerTitle">Plus d'épisodes</div>
-        <button class="icon-btn" id="btnCloseDrawer" style="width:32px;height:32px;" title="Fermer (Échap)">
+        <div class="drawer-title" id="drawerTitle" data-i18n="moreEpisodes">Plus d'épisodes</div>
+        <button class="icon-btn" id="btnCloseDrawer" style="width:32px;height:32px;" data-i18n-title="titleCloseDrawer" title="Fermer (Échap)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>

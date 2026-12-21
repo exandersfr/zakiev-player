@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import fr.zakiev.player.R
 import java.io.File
 
 data class ResolvedMediaMeta(
@@ -25,7 +26,7 @@ object UriMetaResolver {
             ?: queryDisplayName(context, uri)
             ?: resolvedPath?.let { File(it).name }
             ?: uri.lastPathSegment
-            ?: "Vidéo locale"
+            ?: context.getString(R.string.local_video_fallback)
         val cleanTitle = stripExtension(rawName)
         val key = resolvedPath?.takeIf { it.isNotBlank() } ?: uri.toString()
         return ResolvedMediaMeta(

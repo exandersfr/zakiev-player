@@ -1,15 +1,904 @@
 (() => {
   "use strict";
 
+  const SUPPORTED_LANGS = new Set(["fr", "en", "es", "pt", "de", "it"]);
+
+  function detectLang() {
+    const langs = Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : [navigator.language || "en"];
+    const primary = String(langs[0] || "en").toLowerCase().split(/[-_]/)[0];
+    return SUPPORTED_LANGS.has(primary) ? primary : "en";
+  }
+
+  let currentLang = detectLang();
+
+  const I18N = {
+    fr: {
+      brandSub: "Passerelle PC Windows pour Zakiev Player (zéro copie)",
+      btnPickFiles: "+ Fichiers",
+      btnPickFolder: "+ Dossier",
+      btnRescan: "Actualiser",
+      btnSettings: "Paramètres",
+      btnAbout: "À propos",
+      updateAvailable: "Mise à jour disponible",
+      updateAvailableDyn: "Mise à jour {latest} disponible (actuelle : v{current})",
+      updateSubtitle: "Mise à jour officielle vérifiée (SHA-256) • Redémarrage automatique.",
+      btnInstallUpdate: "Installer maintenant",
+      btnReleasePage: "Voir sur GitHub",
+      preparing: "Préparation...",
+      lanStatusActive: "Serveur LAN actif — prêt pour Zakiev Player",
+      lanHint: "Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :",
+      pinLabel: "Code PIN d'accès",
+      pinShow: "Afficher",
+      pinHide: "Masquer",
+      pinToggleTitle: "Afficher ou masquer",
+      pinCopy: "Copier",
+      pinCopyTitle: "Copier le PIN",
+      pinNew: "Nouveau",
+      pinNewTitle: "Générer un nouveau PIN",
+      pinCopiedToast: "Code PIN copié !",
+      pinFallbackToast: "PIN : {pin}",
+      statOnline: "En ligne",
+      statOffline: "Hors ligne",
+      dropHintHtml: "<strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.",
+      btnRefreshTmdb: "Compléter TMDB",
+      searchPlaceholder: "Rechercher un film, une série, un dossier...",
+      filterAll: "Tous",
+      filterMovies: "Films",
+      filterSeries: "Séries",
+      filterOnline: "En ligne",
+      filterOffline: "Hors ligne",
+      filterNoTmdb: "Sans TMDB",
+      footerPrefix: "Un projet",
+      footerMid: "• par",
+      footerAbout: "Zakiev Bridge • À propos & mentions légales",
+      dropOverlayTitle: "Dépose tes films ou dossiers ici",
+      dropOverlayDesc: "Importation instantanée sans copie sur le disque + métadonnées TMDB automatiques.",
+      settingsTitle: "Paramètres — Zakiev Bridge",
+      cfgServerNameLabel: "Nom affiché sur le réseau Wi-Fi",
+      cfgPinLabel: "Nouveau code PIN (laisser vide pour conserver l'actuel)",
+      cfgPinPlaceholder: "Minimum 4 caractères",
+      cfgPinHint: "Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.",
+      cfgAudioLangLabel: "Langue audio préférée (lecteur PC)",
+      cfgAudioLangHint: "Sélectionne automatiquement la piste préférée sur les vidéos multi-audio, sans écraser tes choix manuels.",
+      audioLangAuto: "Auto (langue de Windows)",
+      audioLangFrVff: "Français (VFF prioritaire)",
+      audioLangFrVfq: "Français (VFQ prioritaire)",
+      audioLangEn: "Anglais (EN)",
+      audioLangDefault: "Défaut du fichier",
+      cfgTmdbLabel: "Clé API TMDB personnelle (optionnelle)",
+      cfgTmdbPlaceholder: "Laisser vide pour utiliser la clé officielle intégrée",
+      cfgTmdbHintDefault: "Chiffrée au repos via Windows DPAPI.",
+      cfgTmdbHintCustom: "Clé TMDB personnelle chiffrée active (laisser vide pour la conserver, ou saisir « - » pour revenir à la clé officielle).",
+      cfgTmdbHintBuiltIn: "Clé TMDB officielle intégrée active. Chiffrée au repos via Windows DPAPI.",
+      cfgTmdbHintEmpty: "Saisis ta clé API TMDB v3 personnelle (chiffrée via Windows DPAPI).",
+      btnRefreshAllTmdb: "Tout ré-analyser TMDB (corriger anciennes fiches)",
+      cfgUpdatesLabel: "Mises à jour GitHub (source officielle verrouillée)",
+      btnCheckUpdate: "Vérifier maintenant",
+      cfgUpdateHintDefault: "Zéro token requis • Vérification SHA-256 avant installation.",
+      cfgUpdateChecking: "Vérification en cours sur GitHub...",
+      cfgUpdateNewAvailable: "Nouvelle version {latest} disponible !",
+      cfgUpdateUpToDate: "Zakiev Bridge est à jour (v{current}).",
+      btnCancel: "Annuler",
+      btnSave: "Enregistrer",
+      btnClose: "Fermer",
+      btnSearch: "Chercher",
+      tmdbModalTitle: "Associer une fiche TMDB",
+      tmdbModalSeriesTitle: "Corriger la série sur TMDB",
+      tmdbSeriesDesc: "Appliquera la série choisie à tous les {count} épisode(s) en conservant leurs saisons et numéros d'épisode.",
+      tmdbSearchPlaceholder: "Titre du film ou de la série...",
+      tmdbSeasonPlaceholder: "Saison (optionnel)",
+      tmdbEpisodePlaceholder: "Épisode (optionnel)",
+      tmdbNoResults: "Aucun résultat.",
+      typeSeries: "Série",
+      typeMovie: "Film",
+      aboutRepoLabel: "Dépôt officiel :",
+      aboutPrivacy: "Politique de confidentialité",
+      aboutLegal: "Mentions légales",
+      aboutUsageTitle: "Clause d'usage",
+      aboutUsageBody: "Zakiev Bridge est une passerelle locale personnelle destinée à indexer et diffuser vos propres fichiers vidéo sur votre réseau local (LAN) vers Zakiev Player. Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.",
+      aboutTmdbTitle: "Attribution TMDB",
+      aboutTmdbBody: "Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.",
+      aboutLicensesTitle: "Licences open-source",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />• libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Activer le lecteur vidéo intégré",
+      engineDefaultTarget: "tes films et séries",
+      engineDescHtml: "Pour lire <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tes films et séries</strong> (MKV 4K HDR, multi-audio, sous-titres internes) directement dans Zakiev Bridge, le moteur open-source <strong>libmpv (LGPL)</strong> doit être téléchargé une seule fois (~28,4 Mo).",
+      engineCleanTitle: "Installation propre & vérifiée",
+      engineCleanHtml: "• Vérification cryptographique <strong>SHA-256</strong> stricte avant chargement<br />• Aucune demande administrateur (UAC) et aucun fichier créé à côté du <code>.exe</code><br />• Emplacement : <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Télécharger et regarder",
+      enginePrepDownload: "Préparation du téléchargement...",
+      engineInstalling: "Installation...",
+      engineInstalledToast: "Moteur vidéo libmpv installé !",
+      engineInstallError: "Erreur lors de l'installation du moteur vidéo.",
+      updatingFallback: "Mise à jour...",
+      updateErrorFallback: "Erreur lors de la mise à jour.",
+      unitGb: "Go",
+      unitMb: "Mo",
+      watchedTitle: "Vu (≥ 95 %)",
+      inProgressTitle: "En cours ({pct} %)",
+      emptyLibraryTitle: "Ta bibliothèque Zakiev Bridge est vide",
+      emptyLibraryDesc: "Glisse-dépose des fichiers vidéo ou dossiers ici, ou clique sur « + Fichiers » / « + Dossier ».",
+      emptyFilterTitle: "Aucun média ne correspond à ce filtre",
+      emptyFilterDesc: "Modifie ta recherche ou réinitialise les filtres.",
+      badgeSeriesPlaceholder: "SÉRIE",
+      badgeOfflineCount: "{count} hors ligne",
+      seasonCountOne: "1 saison",
+      seasonCountMany: "{count} saisons",
+      epShort: "{count} ép.",
+      watchTitle: "Regarder",
+      playWatch: "▶ Regarder",
+      playWatchAgain: "▶ Revoir",
+      playResume: "▶ Reprendre",
+      playResumeAt: "▶ Reprendre ({time})",
+      playWatchCode: "▶ Regarder {code}",
+      playRewatchCode: "▶ Revoir {code}",
+      playResumeCodeAt: "▶ Reprendre {code} ({time})",
+      navBackLibrary: "← Bibliothèque",
+      navBackMosaic: "← Retour à la mosaïque",
+      btnFixTmdbSeries: "Corriger fiche TMDB (toute la série)",
+      btnTmdbSeriesShort: "TMDB série",
+      seasonHeading: "Saison {num}",
+      episodeCountOne: "1 épisode",
+      episodeCountMany: "{count} épisodes",
+      onlineRatio: "{online}/{total} en ligne",
+      subShort: "{count} ST",
+      btnRemove: "Retirer",
+      noTmdbYet: "Aucune fiche TMDB associée pour le moment.",
+      directorLabel: "Réalisation :",
+      castLabel: "Avec :",
+      fileLabel: "Fichier :",
+      subtitlesCount: "{count} sous-titre(s)",
+      driveOffline: "Disque hors ligne",
+      btnFromStart: "Depuis le début",
+      btnFixTmdb: "Corriger la fiche TMDB",
+      btnRemoveCatalog: "Retirer du catalogue",
+    },
+    en: {
+      brandSub: "Windows PC bridge for Zakiev Player (zero copy)",
+      btnPickFiles: "+ Files",
+      btnPickFolder: "+ Folder",
+      btnRescan: "Refresh",
+      btnSettings: "Settings",
+      btnAbout: "About",
+      updateAvailable: "Update available",
+      updateAvailableDyn: "Update {latest} available (current: v{current})",
+      updateSubtitle: "Verified official update (SHA-256) • Automatic restart.",
+      btnInstallUpdate: "Install now",
+      btnReleasePage: "View on GitHub",
+      preparing: "Preparing...",
+      lanStatusActive: "LAN server active — ready for Zakiev Player",
+      lanHint: "Auto-discovered on Wi-Fi (UDP 8766) or enter this address in Zakiev Player:",
+      pinLabel: "Access PIN",
+      pinShow: "Show",
+      pinHide: "Hide",
+      pinToggleTitle: "Show or hide",
+      pinCopy: "Copy",
+      pinCopyTitle: "Copy PIN",
+      pinNew: "New",
+      pinNewTitle: "Generate a new PIN",
+      pinCopiedToast: "PIN copied!",
+      pinFallbackToast: "PIN: {pin}",
+      statOnline: "Online",
+      statOffline: "Offline",
+      dropHintHtml: "<strong>Drag &amp; Drop active:</strong> drop your movies, series, or folders right into this window. No files are copied.",
+      btnRefreshTmdb: "Fetch missing TMDB",
+      searchPlaceholder: "Search a movie, series, or folder...",
+      filterAll: "All",
+      filterMovies: "Movies",
+      filterSeries: "Series",
+      filterOnline: "Online",
+      filterOffline: "Offline",
+      filterNoTmdb: "No TMDB",
+      footerPrefix: "A project by",
+      footerMid: "• via",
+      footerAbout: "Zakiev Bridge • About & legal notices",
+      dropOverlayTitle: "Drop your movies or folders here",
+      dropOverlayDesc: "Instant zero-copy import + automatic TMDB metadata.",
+      settingsTitle: "Settings — Zakiev Bridge",
+      cfgServerNameLabel: "Display name on Wi-Fi network",
+      cfgPinLabel: "New PIN code (leave empty to keep current)",
+      cfgPinPlaceholder: "At least 4 characters",
+      cfgPinHint: "Stored hashed (Argon2id) and encrypted locally via Windows DPAPI.",
+      cfgAudioLangLabel: "Preferred audio language (PC player)",
+      cfgAudioLangHint: "Automatically selects your preferred track on multi-audio videos without overriding manual choices.",
+      audioLangAuto: "Auto (Windows language)",
+      audioLangFrVff: "French (VFF priority)",
+      audioLangFrVfq: "French (VFQ priority)",
+      audioLangEn: "English (EN)",
+      audioLangDefault: "File default",
+      cfgTmdbLabel: "Personal TMDB API key (optional)",
+      cfgTmdbPlaceholder: "Leave empty to use built-in official key",
+      cfgTmdbHintDefault: "Encrypted at rest via Windows DPAPI.",
+      cfgTmdbHintCustom: "Encrypted personal TMDB key active (leave empty to keep it, or enter \"-\" to revert to the official key).",
+      cfgTmdbHintBuiltIn: "Built-in official TMDB key active. Encrypted at rest via Windows DPAPI.",
+      cfgTmdbHintEmpty: "Enter your personal TMDB v3 API key (encrypted via Windows DPAPI).",
+      btnRefreshAllTmdb: "Re-scan all TMDB metadata (fix old entries)",
+      cfgUpdatesLabel: "GitHub Updates (locked official source)",
+      btnCheckUpdate: "Check now",
+      cfgUpdateHintDefault: "No token required • SHA-256 verified before install.",
+      cfgUpdateChecking: "Checking GitHub for updates...",
+      cfgUpdateNewAvailable: "New version {latest} available!",
+      cfgUpdateUpToDate: "Zakiev Bridge is up to date (v{current}).",
+      btnCancel: "Cancel",
+      btnSave: "Save",
+      btnClose: "Close",
+      btnSearch: "Search",
+      tmdbModalTitle: "Match TMDB entry",
+      tmdbModalSeriesTitle: "Fix series on TMDB",
+      tmdbSeriesDesc: "Will apply the selected series to all {count} episode(s) while keeping their season and episode numbers.",
+      tmdbSearchPlaceholder: "Movie or series title...",
+      tmdbSeasonPlaceholder: "Season (optional)",
+      tmdbEpisodePlaceholder: "Episode (optional)",
+      tmdbNoResults: "No results.",
+      typeSeries: "Series",
+      typeMovie: "Movie",
+      aboutRepoLabel: "Official repository:",
+      aboutPrivacy: "Privacy Policy",
+      aboutLegal: "Legal Notices",
+      aboutUsageTitle: "Usage Notice",
+      aboutUsageBody: "Zakiev Bridge is a personal local gateway designed to index and stream your own video files over your local network (LAN) to Zakiev Player. It does not provide, host, or distribute any audiovisual content.",
+      aboutTmdbTitle: "TMDB Attribution",
+      aboutTmdbBody: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+      aboutLicensesTitle: "Open-source licenses",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT License<br />• libmpv (on-demand PC video engine) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Enable built-in video player",
+      engineDefaultTarget: "your movies and series",
+      engineDescHtml: "To play <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">your movies and series</strong> (4K HDR MKV, multi-audio, embedded subtitles) directly in Zakiev Bridge, the open-source <strong>libmpv (LGPL)</strong> engine must be downloaded once (~28.4 MB).",
+      engineCleanTitle: "Clean & verified installation",
+      engineCleanHtml: "• Strict <strong>SHA-256</strong> cryptographic verification before loading<br />• No administrator prompt (UAC) and no files created next to the <code>.exe</code><br />• Location: <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Download & watch",
+      enginePrepDownload: "Preparing download...",
+      engineInstalling: "Installing...",
+      engineInstalledToast: "libmpv video engine installed!",
+      engineInstallError: "Failed to install video engine.",
+      updatingFallback: "Updating...",
+      updateErrorFallback: "Update failed.",
+      unitGb: "GB",
+      unitMb: "MB",
+      watchedTitle: "Watched (≥ 95%)",
+      inProgressTitle: "In progress ({pct}%)",
+      emptyLibraryTitle: "Your Zakiev Bridge library is empty",
+      emptyLibraryDesc: "Drag & drop video files or folders here, or click \"+ Files\" / \"+ Folder\".",
+      emptyFilterTitle: "No media matches this filter",
+      emptyFilterDesc: "Adjust your search or reset the filters.",
+      badgeSeriesPlaceholder: "SERIES",
+      badgeOfflineCount: "{count} offline",
+      seasonCountOne: "1 season",
+      seasonCountMany: "{count} seasons",
+      epShort: "{count} ep.",
+      watchTitle: "Watch",
+      playWatch: "▶ Watch",
+      playWatchAgain: "▶ Watch again",
+      playResume: "▶ Resume",
+      playResumeAt: "▶ Resume ({time})",
+      playWatchCode: "▶ Watch {code}",
+      playRewatchCode: "▶ Watch {code} again",
+      playResumeCodeAt: "▶ Resume {code} ({time})",
+      navBackLibrary: "← Library",
+      navBackMosaic: "← Back to library",
+      btnFixTmdbSeries: "Fix TMDB match (entire series)",
+      btnTmdbSeriesShort: "Series TMDB",
+      seasonHeading: "Season {num}",
+      episodeCountOne: "1 episode",
+      episodeCountMany: "{count} episodes",
+      onlineRatio: "{online}/{total} online",
+      subShort: "{count} SUB",
+      btnRemove: "Remove",
+      noTmdbYet: "No TMDB metadata matched yet.",
+      directorLabel: "Director:",
+      castLabel: "Cast:",
+      fileLabel: "File:",
+      subtitlesCount: "{count} subtitle(s)",
+      driveOffline: "Drive offline",
+      btnFromStart: "From start",
+      btnFixTmdb: "Fix TMDB match",
+      btnRemoveCatalog: "Remove from library",
+    },
+    es: {
+      brandSub: "Pasarela PC Windows para Zakiev Player (sin copias)",
+      btnPickFiles: "+ Archivos",
+      btnPickFolder: "+ Carpeta",
+      btnRescan: "Actualizar",
+      btnSettings: "Ajustes",
+      btnAbout: "Acerca de",
+      updateAvailable: "Actualización disponible",
+      updateAvailableDyn: "Actualización {latest} disponible (actual: v{current})",
+      updateSubtitle: "Actualización oficial verificada (SHA-256) • Reinicio automático.",
+      btnInstallUpdate: "Instalar ahora",
+      btnReleasePage: "Ver en GitHub",
+      preparing: "Preparando...",
+      lanStatusActive: "Servidor LAN activo — listo para Zakiev Player",
+      lanHint: "Detección automática por Wi-Fi (UDP 8766) o introduce esta dirección en Zakiev Player:",
+      pinLabel: "Código PIN de acceso",
+      pinShow: "Mostrar",
+      pinHide: "Ocultar",
+      pinToggleTitle: "Mostrar u ocultar",
+      pinCopy: "Copiar",
+      pinCopyTitle: "Copiar PIN",
+      pinNew: "Nuevo",
+      pinNewTitle: "Generar nuevo PIN",
+      pinCopiedToast: "¡Código PIN copiado!",
+      pinFallbackToast: "PIN: {pin}",
+      statOnline: "En línea",
+      statOffline: "Sin conexión",
+      dropHintHtml: "<strong>Arrastrar y soltar activo:</strong> suelta tus películas, series o carpetas aquí. No se copia ningún archivo.",
+      btnRefreshTmdb: "Completar TMDB",
+      searchPlaceholder: "Buscar película, serie o carpeta...",
+      filterAll: "Todos",
+      filterMovies: "Películas",
+      filterSeries: "Series",
+      filterOnline: "En línea",
+      filterOffline: "Sin conexión",
+      filterNoTmdb: "Sin TMDB",
+      footerPrefix: "Un proyecto",
+      footerMid: "• por",
+      footerAbout: "Zakiev Bridge • Acerca de y avisos legales",
+      dropOverlayTitle: "Suelta tus películas o carpetas aquí",
+      dropOverlayDesc: "Importación instantánea sin copiar al disco + metadatos TMDB automáticos.",
+      settingsTitle: "Ajustes — Zakiev Bridge",
+      cfgServerNameLabel: "Nombre mostrado en la red Wi-Fi",
+      cfgPinLabel: "Nuevo código PIN (dejar vacío para mantener el actual)",
+      cfgPinPlaceholder: "Mínimo 4 caracteres",
+      cfgPinHint: "Guardado con hash (Argon2id) y cifrado localmente mediante Windows DPAPI.",
+      cfgAudioLangLabel: "Idioma de audio preferido (reproductor PC)",
+      cfgAudioLangHint: "Selecciona automáticamente la pista preferida en vídeos multiaudio sin sobrescribir tus elecciones manuales.",
+      audioLangAuto: "Auto (idioma de Windows)",
+      audioLangFrVff: "Francés (prioridad VFF)",
+      audioLangFrVfq: "Francés (prioridad VFQ)",
+      audioLangEn: "Inglés (EN)",
+      audioLangDefault: "Predeterminado del archivo",
+      cfgTmdbLabel: "Clave API TMDB personal (opcional)",
+      cfgTmdbPlaceholder: "Dejar vacío para usar la clave oficial integrada",
+      cfgTmdbHintDefault: "Cifrada en reposo mediante Windows DPAPI.",
+      cfgTmdbHintCustom: "Clave TMDB personal cifrada activa (deja vacío para conservarla o escribe \"-\" para volver a la clave oficial).",
+      cfgTmdbHintBuiltIn: "Clave TMDB oficial integrada activa. Cifrada en reposo mediante Windows DPAPI.",
+      cfgTmdbHintEmpty: "Introduce tu clave API TMDB v3 personal (cifrada mediante Windows DPAPI).",
+      btnRefreshAllTmdb: "Reanalizar todo TMDB (corregir fichas antiguas)",
+      cfgUpdatesLabel: "Actualizaciones GitHub (fuente oficial bloqueada)",
+      btnCheckUpdate: "Comprobar ahora",
+      cfgUpdateHintDefault: "Sin token • Verificación SHA-256 antes de instalar.",
+      cfgUpdateChecking: "Comprobando actualizaciones en GitHub...",
+      cfgUpdateNewAvailable: "¡Nueva versión {latest} disponible!",
+      cfgUpdateUpToDate: "Zakiev Bridge está actualizado (v{current}).",
+      btnCancel: "Cancelar",
+      btnSave: "Guardar",
+      btnClose: "Cerrar",
+      btnSearch: "Buscar",
+      tmdbModalTitle: "Asociar ficha TMDB",
+      tmdbModalSeriesTitle: "Corregir serie en TMDB",
+      tmdbSeriesDesc: "Aplicará la serie elegida a los {count} episodio(s) manteniendo sus temporadas y números de episodio.",
+      tmdbSearchPlaceholder: "Título de la película o serie...",
+      tmdbSeasonPlaceholder: "Temporada (opcional)",
+      tmdbEpisodePlaceholder: "Episodio (opcional)",
+      tmdbNoResults: "Sin resultados.",
+      typeSeries: "Serie",
+      typeMovie: "Película",
+      aboutRepoLabel: "Repositorio oficial:",
+      aboutPrivacy: "Política de privacidad",
+      aboutLegal: "Aviso legal",
+      aboutUsageTitle: "Condiciones de uso",
+      aboutUsageBody: "Zakiev Bridge es una pasarela local personal para indexar y transmitir tus propios archivos de vídeo en tu red local (LAN) hacia Zakiev Player. No proporciona, aloja ni distribuye contenido audiovisual.",
+      aboutTmdbTitle: "Atribución TMDB",
+      aboutTmdbBody: "Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB.",
+      aboutLicensesTitle: "Licencias de código abierto",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licencia MIT<br />• libmpv (motor de vídeo PC bajo demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Activar el reproductor de vídeo integrado",
+      engineDefaultTarget: "tus películas y series",
+      engineDescHtml: "Para reproducir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tus películas y series</strong> (MKV 4K HDR, multiaudio, subtítulos internos) directamente en Zakiev Bridge, el motor open-source <strong>libmpv (LGPL)</strong> debe descargarse una sola vez (~28,4 MB).",
+      engineCleanTitle: "Instalación limpia y verificada",
+      engineCleanHtml: "• Verificación criptográfica <strong>SHA-256</strong> estricta antes de cargar<br />• Sin permisos de administrador (UAC) y sin archivos junto al <code>.exe</code><br />• Ubicación: <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Descargar y ver",
+      enginePrepDownload: "Preparando descarga...",
+      engineInstalling: "Instalando...",
+      engineInstalledToast: "¡Motor de vídeo libmpv instalado!",
+      engineInstallError: "Error al instalar el motor de vídeo.",
+      updatingFallback: "Actualizando...",
+      updateErrorFallback: "Error durante la actualización.",
+      unitGb: "GB",
+      unitMb: "MB",
+      watchedTitle: "Visto (≥ 95 %)",
+      inProgressTitle: "En curso ({pct} %)",
+      emptyLibraryTitle: "Tu biblioteca de Zakiev Bridge está vacía",
+      emptyLibraryDesc: "Arrastra y suelta archivos de vídeo o carpetas aquí, o haz clic en «+ Archivos» / «+ Carpeta».",
+      emptyFilterTitle: "Ningún medio coincide con este filtro",
+      emptyFilterDesc: "Modifica tu búsqueda o restablece los filtros.",
+      badgeSeriesPlaceholder: "SERIE",
+      badgeOfflineCount: "{count} sin conexión",
+      seasonCountOne: "1 temporada",
+      seasonCountMany: "{count} temporadas",
+      epShort: "{count} ep.",
+      watchTitle: "Ver",
+      playWatch: "▶ Ver",
+      playWatchAgain: "▶ Ver de nuevo",
+      playResume: "▶ Reanudar",
+      playResumeAt: "▶ Reanudar ({time})",
+      playWatchCode: "▶ Ver {code}",
+      playRewatchCode: "▶ Ver {code} de nuevo",
+      playResumeCodeAt: "▶ Reanudar {code} ({time})",
+      navBackLibrary: "← Biblioteca",
+      navBackMosaic: "← Volver al catálogo",
+      btnFixTmdbSeries: "Corregir ficha TMDB (toda la serie)",
+      btnTmdbSeriesShort: "TMDB serie",
+      seasonHeading: "Temporada {num}",
+      episodeCountOne: "1 episodio",
+      episodeCountMany: "{count} episodios",
+      onlineRatio: "{online}/{total} en línea",
+      subShort: "{count} SUB",
+      btnRemove: "Quitar",
+      noTmdbYet: "Ninguna ficha TMDB asociada por ahora.",
+      directorLabel: "Dirección:",
+      castLabel: "Reparto:",
+      fileLabel: "Archivo:",
+      subtitlesCount: "{count} subtítulo(s)",
+      driveOffline: "Disco desconectado",
+      btnFromStart: "Desde el principio",
+      btnFixTmdb: "Corregir ficha TMDB",
+      btnRemoveCatalog: "Quitar del catálogo",
+    },
+    pt: {
+      brandSub: "Ponte PC Windows para o Zakiev Player (zero cópia)",
+      btnPickFiles: "+ Arquivos",
+      btnPickFolder: "+ Pasta",
+      btnRescan: "Atualizar",
+      btnSettings: "Configurações",
+      btnAbout: "Sobre",
+      updateAvailable: "Atualização disponível",
+      updateAvailableDyn: "Atualização {latest} disponível (atual: v{current})",
+      updateSubtitle: "Atualização oficial verificada (SHA-256) • Reinício automático.",
+      btnInstallUpdate: "Instalar agora",
+      btnReleasePage: "Ver no GitHub",
+      preparing: "Preparando...",
+      lanStatusActive: "Servidor LAN ativo — pronto para o Zakiev Player",
+      lanHint: "Descoberta automática no Wi-Fi (UDP 8766) ou digite este endereço no Zakiev Player:",
+      pinLabel: "Código PIN de acesso",
+      pinShow: "Mostrar",
+      pinHide: "Ocultar",
+      pinToggleTitle: "Mostrar ou ocultar",
+      pinCopy: "Copiar",
+      pinCopyTitle: "Copiar PIN",
+      pinNew: "Novo",
+      pinNewTitle: "Gerar novo PIN",
+      pinCopiedToast: "Código PIN copiado!",
+      pinFallbackToast: "PIN: {pin}",
+      statOnline: "Online",
+      statOffline: "Offline",
+      dropHintHtml: "<strong>Arrastar e soltar ativo:</strong> solte seus filmes, séries ou pastas aqui. Nenhum arquivo é copiado.",
+      btnRefreshTmdb: "Completar TMDB",
+      searchPlaceholder: "Pesquisar filme, série ou pasta...",
+      filterAll: "Todos",
+      filterMovies: "Filmes",
+      filterSeries: "Séries",
+      filterOnline: "Online",
+      filterOffline: "Offline",
+      filterNoTmdb: "Sem TMDB",
+      footerPrefix: "Um projeto",
+      footerMid: "• por",
+      footerAbout: "Zakiev Bridge • Sobre e avisos legais",
+      dropOverlayTitle: "Solte seus filmes ou pastas aqui",
+      dropOverlayDesc: "Importação instantânea sem cópia no disco + metadados TMDB automáticos.",
+      settingsTitle: "Configurações — Zakiev Bridge",
+      cfgServerNameLabel: "Nome exibido na rede Wi-Fi",
+      cfgPinLabel: "Novo código PIN (deixe vazio para manter o atual)",
+      cfgPinPlaceholder: "Mínimo 4 caracteres",
+      cfgPinHint: "Armazenado com hash (Argon2id) e criptografado localmente via Windows DPAPI.",
+      cfgAudioLangLabel: "Idioma de áudio preferido (player PC)",
+      cfgAudioLangHint: "Seleciona automaticamente a faixa preferida em vídeos multiáudio sem sobrescrever escolhas manuais.",
+      audioLangAuto: "Auto (idioma do Windows)",
+      audioLangFrVff: "Francês (prioridade VFF)",
+      audioLangFrVfq: "Francês (prioridade VFQ)",
+      audioLangEn: "Inglês (EN)",
+      audioLangDefault: "Padrão do arquivo",
+      cfgTmdbLabel: "Chave API TMDB pessoal (opcional)",
+      cfgTmdbPlaceholder: "Deixe vazio para usar a chave oficial integrada",
+      cfgTmdbHintDefault: "Criptografada em repouso via Windows DPAPI.",
+      cfgTmdbHintCustom: "Chave TMDB pessoal criptografada ativa (deixe vazio para manter ou digite \"-\" para voltar à chave oficial).",
+      cfgTmdbHintBuiltIn: "Chave TMDB oficial integrada ativa. Criptografada em repouso via Windows DPAPI.",
+      cfgTmdbHintEmpty: "Insira sua chave API TMDB v3 pessoal (criptografada via Windows DPAPI).",
+      btnRefreshAllTmdb: "Reanalisar todo TMDB (corrigir fichas antigas)",
+      cfgUpdatesLabel: "Atualizações GitHub (fonte oficial bloqueada)",
+      btnCheckUpdate: "Verificar agora",
+      cfgUpdateHintDefault: "Zero token necessário • Verificação SHA-256 antes de instalar.",
+      cfgUpdateChecking: "Verificando atualizações no GitHub...",
+      cfgUpdateNewAvailable: "Nova versão {latest} disponível!",
+      cfgUpdateUpToDate: "Zakiev Bridge está atualizado (v{current}).",
+      btnCancel: "Cancelar",
+      btnSave: "Salvar",
+      btnClose: "Fechar",
+      btnSearch: "Pesquisar",
+      tmdbModalTitle: "Associar ficha TMDB",
+      tmdbModalSeriesTitle: "Corrigir série no TMDB",
+      tmdbSeriesDesc: "Aplicará a série escolhida a todos os {count} episódio(s), mantendo temporadas e números.",
+      tmdbSearchPlaceholder: "Título do filme ou série...",
+      tmdbSeasonPlaceholder: "Temporada (opcional)",
+      tmdbEpisodePlaceholder: "Episódio (opcional)",
+      tmdbNoResults: "Nenhum resultado.",
+      typeSeries: "Série",
+      typeMovie: "Filme",
+      aboutRepoLabel: "Repositório oficial:",
+      aboutPrivacy: "Política de privacidade",
+      aboutLegal: "Avisos legais",
+      aboutUsageTitle: "Termos de uso",
+      aboutUsageBody: "Zakiev Bridge é uma ponte local pessoal para indexar e transmitir seus próprios arquivos de vídeo na rede local (LAN) para o Zakiev Player. Não fornece, hospeda nem distribui conteúdo audiovisual.",
+      aboutTmdbTitle: "Atribuição TMDB",
+      aboutTmdbBody: "Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.",
+      aboutLicensesTitle: "Licenças open-source",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licença MIT<br />• libmpv (motor de vídeo PC sob demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Ativar player de vídeo integrado",
+      engineDefaultTarget: "seus filmes e séries",
+      engineDescHtml: "Para reproduzir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">seus filmes e séries</strong> (MKV 4K HDR, multiáudio, legendas embutidas) diretamente no Zakiev Bridge, o motor open-source <strong>libmpv (LGPL)</strong> precisa ser baixado uma única vez (~28,4 MB).",
+      engineCleanTitle: "Instalação limpa e verificada",
+      engineCleanHtml: "• Verificação criptográfica <strong>SHA-256</strong> rigorosa antes do carregamento<br />• Sem solicitação de administrador (UAC) e nenhum arquivo criado ao lado do <code>.exe</code><br />• Local: <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Baixar e assistir",
+      enginePrepDownload: "Preparando download...",
+      engineInstalling: "Instalando...",
+      engineInstalledToast: "Motor de vídeo libmpv instalado!",
+      engineInstallError: "Erro ao instalar o motor de vídeo.",
+      updatingFallback: "Atualizando...",
+      updateErrorFallback: "Erro na atualização.",
+      unitGb: "GB",
+      unitMb: "MB",
+      watchedTitle: "Assistido (≥ 95%)",
+      inProgressTitle: "Em andamento ({pct}%)",
+      emptyLibraryTitle: "Sua biblioteca Zakiev Bridge está vazia",
+      emptyLibraryDesc: "Arraste e solte vídeos ou pastas aqui, ou clique em «+ Arquivos» / «+ Pasta».",
+      emptyFilterTitle: "Nenhuma mídia corresponde a este filtro",
+      emptyFilterDesc: "Ajuste sua pesquisa ou redefina os filtros.",
+      badgeSeriesPlaceholder: "SÉRIE",
+      badgeOfflineCount: "{count} offline",
+      seasonCountOne: "1 temporada",
+      seasonCountMany: "{count} temporadas",
+      epShort: "{count} ep.",
+      watchTitle: "Assistir",
+      playWatch: "▶ Assistir",
+      playWatchAgain: "▶ Assistir novamente",
+      playResume: "▶ Retomar",
+      playResumeAt: "▶ Retomar ({time})",
+      playWatchCode: "▶ Assistir {code}",
+      playRewatchCode: "▶ Rever {code}",
+      playResumeCodeAt: "▶ Retomar {code} ({time})",
+      navBackLibrary: "← Biblioteca",
+      navBackMosaic: "← Voltar ao catálogo",
+      btnFixTmdbSeries: "Corrigir ficha TMDB (série inteira)",
+      btnTmdbSeriesShort: "TMDB série",
+      seasonHeading: "Temporada {num}",
+      episodeCountOne: "1 episódio",
+      episodeCountMany: "{count} episódios",
+      onlineRatio: "{online}/{total} online",
+      subShort: "{count} LEG",
+      btnRemove: "Remover",
+      noTmdbYet: "Nenhuma ficha TMDB associada ainda.",
+      directorLabel: "Direção:",
+      castLabel: "Elenco:",
+      fileLabel: "Arquivo:",
+      subtitlesCount: "{count} legenda(s)",
+      driveOffline: "Disco offline",
+      btnFromStart: "Do início",
+      btnFixTmdb: "Corrigir ficha TMDB",
+      btnRemoveCatalog: "Remover do catálogo",
+    },
+    de: {
+      brandSub: "Windows-PC-Bridge für Zakiev Player (ohne Kopieren)",
+      btnPickFiles: "+ Dateien",
+      btnPickFolder: "+ Ordner",
+      btnRescan: "Aktualisieren",
+      btnSettings: "Einstellungen",
+      btnAbout: "Über",
+      updateAvailable: "Update verfügbar",
+      updateAvailableDyn: "Update {latest} verfügbar (aktuell: v{current})",
+      updateSubtitle: "Verifiziertes offizielles Update (SHA-256) • Automatischer Neustart.",
+      btnInstallUpdate: "Jetzt installieren",
+      btnReleasePage: "Auf GitHub ansehen",
+      preparing: "Vorbereitung...",
+      lanStatusActive: "LAN-Server aktiv — bereit für Zakiev Player",
+      lanHint: "Automatische Erkennung im WLAN (UDP 8766) oder gib diese Adresse in Zakiev Player ein:",
+      pinLabel: "Zugangs-PIN",
+      pinShow: "Anzeigen",
+      pinHide: "Ausblenden",
+      pinToggleTitle: "Anzeigen oder ausblenden",
+      pinCopy: "Kopieren",
+      pinCopyTitle: "PIN kopieren",
+      pinNew: "Neu",
+      pinNewTitle: "Neue PIN generieren",
+      pinCopiedToast: "PIN kopiert!",
+      pinFallbackToast: "PIN: {pin}",
+      statOnline: "Online",
+      statOffline: "Offline",
+      dropHintHtml: "<strong>Drag &amp; Drop aktiv:</strong> Ziehe Filme, Serien oder Ordner direkt in dieses Fenster. Keine Datei wird kopiert.",
+      btnRefreshTmdb: "TMDB ergänzen",
+      searchPlaceholder: "Film, Serie oder Ordner suchen...",
+      filterAll: "Alle",
+      filterMovies: "Filme",
+      filterSeries: "Serien",
+      filterOnline: "Online",
+      filterOffline: "Offline",
+      filterNoTmdb: "Ohne TMDB",
+      footerPrefix: "Projekt",
+      footerMid: "• von",
+      footerAbout: "Zakiev Bridge • Über & rechtliche Hinweise",
+      dropOverlayTitle: "Filme oder Ordner hier ablegen",
+      dropOverlayDesc: "Sofortiger Import ohne Kopieren + automatische TMDB-Metadaten.",
+      settingsTitle: "Einstellungen — Zakiev Bridge",
+      cfgServerNameLabel: "Anzeigename im WLAN",
+      cfgPinLabel: "Neuer PIN-Code (leer lassen, um aktuellen zu behalten)",
+      cfgPinPlaceholder: "Mindestens 4 Zeichen",
+      cfgPinHint: "Gehasht (Argon2id) und lokal per Windows DPAPI verschlüsselt.",
+      cfgAudioLangLabel: "Bevorzugte Audiosprache (PC-Player)",
+      cfgAudioLangHint: "Wählt bei mehrsprachigen Videos automatisch die bevorzugte Spur, ohne manuelle Änderungen zu überschreiben.",
+      audioLangAuto: "Auto (Windows-Sprache)",
+      audioLangFrVff: "Französisch (VFF bevorzugt)",
+      audioLangFrVfq: "Französisch (VFQ bevorzugt)",
+      audioLangEn: "Englisch (EN)",
+      audioLangDefault: "Dateistandard",
+      cfgTmdbLabel: "Persönlicher TMDB-API-Schlüssel (optional)",
+      cfgTmdbPlaceholder: "Leer lassen für integrierten offiziellen Schlüssel",
+      cfgTmdbHintDefault: "Im Ruhezustand per Windows DPAPI verschlüsselt.",
+      cfgTmdbHintCustom: "Verschlüsselter persönlicher TMDB-Schlüssel aktiv (leer lassen zum Beibehalten oder \"-\" eingeben für offiziellen Schlüssel).",
+      cfgTmdbHintBuiltIn: "Integrierter offizieller TMDB-Schlüssel aktiv. Per Windows DPAPI verschlüsselt.",
+      cfgTmdbHintEmpty: "Gib deinen persönlichen TMDB-v3-API-Schlüssel ein (verschlüsselt per Windows DPAPI).",
+      btnRefreshAllTmdb: "Alle TMDB-Daten neu laden (alte Einträge korrigieren)",
+      cfgUpdatesLabel: "GitHub-Updates (gesperrte offizielle Quelle)",
+      btnCheckUpdate: "Jetzt prüfen",
+      cfgUpdateHintDefault: "Kein Token erforderlich • SHA-256-Prüfung vor Installation.",
+      cfgUpdateChecking: "Suche auf GitHub nach Updates...",
+      cfgUpdateNewAvailable: "Neue Version {latest} verfügbar!",
+      cfgUpdateUpToDate: "Zakiev Bridge ist aktuell (v{current}).",
+      btnCancel: "Abbrechen",
+      btnSave: "Speichern",
+      btnClose: "Schließen",
+      btnSearch: "Suchen",
+      tmdbModalTitle: "TMDB-Eintrag zuordnen",
+      tmdbModalSeriesTitle: "Serie auf TMDB korrigieren",
+      tmdbSeriesDesc: "Wendet die gewählte Serie auf alle {count} Episode(n) an und behält Staffeln und Episodennummern bei.",
+      tmdbSearchPlaceholder: "Film- oder Serientitel...",
+      tmdbSeasonPlaceholder: "Staffel (optional)",
+      tmdbEpisodePlaceholder: "Episode (optional)",
+      tmdbNoResults: "Keine Ergebnisse.",
+      typeSeries: "Serie",
+      typeMovie: "Film",
+      aboutRepoLabel: "Offizielles Repository:",
+      aboutPrivacy: "Datenschutz",
+      aboutLegal: "Impressum",
+      aboutUsageTitle: "Nutzungshinweis",
+      aboutUsageBody: "Zakiev Bridge ist ein persönliches lokales Gateway zum Indexieren und Streamen eigener Videodateien im Heimnetz (LAN) an Zakiev Player. Es stellt keine audiovisuellen Inhalte bereit, hostet oder verbreitet sie nicht.",
+      aboutTmdbTitle: "TMDB-Hinweis",
+      aboutTmdbBody: "Dieses Produkt verwendet die TMDB-API, wird jedoch weder von TMDB unterstützt noch zertifiziert.",
+      aboutLicensesTitle: "Open-Source-Lizenzen",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT-Lizenz<br />• libmpv (PC-Video-Engine bei Bedarf) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Integrierten Videoplayer aktivieren",
+      engineDefaultTarget: "deine Filme und Serien",
+      engineDescHtml: "Um <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">deine Filme und Serien</strong> (4K HDR MKV, mehrere Audiospuren, interne Untertitel) direkt in Zakiev Bridge abzuspielen, muss die Open-Source-Engine <strong>libmpv (LGPL)</strong> einmalig heruntergeladen werden (~28,4 MB).",
+      engineCleanTitle: "Saubere & verifizierte Installation",
+      engineCleanHtml: "• Strenge kryptografische <strong>SHA-256</strong>-Prüfung vor dem Laden<br />• Keine Administratorrechte (UAC) und keine Dateien neben der <code>.exe</code><br />• Speicherort: <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Laden & ansehen",
+      enginePrepDownload: "Download wird vorbereitet...",
+      engineInstalling: "Installation...",
+      engineInstalledToast: "libmpv-Video-Engine installiert!",
+      engineInstallError: "Fehler bei der Installation der Video-Engine.",
+      updatingFallback: "Aktualisiere...",
+      updateErrorFallback: "Update fehlgeschlagen.",
+      unitGb: "GB",
+      unitMb: "MB",
+      watchedTitle: "Gesehen (≥ 95 %)",
+      inProgressTitle: "In Arbeit ({pct} %)",
+      emptyLibraryTitle: "Deine Zakiev Bridge-Bibliothek ist leer",
+      emptyLibraryDesc: "Ziehe Videodateien oder Ordner hierher oder klicke auf «+ Dateien» / «+ Ordner».",
+      emptyFilterTitle: "Keine Medien entsprechen diesem Filter",
+      emptyFilterDesc: "Passe deine Suche an oder setze die Filter zurück.",
+      badgeSeriesPlaceholder: "SERIE",
+      badgeOfflineCount: "{count} offline",
+      seasonCountOne: "1 Staffel",
+      seasonCountMany: "{count} Staffeln",
+      epShort: "{count} Ep.",
+      watchTitle: "Ansehen",
+      playWatch: "▶ Ansehen",
+      playWatchAgain: "▶ Erneut ansehen",
+      playResume: "▶ Fortsetzen",
+      playResumeAt: "▶ Fortsetzen ({time})",
+      playWatchCode: "▶ {code} ansehen",
+      playRewatchCode: "▶ {code} erneut ansehen",
+      playResumeCodeAt: "▶ {code} fortsetzen ({time})",
+      navBackLibrary: "← Bibliothek",
+      navBackMosaic: "← Zurück zur Übersicht",
+      btnFixTmdbSeries: "TMDB-Eintrag korrigieren (ganze Serie)",
+      btnTmdbSeriesShort: "Serien-TMDB",
+      seasonHeading: "Staffel {num}",
+      episodeCountOne: "1 Episode",
+      episodeCountMany: "{count} Episoden",
+      onlineRatio: "{online}/{total} online",
+      subShort: "{count} UT",
+      btnRemove: "Entfernen",
+      noTmdbYet: "Noch kein TMDB-Eintrag zugeordnet.",
+      directorLabel: "Regie:",
+      castLabel: "Besetzung:",
+      fileLabel: "Datei:",
+      subtitlesCount: "{count} Untertitel",
+      driveOffline: "Laufwerk offline",
+      btnFromStart: "Von Anfang an",
+      btnFixTmdb: "TMDB korrigieren",
+      btnRemoveCatalog: "Aus Bibliothek entfernen",
+    },
+    it: {
+      brandSub: "Bridge PC Windows per Zakiev Player (zero copie)",
+      btnPickFiles: "+ File",
+      btnPickFolder: "+ Cartella",
+      btnRescan: "Aggiorna",
+      btnSettings: "Impostazioni",
+      btnAbout: "Info",
+      updateAvailable: "Aggiornamento disponibile",
+      updateAvailableDyn: "Aggiornamento {latest} disponibile (attuale: v{current})",
+      updateSubtitle: "Aggiornamento ufficiale verificato (SHA-256) • Riavvio automatico.",
+      btnInstallUpdate: "Installa ora",
+      btnReleasePage: "Vedi su GitHub",
+      preparing: "Preparazione...",
+      lanStatusActive: "Server LAN attivo — pronto per Zakiev Player",
+      lanHint: "Rilevamento automatico su Wi-Fi (UDP 8766) oppure inserisci questo indirizzo in Zakiev Player:",
+      pinLabel: "Codice PIN di accesso",
+      pinShow: "Mostra",
+      pinHide: "Nascondi",
+      pinToggleTitle: "Mostra o nascondi",
+      pinCopy: "Copia",
+      pinCopyTitle: "Copia PIN",
+      pinNew: "Nuovo",
+      pinNewTitle: "Genera nuovo PIN",
+      pinCopiedToast: "Codice PIN copiato!",
+      pinFallbackToast: "PIN: {pin}",
+      statOnline: "Online",
+      statOffline: "Offline",
+      dropHintHtml: "<strong>Trascinamento attivo:</strong> trascina film, serie o cartelle in questa finestra. Nessun file viene copiato.",
+      btnRefreshTmdb: "Completa TMDB",
+      searchPlaceholder: "Cerca film, serie o cartella...",
+      filterAll: "Tutti",
+      filterMovies: "Film",
+      filterSeries: "Serie",
+      filterOnline: "Online",
+      filterOffline: "Offline",
+      filterNoTmdb: "Senza TMDB",
+      footerPrefix: "Un progetto",
+      footerMid: "• di",
+      footerAbout: "Zakiev Bridge • Info e note legali",
+      dropOverlayTitle: "Rilascia qui i tuoi film o cartelle",
+      dropOverlayDesc: "Importazione istantanea senza copie su disco + metadati TMDB automatici.",
+      settingsTitle: "Impostazioni — Zakiev Bridge",
+      cfgServerNameLabel: "Nome mostrato sulla rete Wi-Fi",
+      cfgPinLabel: "Nuovo codice PIN (lascia vuoto per mantenere l'attuale)",
+      cfgPinPlaceholder: "Minimo 4 caratteri",
+      cfgPinHint: "Archiviato con hash (Argon2id) e crittografato localmente via Windows DPAPI.",
+      cfgAudioLangLabel: "Lingua audio preferita (lettore PC)",
+      cfgAudioLangHint: "Seleziona automaticamente la traccia preferita nei video multi-audio senza sovrascrivere le scelte manuali.",
+      audioLangAuto: "Auto (lingua di Windows)",
+      audioLangFrVff: "Francese (priorità VFF)",
+      audioLangFrVfq: "Francese (priorità VFQ)",
+      audioLangEn: "Inglese (EN)",
+      audioLangDefault: "Predefinito del file",
+      cfgTmdbLabel: "Chiave API TMDB personale (opzionale)",
+      cfgTmdbPlaceholder: "Lascia vuoto per usare la chiave ufficiale integrata",
+      cfgTmdbHintDefault: "Crittografata a riposo via Windows DPAPI.",
+      cfgTmdbHintCustom: "Chiave TMDB personale crittografata attiva (lascia vuoto per mantenerla o inserisci \"-\" per tornare alla chiave ufficiale).",
+      cfgTmdbHintBuiltIn: "Chiave TMDB ufficiale integrata attiva. Crittografata a riposo via Windows DPAPI.",
+      cfgTmdbHintEmpty: "Inserisci la tua chiave API TMDB v3 personale (crittografata via Windows DPAPI).",
+      btnRefreshAllTmdb: "Riscansiona tutto TMDB (correggi vecchie schede)",
+      cfgUpdatesLabel: "Aggiornamenti GitHub (fonte ufficiale bloccata)",
+      btnCheckUpdate: "Controlla ora",
+      cfgUpdateHintDefault: "Nessun token richiesto • Verifica SHA-256 prima dell'installazione.",
+      cfgUpdateChecking: "Controllo aggiornamenti su GitHub...",
+      cfgUpdateNewAvailable: "Nuova versione {latest} disponibile!",
+      cfgUpdateUpToDate: "Zakiev Bridge è aggiornato (v{current}).",
+      btnCancel: "Annulla",
+      btnSave: "Salva",
+      btnClose: "Chiudi",
+      btnSearch: "Cerca",
+      tmdbModalTitle: "Associa scheda TMDB",
+      tmdbModalSeriesTitle: "Correggi serie su TMDB",
+      tmdbSeriesDesc: "Applicherà la serie scelta a tutti i {count} episodio/i mantenendo stagioni e numeri di episodio.",
+      tmdbSearchPlaceholder: "Titolo del film o della serie...",
+      tmdbSeasonPlaceholder: "Stagione (opzionale)",
+      tmdbEpisodePlaceholder: "Episodio (opzionale)",
+      tmdbNoResults: "Nessun risultato.",
+      typeSeries: "Serie",
+      typeMovie: "Film",
+      aboutRepoLabel: "Repository ufficiale:",
+      aboutPrivacy: "Informativa sulla privacy",
+      aboutLegal: "Note legali",
+      aboutUsageTitle: "Condizioni d'uso",
+      aboutUsageBody: "Zakiev Bridge è un gateway locale personale per indicizzare e trasmettere i tuoi file video sulla rete locale (LAN) verso Zakiev Player. Non fornisce, ospita né distribuisce contenuti audiovisivi.",
+      aboutTmdbTitle: "Attribuzione TMDB",
+      aboutTmdbBody: "Questo prodotto utilizza l'API TMDB ma non è approvato né certificato da TMDB.",
+      aboutLicensesTitle: "Licenze open-source",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licenza MIT<br />• libmpv (motore video PC on-demand) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      engineTitle: "Attiva il lettore video integrato",
+      engineDefaultTarget: "i tuoi film e serie",
+      engineDescHtml: "Per riprodurre <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">i tuoi film e serie</strong> (MKV 4K HDR, multi-audio, sottotitoli interni) direttamente in Zakiev Bridge, il motore open-source <strong>libmpv (LGPL)</strong> va scaricato una sola volta (~28,4 MB).",
+      engineCleanTitle: "Installazione pulita e verificata",
+      engineCleanHtml: "• Verifica crittografica <strong>SHA-256</strong> rigorosa prima del caricamento<br />• Nessun permesso amministratore (UAC) e nessun file creato accanto all'<code>.exe</code><br />• Percorso: <code id=\"engineInstallDir\" style=\"word-break:break-all;\">%APPDATA%\\Zakiev Bridge\\engine</code>",
+      btnConfirmEngine: "▶ Scarica e guarda",
+      enginePrepDownload: "Preparazione download...",
+      engineInstalling: "Installazione...",
+      engineInstalledToast: "Motore video libmpv installato!",
+      engineInstallError: "Errore durante l'installazione del motore video.",
+      updatingFallback: "Aggiornamento...",
+      updateErrorFallback: "Errore di aggiornamento.",
+      unitGb: "GB",
+      unitMb: "MB",
+      watchedTitle: "Visto (≥ 95%)",
+      inProgressTitle: "In corso ({pct}%)",
+      emptyLibraryTitle: "La tua libreria Zakiev Bridge è vuota",
+      emptyLibraryDesc: "Trascina file video o cartelle qui, oppure fai clic su «+ File» / «+ Cartella».",
+      emptyFilterTitle: "Nessun elemento corrisponde a questo filtro",
+      emptyFilterDesc: "Modifica la ricerca o reimposta i filtri.",
+      badgeSeriesPlaceholder: "SERIE",
+      badgeOfflineCount: "{count} offline",
+      seasonCountOne: "1 stagione",
+      seasonCountMany: "{count} stagioni",
+      epShort: "{count} ep.",
+      watchTitle: "Guarda",
+      playWatch: "▶ Guarda",
+      playWatchAgain: "▶ Guarda di nuovo",
+      playResume: "▶ Riprendi",
+      playResumeAt: "▶ Riprendi ({time})",
+      playWatchCode: "▶ Guarda {code}",
+      playRewatchCode: "▶ Rivedi {code}",
+      playResumeCodeAt: "▶ Riprendi {code} ({time})",
+      navBackLibrary: "← Libreria",
+      navBackMosaic: "← Torna alla libreria",
+      btnFixTmdbSeries: "Correggi scheda TMDB (intera serie)",
+      btnTmdbSeriesShort: "TMDB serie",
+      seasonHeading: "Stagione {num}",
+      episodeCountOne: "1 episodio",
+      episodeCountMany: "{count} episodi",
+      onlineRatio: "{online}/{total} online",
+      subShort: "{count} SUB",
+      btnRemove: "Rimuovi",
+      noTmdbYet: "Nessuna scheda TMDB associata al momento.",
+      directorLabel: "Regia:",
+      castLabel: "Cast:",
+      fileLabel: "File:",
+      subtitlesCount: "{count} sottotitolo/i",
+      driveOffline: "Disco offline",
+      btnFromStart: "Dall'inizio",
+      btnFixTmdb: "Correggi scheda TMDB",
+      btnRemoveCatalog: "Rimuovi dalla libreria",
+    },
+  };
+
+  function t(key, vars = null) {
+    const dict = I18N[currentLang] || I18N.en;
+    let out = dict[key] ?? I18N.en[key] ?? I18N.fr[key] ?? key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        out = out.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return out;
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.lang = currentLang;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      el.innerHTML = t(el.dataset.i18nHtml);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.title = t(el.dataset.i18nTitle);
+    });
+  }
+
   const state = {
     serverName: "Zakiev Bridge",
-    version: "2.0.0",
+    version: "2.2.0",
     port: 8765,
     lanUrls: [],
     pin: "",
     pinRevealed: false,
     hasBuiltInTmdb: false,
     hasCustomTmdb: false,
+    preferredAudioLang: "auto",
     officialRepo: "exandersfr/zakiev-player",
     items: [],
     filter: "all",
@@ -43,7 +932,7 @@
       .replace(/'/g, "&#39;");
   }
 
-  const frCollator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+  let titleCollator = new Intl.Collator(currentLang, { sensitivity: "base", numeric: true });
   const naturalCollator = new Intl.Collator(undefined, { numeric: true });
 
   function isSafeTmdbImg(url) {
@@ -58,9 +947,9 @@
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return "";
     const gb = bytes / (1024 * 1024 * 1024);
-    if (gb >= 1) return `${gb.toFixed(2)} Go`;
+    if (gb >= 1) return `${gb.toFixed(2)} ${t("unitGb")}`;
     const mb = bytes / (1024 * 1024);
-    return `${mb.toFixed(0)} Mo`;
+    return `${mb.toFixed(0)} ${t("unitMb")}`;
   }
 
   function renderWatchProgressBar(progress) {
@@ -68,12 +957,12 @@
     const dur = Number(progress?.durationMs || 0);
     if (pos <= 0) return "";
     if (dur > 0 && pos / dur >= 0.95) {
-      return `<div class="watch-progress-track" title="Vu (≥ 95 %)"><div class="watch-progress-fill completed" style="width:100%"></div></div>`;
+      return `<div class="watch-progress-track" title="${escapeHtml(t("watchedTitle"))}"><div class="watch-progress-fill completed" style="width:100%"></div></div>`;
     }
     const startThreshold = dur > 0 ? Math.max(1000, Math.min(dur * 0.05, 180000)) : 180000;
     if (pos < startThreshold) return "";
     const pct = dur > 0 ? Math.min(100, Math.max(4, (pos / dur) * 100)) : 8;
-    return `<div class="watch-progress-track" title="En cours (${Math.round(pct)} %)"><div class="watch-progress-fill in-progress" style="width:${pct.toFixed(1)}%"></div></div>`;
+    return `<div class="watch-progress-track" title="${escapeHtml(t("inProgressTitle", { pct: Math.round(pct) }))}"><div class="watch-progress-fill in-progress" style="width:${pct.toFixed(1)}%"></div></div>`;
   }
 
   function normalizeSeriesTitleKey(raw) {
@@ -214,7 +1103,7 @@
     allEntries.sort((a, b) => {
       const ta = a.type === "series" ? a.title : (a.item.tmdb?.title || a.item.title);
       const tb = b.type === "series" ? b.title : (b.item.tmdb?.title || b.item.title);
-      return frCollator.compare(ta, tb);
+      return titleCollator.compare(ta, tb);
     });
 
     return { entries: allEntries, seriesMap: new Map(seriesList.map((s) => [s.seriesKey, s])) };
@@ -249,10 +1138,10 @@
     const toggleBtn = document.getElementById("btnTogglePin");
     if (state.pinRevealed) {
       pinEl.textContent = state.pin || "—";
-      toggleBtn.textContent = "Masquer";
+      toggleBtn.textContent = t("pinHide");
     } else {
       pinEl.textContent = state.pin ? "•".repeat(state.pin.length) : "—";
-      toggleBtn.textContent = "Afficher";
+      toggleBtn.textContent = t("pinShow");
     }
 
     const online = state.items.filter((i) => i.isAvailable).length;
@@ -271,16 +1160,18 @@
     }
     if (info.hasUpdate) {
       banner.classList.add("visible");
-      document.getElementById("updateTitle").textContent =
-        `Mise à jour ${info.latestVersion} disponible (actuelle : v${info.currentVersion})`;
+      document.getElementById("updateTitle").textContent = t("updateAvailableDyn", {
+        latest: info.latestVersion,
+        current: info.currentVersion,
+      });
       const canSilent = Boolean(info.downloadUrl && info.checksumsUrl);
       document.getElementById("btnInstallUpdate").style.display = canSilent ? "inline-flex" : "none";
-      statusEl.textContent = `Nouvelle version ${info.latestVersion} disponible !`;
+      statusEl.textContent = t("cfgUpdateNewAvailable", { latest: info.latestVersion });
     } else {
       banner.classList.remove("visible");
       statusEl.textContent = info.error
         ? info.error
-        : `Zakiev Bridge est à jour (v${info.currentVersion}).`;
+        : t("cfgUpdateUpToDate", { current: info.currentVersion });
     }
   }
 
@@ -321,10 +1212,8 @@
     if (filtered.length === 0) {
       return `
         <div class="empty-state">
-          <h3>${state.items.length === 0 ? "Ta bibliothèque Zakiev Bridge est vide" : "Aucun média ne correspond à ce filtre"}</h3>
-          <p>${state.items.length === 0
-            ? "Glisse-dépose des fichiers vidéo ou dossiers ici, ou clique sur « + Fichiers » / « + Dossier »."
-            : "Modifie ta recherche ou réinitialise les filtres."}</p>
+          <h3>${escapeHtml(state.items.length === 0 ? t("emptyLibraryTitle") : t("emptyFilterTitle"))}</h3>
+          <p>${escapeHtml(state.items.length === 0 ? t("emptyLibraryDesc") : t("emptyFilterDesc"))}</p>
         </div>
       `;
     }
@@ -334,7 +1223,7 @@
         const gridPoster = toGridPosterUrl(entry.posterUrl);
         const posterImg = gridPoster
           ? `<img src="${escapeHtml(gridPoster)}" alt="" loading="lazy" decoding="async" />`
-          : `<div class="poster-placeholder"><span class="poster-placeholder-ext">SÉRIE</span><span>${escapeHtml(entry.title)}</span></div>`;
+          : `<div class="poster-placeholder"><span class="poster-placeholder-ext">${escapeHtml(t("badgeSeriesPlaceholder"))}</span><span>${escapeHtml(entry.title)}</span></div>`;
 
         const seasonCount = entry.seasons.length;
         const seasonBadge = seasonCount > 1
@@ -344,14 +1233,14 @@
           ? `<span class="badge badge-rating">★ ${Number(entry.rating).toFixed(1)}</span>`
           : "";
         const statusBadge = entry.onlineCount === 0
-          ? `<span class="badge badge-offline">Hors ligne</span>`
+          ? `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}</span>`
           : entry.offlineCount > 0
-          ? `<span class="badge badge-offline">${entry.offlineCount} hors ligne</span>`
+          ? `<span class="badge badge-offline">${escapeHtml(t("badgeOfflineCount", { count: entry.offlineCount }))}</span>`
           : "";
         const subParts = [];
         if (entry.year) subParts.push(entry.year);
-        subParts.push(`${seasonCount} saison${seasonCount > 1 ? "s" : ""}`);
-        subParts.push(`${entry.episodes.length} ép.`);
+        subParts.push(seasonCount > 1 ? t("seasonCountMany", { count: seasonCount }) : t("seasonCountOne"));
+        subParts.push(t("epShort", { count: entry.episodes.length }));
 
         return `
           <article class="poster-card ${entry.onlineCount === 0 ? "offline" : ""}" data-open-series="${escapeHtml(entry.seriesKey)}">
@@ -384,7 +1273,7 @@
 
       const topLeft = item.isAvailable
         ? `<span class="badge badge-ext">${escapeHtml(item.extension)}</span>`
-        : `<span class="badge badge-offline">Hors ligne</span>`;
+        : `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}</span>`;
       const ratingBadge = m?.rating
         ? `<span class="badge badge-rating">★ ${Number(m.rating).toFixed(1)}</span>`
         : "";
@@ -393,7 +1282,7 @@
       if (m?.runtimeMinutes) subParts.push(`${m.runtimeMinutes} min`);
       if (item.sizeBytes > 0) subParts.push(formatBytes(item.sizeBytes));
       const hoverPlayBtn = item.isAvailable
-        ? `<button class="poster-play-fab" data-action="play" data-id="${escapeHtml(item.id)}" title="Regarder">▶</button>`
+        ? `<button class="poster-play-fab" data-action="play" data-id="${escapeHtml(item.id)}" title="${escapeHtml(t("watchTitle"))}">▶</button>`
         : "";
 
       return `
@@ -431,15 +1320,15 @@
   function getResumeInfo(item) {
     const p = item?.progress;
     if (!p || !p.positionMs || p.positionMs <= 5000) {
-      return { isResume: false, label: "▶ Regarder", shortLabel: "▶ Regarder" };
+      return { isResume: false, label: t("playWatch"), shortLabel: t("playWatch") };
     }
     if (p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94) {
-      return { isResume: false, label: "▶ Revoir", shortLabel: "▶ Revoir" };
+      return { isResume: false, label: t("playWatchAgain"), shortLabel: t("playWatchAgain") };
     }
     return {
       isResume: true,
-      label: `▶ Reprendre (${formatClockMs(p.positionMs)})`,
-      shortLabel: "▶ Reprendre",
+      label: t("playResumeAt", { time: formatClockMs(p.positionMs) }),
+      shortLabel: t("playResume"),
     };
   }
 
@@ -465,24 +1354,26 @@
       if (done && bestIdx + 1 < onlineEps.length) {
         const next = onlineEps[bestIdx + 1];
         const code = `S${String(next.seasonNumber).padStart(2, "0")}E${String(next.episodeNumber).padStart(2, "0")}`;
-        return { item: next.item, label: `▶ Regarder ${code}` };
+        return { item: next.item, label: t("playWatchCode", { code }) };
       }
       const code = `S${String(bestWatched.seasonNumber).padStart(2, "0")}E${String(bestWatched.episodeNumber).padStart(2, "0")}`;
       return {
         item: bestWatched.item,
-        label: done ? `▶ Revoir ${code}` : `▶ Reprendre ${code} (${formatClockMs(p.positionMs)})`,
+        label: done
+          ? t("playRewatchCode", { code })
+          : t("playResumeCodeAt", { code, time: formatClockMs(p.positionMs) }),
       };
     }
 
     const first = onlineEps[0];
     const code = `S${String(first.seasonNumber).padStart(2, "0")}E${String(first.episodeNumber).padStart(2, "0")}`;
-    return { item: first.item, label: `▶ Regarder ${code}` };
+    return { item: first.item, label: t("playWatchCode", { code }) };
   }
 
   function renderSeriesSeasonsView(series) {
     const posterImg = isSafeTmdbImg(series.posterUrl)
       ? `<img src="${escapeHtml(series.posterUrl)}" alt="" />`
-      : "SÉRIE";
+      : escapeHtml(t("badgeSeriesPlaceholder"));
 
     const genresHtml = (series.genres || [])
       .map((g) => `<span class="badge badge-genre">${escapeHtml(g)}</span>`)
@@ -491,15 +1382,18 @@
     const startPick = pickSeriesStartEpisode(series);
     const seriesPlayBtn = startPick
       ? `<button class="btn btn-play" data-action="play" data-id="${escapeHtml(startPick.item.id)}">${escapeHtml(startPick.label)}</button>`
-      : `<button class="btn btn-play" disabled>Hors ligne</button>`;
+      : `<button class="btn btn-play" disabled>${escapeHtml(t("statOffline"))}</button>`;
 
     const seasonCards = series.seasons.map((season) => {
       const thumb = isSafeTmdbImg(season.previewImage)
         ? `<img src="${escapeHtml(season.previewImage)}" alt="" loading="lazy" decoding="async" />`
         : "";
       const statusBadge = season.onlineCount === 0
-        ? `<span class="badge badge-offline">Hors ligne</span>`
-        : `<span class="badge badge-online">${season.onlineCount}/${season.episodes.length} en ligne</span>`;
+        ? `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}</span>`
+        : `<span class="badge badge-online">${escapeHtml(t("onlineRatio", { online: season.onlineCount, total: season.episodes.length }))}</span>`;
+      const epLabel = season.episodes.length > 1
+        ? t("episodeCountMany", { count: season.episodes.length })
+        : t("episodeCountOne");
       return `
         <article class="season-card" data-open-season="${season.seasonNumber}" data-series-key="${escapeHtml(series.seriesKey)}">
           <div class="season-thumb">
@@ -508,8 +1402,8 @@
           </div>
           <div class="season-body">
             <div>
-              <div class="season-name">Saison ${season.seasonNumber}</div>
-              <div class="season-count">${season.episodes.length} épisode${season.episodes.length > 1 ? "s" : ""}</div>
+              <div class="season-name">${escapeHtml(t("seasonHeading", { num: season.seasonNumber }))}</div>
+              <div class="season-count">${escapeHtml(epLabel)}</div>
             </div>
             ${statusBadge}
           </div>
@@ -517,14 +1411,21 @@
       `;
     }).join("");
 
+    const seasonSummary = series.seasons.length > 1
+      ? t("seasonCountMany", { count: series.seasons.length })
+      : t("seasonCountOne");
+    const epSummary = series.episodes.length > 1
+      ? t("episodeCountMany", { count: series.episodes.length })
+      : t("episodeCountOne");
+
     return `
       <div class="breadcrumb-bar">
         <div class="breadcrumb-trail">
-          <button class="btn btn-sm" data-nav-root="1">← Bibliothèque</button>
+          <button class="btn btn-sm" data-nav-root="1">${escapeHtml(t("navBackLibrary"))}</button>
           <span class="crumb-sep">/</span>
           <span class="crumb-current">${escapeHtml(series.title)}</span>
         </div>
-        <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">Corriger fiche TMDB (toute la série)</button>
+        <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnFixTmdbSeries"))}</button>
       </div>
 
       <section class="series-hero">
@@ -534,7 +1435,7 @@
           <div class="series-hero-meta">
             ${series.year ? `<span>${escapeHtml(series.year)}</span>` : ""}
             ${series.rating ? `<span class="badge badge-rating">★ ${Number(series.rating).toFixed(1)}</span>` : ""}
-            <span>${series.seasons.length} saison${series.seasons.length > 1 ? "s" : ""} • ${series.episodes.length} épisode${series.episodes.length > 1 ? "s" : ""}</span>
+            <span>${escapeHtml(seasonSummary)} • ${escapeHtml(epSummary)}</span>
             ${genresHtml}
           </div>
           ${series.overview ? `<div class="series-hero-overview">${escapeHtml(series.overview)}</div>` : ""}
@@ -564,12 +1465,12 @@
         ? `<img src="${escapeHtml(imgUrl)}" alt="" loading="lazy" decoding="async" />`
         : escapeHtml(code);
       const statusBadge = item.isAvailable
-        ? `<span class="badge badge-online">En ligne</span>`
-        : `<span class="badge badge-offline">Hors ligne</span>`;
+        ? `<span class="badge badge-online">${escapeHtml(t("statOnline"))}</span>`
+        : `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}</span>`;
       const metaParts = [];
       if (m?.runtimeMinutes) metaParts.push(`${m.runtimeMinutes} min`);
       if (item.sizeBytes > 0) metaParts.push(formatBytes(item.sizeBytes));
-      if (item.subtitleCount > 0) metaParts.push(`${item.subtitleCount} ST`);
+      if (item.subtitleCount > 0) metaParts.push(t("subShort", { count: item.subtitleCount }));
       metaParts.push(item.extension);
 
       const resumeInfo = getResumeInfo(item);
@@ -578,7 +1479,7 @@
         : "";
       const epPlayBtn = item.isAvailable
         ? `<button class="btn btn-play btn-sm" data-action="play" data-id="${escapeHtml(item.id)}">${escapeHtml(resumeInfo.shortLabel)}</button>`
-        : `<button class="btn btn-sm" disabled>Hors ligne</button>`;
+        : `<button class="btn btn-sm" disabled>${escapeHtml(t("statOffline"))}</button>`;
 
       return `
         <article class="episode-card ${item.isAvailable ? "" : "offline"}" data-open-episode="${escapeHtml(item.id)}" data-series-key="${escapeHtml(series.seriesKey)}" data-season-num="${seasonNumber}">
@@ -598,7 +1499,7 @@
             <div class="episode-actions">
               ${epPlayBtn}
               <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">TMDB</button>
-              <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">Retirer</button>
+              <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemove"))}</button>
             </div>
           </div>
         </article>
@@ -608,15 +1509,15 @@
     return `
       <div class="breadcrumb-bar">
         <div class="breadcrumb-trail">
-          <button class="btn btn-sm" data-nav-root="1">← Bibliothèque</button>
+          <button class="btn btn-sm" data-nav-root="1">${escapeHtml(t("navBackLibrary"))}</button>
           <span class="crumb-sep">/</span>
           <button class="btn btn-sm" data-open-series="${escapeHtml(series.seriesKey)}">${escapeHtml(series.title)}</button>
           <span class="crumb-sep">/</span>
-          <span class="crumb-current">S${season.seasonNumber} (${season.episodes.length} ép.)</span>
+          <span class="crumb-current">S${season.seasonNumber} (${escapeHtml(t("epShort", { count: season.episodes.length }))})</span>
         </div>
         <div class="season-pills">
           ${seasonPills}
-          <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">TMDB série</button>
+          <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnTmdbSeriesShort"))}</button>
         </div>
       </div>
 
@@ -637,13 +1538,13 @@
     const posterUrl = isSafeTmdbImg(m?.posterUrl) ? m.posterUrl : backdropUrl;
 
     const statusBadge = item.isAvailable
-      ? `<span class="badge badge-online">En ligne</span>`
-      : `<span class="badge badge-offline">Hors ligne${item.driveLabel ? ` (${escapeHtml(item.driveLabel)})` : ""}</span>`;
+      ? `<span class="badge badge-online">${escapeHtml(t("statOnline"))}</span>`
+      : `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}${item.driveLabel ? ` (${escapeHtml(item.driveLabel)})` : ""}</span>`;
     const genresHtml = (m?.genres || []).map((g) => `<span class="badge badge-genre">${escapeHtml(g)}</span>`).join("");
 
     const backTrail = backSeries
       ? `
-        <button class="btn btn-sm" data-nav-root="1">← Bibliothèque</button>
+        <button class="btn btn-sm" data-nav-root="1">${escapeHtml(t("navBackLibrary"))}</button>
         <span class="crumb-sep">/</span>
         <button class="btn btn-sm" data-open-series="${escapeHtml(backSeries.seriesKey)}">${escapeHtml(backSeries.title)}</button>
         ${backSeasonNumber != null ? `<span class="crumb-sep">/</span><button class="btn btn-sm" data-open-season="${backSeasonNumber}" data-series-key="${escapeHtml(backSeries.seriesKey)}">S${backSeasonNumber}</button>` : ""}
@@ -651,7 +1552,7 @@
         <span class="crumb-current">${escapeHtml(subtitle || title)}</span>
       `
       : `
-        <button class="btn btn-sm" data-nav-root="1">← Retour à la mosaïque</button>
+        <button class="btn btn-sm" data-nav-root="1">${escapeHtml(t("navBackMosaic"))}</button>
         <span class="crumb-sep">/</span>
         <span class="crumb-current">${escapeHtml(title)}</span>
       `;
@@ -681,22 +1582,22 @@
               ${m?.rating ? `<span class="badge badge-rating">★ ${Number(m.rating).toFixed(1)}</span>` : ""}
               ${genresHtml}
             </div>
-            ${m?.overview ? `<div class="detail-overview">${escapeHtml(m.overview)}</div>` : `<div class="detail-overview" style="color:var(--dim);">Aucune fiche TMDB associée pour le moment.</div>`}
-            ${m?.director ? `<div style="font-size:12.5px;color:var(--muted);margin-bottom:4px;"><strong>Réalisation :</strong> ${escapeHtml(m.director)}</div>` : ""}
-            ${m?.cast?.length ? `<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;"><strong>Avec :</strong> ${escapeHtml(m.cast.join(", "))}</div>` : ""}
+            ${m?.overview ? `<div class="detail-overview">${escapeHtml(m.overview)}</div>` : `<div class="detail-overview" style="color:var(--dim);">${escapeHtml(t("noTmdbYet"))}</div>`}
+            ${m?.director ? `<div style="font-size:12.5px;color:var(--muted);margin-bottom:4px;"><strong>${escapeHtml(t("directorLabel"))}</strong> ${escapeHtml(m.director)}</div>` : ""}
+            ${m?.cast?.length ? `<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;"><strong>${escapeHtml(t("castLabel"))}</strong> ${escapeHtml(m.cast.join(", "))}</div>` : ""}
             <div class="detail-tech">
-              <div><strong>Fichier :</strong> ${escapeHtml(item.fileName)} ${item.sizeBytes > 0 ? `(${formatBytes(item.sizeBytes)})` : ""} ${item.subtitleCount > 0 ? `• ${item.subtitleCount} sous-titre(s)` : ""}</div>
+              <div><strong>${escapeHtml(t("fileLabel"))}</strong> ${escapeHtml(item.fileName)} ${item.sizeBytes > 0 ? `(${formatBytes(item.sizeBytes)})` : ""} ${item.subtitleCount > 0 ? `• ${escapeHtml(t("subtitlesCount", { count: item.subtitleCount }))}` : ""}</div>
               <div class="detail-path">${escapeHtml(item.filePath)}</div>
             </div>
             <div class="series-hero-actions">
               ${item.isAvailable
                 ? `<button class="btn btn-play" data-action="play" data-id="${escapeHtml(item.id)}">${escapeHtml(getResumeInfo(item).label)}</button>`
-                : `<button class="btn btn-play" disabled>Disque hors ligne</button>`}
+                : `<button class="btn btn-play" disabled>${escapeHtml(t("driveOffline"))}</button>`}
               ${item.isAvailable && getResumeInfo(item).isResume
-                ? `<button class="btn btn-sm" data-action="play-restart" data-id="${escapeHtml(item.id)}">Depuis le début</button>`
+                ? `<button class="btn btn-sm" data-action="play-restart" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFromStart"))}</button>`
                 : ""}
-              <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">Corriger la fiche TMDB</button>
-              <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">Retirer du catalogue</button>
+              <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
+              <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemoveCatalog"))}</button>
             </div>
           </div>
         </div>
@@ -793,7 +1694,7 @@
       : state.tmdbCandidates;
 
     if (list.length === 0) {
-      wrap.innerHTML = `<div style="font-size:12px;color:var(--muted);padding:10px 0;">Aucun résultat.</div>`;
+      wrap.innerHTML = `<div style="font-size:12px;color:var(--muted);padding:10px 0;">${escapeHtml(t("tmdbNoResults"))}</div>`;
       return;
     }
     wrap.innerHTML = list.map((c) => {
@@ -801,7 +1702,7 @@
       const img = isSafeTmdbImg(c.posterUrl)
         ? `<img src="${escapeHtml(c.posterUrl)}" alt="" />`
         : `<div style="width:40px;height:58px;border-radius:6px;background:#0f1116;"></div>`;
-      const typeLabel = c.mediaType === "tv" ? "Série" : "Film";
+      const typeLabel = c.mediaType === "tv" ? t("typeSeries") : t("typeMovie");
       return `
         <div class="tmdb-item" data-tmdb-idx="${origIdx}">
           ${img}
@@ -818,7 +1719,7 @@
     state.tmdbTargetId = item.id;
     state.tmdbSeriesIds = null;
     state.tmdbCandidates = [];
-    document.getElementById("tmdbModalHeading").textContent = "Associer une fiche TMDB";
+    document.getElementById("tmdbModalHeading").textContent = t("tmdbModalTitle");
     document.getElementById("tmdbTargetName").textContent = item.fileName;
     document.getElementById("tmdbSeRow").style.display = "flex";
     const initialQuery = item.tmdb?.title || item.parsedSeriesTitle || item.title;
@@ -834,9 +1735,8 @@
     state.tmdbTargetId = null;
     state.tmdbSeriesIds = series.episodes.map((e) => e.item.id);
     state.tmdbCandidates = [];
-    document.getElementById("tmdbModalHeading").textContent = "Corriger la série sur TMDB";
-    document.getElementById("tmdbTargetName").textContent =
-      `Appliquera la série choisie à tous les ${series.episodes.length} épisode(s) en conservant leurs saisons et numéros d'épisode.`;
+    document.getElementById("tmdbModalHeading").textContent = t("tmdbModalSeriesTitle");
+    document.getElementById("tmdbTargetName").textContent = t("tmdbSeriesDesc", { count: series.episodes.length });
     document.getElementById("tmdbSeRow").style.display = "none";
     document.getElementById("tmdbSearchInput").value = series.title;
     document.getElementById("tmdbResults").innerHTML = "";
@@ -862,9 +1762,12 @@
   document.getElementById("btnCopyPin").addEventListener("click", () => {
     if (!state.pin) return;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(state.pin).then(() => showToast("Code PIN copié !")).catch(() => showToast(`PIN : ${state.pin}`));
+      navigator.clipboard
+        .writeText(state.pin)
+        .then(() => showToast(t("pinCopiedToast")))
+        .catch(() => showToast(t("pinFallbackToast", { pin: state.pin })));
     } else {
-      showToast(`PIN : ${state.pin}`);
+      showToast(t("pinFallbackToast", { pin: state.pin }));
     }
   });
 
@@ -988,12 +1891,13 @@
   document.getElementById("btnSettings").addEventListener("click", () => {
     document.getElementById("cfgServerName").value = state.serverName || "Zakiev Bridge";
     document.getElementById("cfgPin").value = "";
+    document.getElementById("cfgAudioLang").value = state.preferredAudioLang || "auto";
     document.getElementById("cfgTmdb").value = "";
     document.getElementById("cfgTmdbHint").textContent = state.hasCustomTmdb
-      ? "Clé TMDB personnelle chiffrée active (laisser vide pour la conserver, ou saisir « - » pour revenir à la clé officielle)."
+      ? t("cfgTmdbHintCustom")
       : state.hasBuiltInTmdb
-      ? "Clé TMDB officielle intégrée active. Chiffrée au repos via Windows DPAPI."
-      : "Saisis ta clé API TMDB v3 personnelle (chiffrée via Windows DPAPI).";
+      ? t("cfgTmdbHintBuiltIn")
+      : t("cfgTmdbHintEmpty");
     settingsModal.classList.add("open");
   });
   document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.remove("open"));
@@ -1001,12 +1905,13 @@
     const serverName = document.getElementById("cfgServerName").value.trim();
     const newPin = document.getElementById("cfgPin").value.trim();
     const newTmdb = document.getElementById("cfgTmdb").value.trim();
-    postIpc("save_settings", { serverName, newPin, newTmdb });
+    const preferredAudioLang = document.getElementById("cfgAudioLang").value || "auto";
+    postIpc("save_settings", { serverName, newPin, newTmdb, preferredAudioLang });
     settingsModal.classList.remove("open");
   });
 
   document.getElementById("btnCheckUpdateModal").addEventListener("click", () => {
-    document.getElementById("cfgUpdateStatus").textContent = "Vérification en cours sur GitHub...";
+    document.getElementById("cfgUpdateStatus").textContent = t("cfgUpdateChecking");
     postIpc("check_update");
   });
   document.getElementById("btnInstallUpdate").addEventListener("click", () => {
@@ -1077,7 +1982,7 @@
     document.getElementById("btnCancelEngine").disabled = true;
     document.getElementById("engineErrorText").style.display = "none";
     document.getElementById("engineProgressWrap").style.display = "block";
-    document.getElementById("engineProgressLabel").textContent = "Préparation du téléchargement...";
+    document.getElementById("engineProgressLabel").textContent = t("enginePrepDownload");
     document.getElementById("engineProgressFill").style.width = "2%";
     postIpc("install_engine", { pendingItemId: state.pendingPlayItemId || null });
   });
@@ -1094,6 +1999,13 @@
     if (!evt || typeof evt !== "object") return;
     switch (evt.type) {
       case "state":
+        if (SUPPORTED_LANGS.has(evt.lang)) {
+          if (evt.lang !== currentLang) {
+            currentLang = evt.lang;
+            titleCollator = new Intl.Collator(currentLang, { sensitivity: "base", numeric: true });
+            applyStaticI18n();
+          }
+        }
         state.serverName = evt.serverName ?? state.serverName;
         state.version = evt.version ?? state.version;
         state.port = evt.port ?? state.port;
@@ -1101,6 +2013,7 @@
         state.pin = evt.pin ?? "";
         state.hasBuiltInTmdb = Boolean(evt.hasBuiltInTmdb);
         state.hasCustomTmdb = Boolean(evt.hasCustomTmdb);
+        state.preferredAudioLang = evt.preferredAudioLang || "auto";
         state.officialRepo = evt.officialRepo || state.officialRepo;
         state.items = Array.isArray(evt.items) ? evt.items : [];
         rebuildCatalogCache();
@@ -1126,13 +2039,13 @@
         break;
       case "update_progress":
         document.getElementById("updateProgressWrap").classList.add("visible");
-        document.getElementById("updateProgressLabel").textContent = `${evt.label || "Mise à jour..."} (${evt.percent || 0}%)`;
+        document.getElementById("updateProgressLabel").textContent = `${evt.label || t("updatingFallback")} (${evt.percent || 0}%)`;
         document.getElementById("updateProgressFill").style.width = `${Math.min(100, Math.max(0, evt.percent || 0))}%`;
         break;
       case "update_error":
         document.getElementById("btnInstallUpdate").disabled = false;
         document.getElementById("updateProgressWrap").classList.remove("visible");
-        showToast(evt.message || "Erreur lors de la mise à jour.");
+        showToast(evt.message || t("updateErrorFallback"));
         break;
       case "engine_status":
         state.engineStatus = evt.status || null;
@@ -1140,7 +2053,7 @@
       case "engine_required":
         state.engineStatus = evt.status || null;
         state.pendingPlayItemId = evt.itemId || null;
-        document.getElementById("engineTargetTitle").textContent = evt.title || "tes films et séries";
+        document.getElementById("engineTargetTitle").textContent = evt.title || t("engineDefaultTarget");
         if (evt.status?.installDir) {
           document.getElementById("engineInstallDir").textContent = evt.status.installDir;
         }
@@ -1152,7 +2065,7 @@
         break;
       case "engine_progress":
         document.getElementById("engineProgressWrap").style.display = "block";
-        document.getElementById("engineProgressLabel").textContent = `${evt.label || "Installation..."} (${evt.percent || 0}%)`;
+        document.getElementById("engineProgressLabel").textContent = `${evt.label || t("engineInstalling")} (${evt.percent || 0}%)`;
         document.getElementById("engineProgressFill").style.width = `${Math.min(100, Math.max(0, evt.percent || 0))}%`;
         break;
       case "engine_installed":
@@ -1161,17 +2074,18 @@
         document.getElementById("btnConfirmEngine").disabled = false;
         document.getElementById("btnCancelEngine").disabled = false;
         engineModal.classList.remove("open");
-        showToast("Moteur vidéo libmpv installé !");
+        showToast(t("engineInstalledToast"));
         break;
       case "engine_error":
         document.getElementById("btnConfirmEngine").disabled = false;
         document.getElementById("btnCancelEngine").disabled = false;
-        document.getElementById("engineErrorText").textContent = evt.message || "Erreur lors de l'installation du moteur vidéo.";
+        document.getElementById("engineErrorText").textContent = evt.message || t("engineInstallError");
         document.getElementById("engineErrorText").style.display = "block";
         break;
     }
   };
 
-  // Request initial state + silent update check once DOM is ready
+  // Apply detected FR/EN language to static DOM immediately, then request initial state
+  applyStaticI18n();
   postIpc("init");
 })();

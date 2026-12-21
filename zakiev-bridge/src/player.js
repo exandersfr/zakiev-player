@@ -1,6 +1,414 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
+  const SUPPORTED_LANGS = new Set(["fr", "en", "es", "pt", "de", "it"]);
+
+  function detectLang() {
+    const langs = Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : [navigator.language || "en"];
+    const primary = String(langs[0] || "en").toLowerCase().split(/[-_]/)[0];
+    return SUPPORTED_LANGS.has(primary) ? primary : "en";
+  }
+
+  let currentLang = detectLang();
+
+  const I18N = {
+    fr: {
+      errorTitle: "Erreur de lecture",
+      errorFallback: "Erreur de lecture.",
+      btnBackLibrary: "Retour à la bibliothèque",
+      nextEpDefault: "Épisode suivant dans 5 s",
+      nextEpIn: "Épisode suivant dans {sec} s",
+      btnWatchNow: "Regarder maintenant",
+      btnCancel: "Annuler",
+      titleBack: "Retour à la bibliothèque (Échap)",
+      titleDragZone: "Glisser pour déplacer • Double-clic pour plein écran",
+      titleSubtitles: "Sous-titres (C)",
+      titleInfo: "Infos TMDB (I)",
+      titleSettings: "Audio, sous-titres, vitesse & format",
+      titleFullscreen: "Plein écran (F)",
+      titleMinimize: "Réduire la fenêtre",
+      titleCloseVideo: "Fermer la vidéo et revenir à la bibliothèque (Échap)",
+      titlePrevEp: "Épisode précédent (P)",
+      titleBack10: "Reculer de 10 s (←)",
+      titlePlayPause: "Lecture / Pause (Espace)",
+      titleFwd10: "Avancer de 10 s (→)",
+      titleNextEp: "Épisode suivant (N)",
+      titleMute: "Muet (M)",
+      titleVolume: "Volume",
+      titleSpeed: "Vitesse de lecture",
+      titleMoreEpisodes: "Plus d'épisodes (E)",
+      titleCloseDrawer: "Fermer (Échap)",
+      moreEpisodes: "Plus d'épisodes",
+      epPlaceholder: "ÉP",
+      playingNow: "En cours",
+      offline: "Hors ligne",
+      tmdbInfoTitle: "Infos TMDB",
+      noTmdbInfo: "Aucune fiche TMDB associée à cette vidéo.",
+      directorLabel: "Réalisation :",
+      castLabel: "Avec :",
+      subtitlesTitle: "Sous-titres",
+      subtitlesOff: "Désactivés",
+      trackFallback: "Piste {id}",
+      subExternal: "Externe",
+      btnLoadSubFile: "+ Charger un fichier sous-titres (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Paramètres lecteur",
+      audioTrackSec: "Piste audio",
+      audioTrackFallback: "Piste audio {id}",
+      audioDefaultOnly: "Piste audio unique par défaut",
+      subtitlesCountSec: "Sous-titres ({count})",
+      btnChooseOrLoadSubs: "Choisir ou charger des sous-titres",
+      speedSec: "Vitesse de lecture",
+      aspectSec: "Format & recadrage",
+      aspectFit: "Adapter",
+      aspectFillZoom: "Remplir (Zoom)",
+      aspectFill: "Remplir",
+      aspectStretch: "Étirer",
+      shortcutsSec: "Raccourcis clavier",
+      shortcutsHtml: "<strong>Espace</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Plein écran • <strong>C</strong> Sous-titres • <strong>E</strong> Épisodes • <strong>M</strong> Muet • <strong>Échap</strong> Fermer",
+      hudSpeed: "Vitesse {sp}×",
+      hudVolume: "Volume {vol} %",
+      hudSeekNeg: "{sec} s",
+      hudSeekPos: "+{sec} s",
+      hudUnmuted: "Son activé",
+      hudMuted: "Muet",
+      hudSubsHidden: "Sous-titres masqués",
+      hudSubsShown: "Sous-titres affichés",
+    },
+    en: {
+      errorTitle: "Playback error",
+      errorFallback: "Playback error.",
+      btnBackLibrary: "Back to library",
+      nextEpDefault: "Next episode in 5s",
+      nextEpIn: "Next episode in {sec}s",
+      btnWatchNow: "Watch now",
+      btnCancel: "Cancel",
+      titleBack: "Back to library (Esc)",
+      titleDragZone: "Drag to move • Double-click for fullscreen",
+      titleSubtitles: "Subtitles (C)",
+      titleInfo: "TMDB Info (I)",
+      titleSettings: "Audio, subtitles, speed & aspect",
+      titleFullscreen: "Fullscreen (F)",
+      titleMinimize: "Minimize window",
+      titleCloseVideo: "Close video and return to library (Esc)",
+      titlePrevEp: "Previous episode (P)",
+      titleBack10: "Rewind 10s (←)",
+      titlePlayPause: "Play / Pause (Space)",
+      titleFwd10: "Forward 10s (→)",
+      titleNextEp: "Next episode (N)",
+      titleMute: "Mute (M)",
+      titleVolume: "Volume",
+      titleSpeed: "Playback speed",
+      titleMoreEpisodes: "More episodes (E)",
+      titleCloseDrawer: "Close (Esc)",
+      moreEpisodes: "More episodes",
+      epPlaceholder: "EP",
+      playingNow: "Playing",
+      offline: "Offline",
+      tmdbInfoTitle: "TMDB Info",
+      noTmdbInfo: "No TMDB metadata matched for this video.",
+      directorLabel: "Director:",
+      castLabel: "Cast:",
+      subtitlesTitle: "Subtitles",
+      subtitlesOff: "Off",
+      trackFallback: "Track {id}",
+      subExternal: "External",
+      btnLoadSubFile: "+ Load subtitle file (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Player settings",
+      audioTrackSec: "Audio track",
+      audioTrackFallback: "Audio track {id}",
+      audioDefaultOnly: "Single default audio track",
+      subtitlesCountSec: "Subtitles ({count})",
+      btnChooseOrLoadSubs: "Choose or load subtitles",
+      speedSec: "Playback speed",
+      aspectSec: "Aspect & framing",
+      aspectFit: "Fit",
+      aspectFillZoom: "Fill (Zoom)",
+      aspectFill: "Fill",
+      aspectStretch: "Stretch",
+      shortcutsSec: "Keyboard shortcuts",
+      shortcutsHtml: "<strong>Space</strong> Pause • <strong>← / →</strong> ±10s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Fullscreen • <strong>C</strong> Subtitles • <strong>E</strong> Episodes • <strong>M</strong> Mute • <strong>Esc</strong> Close",
+      hudSpeed: "Speed {sp}×",
+      hudVolume: "Volume {vol}%",
+      hudSeekNeg: "{sec}s",
+      hudSeekPos: "+{sec}s",
+      hudUnmuted: "Unmuted",
+      hudMuted: "Muted",
+      hudSubsHidden: "Subtitles hidden",
+      hudSubsShown: "Subtitles shown",
+    },
+    es: {
+      errorTitle: "Error de reproducción",
+      errorFallback: "Error de reproducción.",
+      btnBackLibrary: "Volver a la biblioteca",
+      nextEpDefault: "Siguiente episodio en 5 s",
+      nextEpIn: "Siguiente episodio en {sec} s",
+      btnWatchNow: "Ver ahora",
+      btnCancel: "Cancelar",
+      titleBack: "Volver a la biblioteca (Esc)",
+      titleDragZone: "Arrastra para mover • Doble clic para pantalla completa",
+      titleSubtitles: "Subtítulos (C)",
+      titleInfo: "Info TMDB (I)",
+      titleSettings: "Audio, subtítulos, velocidad y formato",
+      titleFullscreen: "Pantalla completa (F)",
+      titleMinimize: "Minimizar ventana",
+      titleCloseVideo: "Cerrar vídeo y volver a la biblioteca (Esc)",
+      titlePrevEp: "Episodio anterior (P)",
+      titleBack10: "Retroceder 10 s (←)",
+      titlePlayPause: "Reproducir / Pausa (Espacio)",
+      titleFwd10: "Avanzar 10 s (→)",
+      titleNextEp: "Episodio siguiente (N)",
+      titleMute: "Silenciar (M)",
+      titleVolume: "Volumen",
+      titleSpeed: "Velocidad de reproducción",
+      titleMoreEpisodes: "Más episodios (E)",
+      titleCloseDrawer: "Cerrar (Esc)",
+      moreEpisodes: "Más episodios",
+      epPlaceholder: "EP",
+      playingNow: "En curso",
+      offline: "Sin conexión",
+      tmdbInfoTitle: "Info TMDB",
+      noTmdbInfo: "No hay ficha TMDB asociada a este vídeo.",
+      directorLabel: "Dirección:",
+      castLabel: "Reparto:",
+      subtitlesTitle: "Subtítulos",
+      subtitlesOff: "Desactivados",
+      trackFallback: "Pista {id}",
+      subExternal: "Externo",
+      btnLoadSubFile: "+ Cargar archivo de subtítulos (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Ajustes del reproductor",
+      audioTrackSec: "Pista de audio",
+      audioTrackFallback: "Pista de audio {id}",
+      audioDefaultOnly: "Pista de audio única predeterminada",
+      subtitlesCountSec: "Subtítulos ({count})",
+      btnChooseOrLoadSubs: "Elegir o cargar subtítulos",
+      speedSec: "Velocidad de reproducción",
+      aspectSec: "Formato y encuadre",
+      aspectFit: "Ajustar",
+      aspectFillZoom: "Rellenar (Zoom)",
+      aspectFill: "Rellenar",
+      aspectStretch: "Estirar",
+      shortcutsSec: "Atajos de teclado",
+      shortcutsHtml: "<strong>Espacio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volumen • <strong>F</strong> Pantalla completa • <strong>C</strong> Subtítulos • <strong>E</strong> Episodios • <strong>M</strong> Silencio • <strong>Esc</strong> Cerrar",
+      hudSpeed: "Velocidad {sp}×",
+      hudVolume: "Volumen {vol} %",
+      hudSeekNeg: "{sec} s",
+      hudSeekPos: "+{sec} s",
+      hudUnmuted: "Sonido activado",
+      hudMuted: "Silenciado",
+      hudSubsHidden: "Subtítulos ocultos",
+      hudSubsShown: "Subtítulos visibles",
+    },
+    pt: {
+      errorTitle: "Erro de reprodução",
+      errorFallback: "Erro de reprodução.",
+      btnBackLibrary: "Voltar à biblioteca",
+      nextEpDefault: "Próximo episódio em 5 s",
+      nextEpIn: "Próximo episódio em {sec} s",
+      btnWatchNow: "Assistir agora",
+      btnCancel: "Cancelar",
+      titleBack: "Voltar à biblioteca (Esc)",
+      titleDragZone: "Arraste para mover • Clique duplo para tela cheia",
+      titleSubtitles: "Legendas (C)",
+      titleInfo: "Info TMDB (I)",
+      titleSettings: "Áudio, legendas, velocidade e formato",
+      titleFullscreen: "Tela cheia (F)",
+      titleMinimize: "Minimizar janela",
+      titleCloseVideo: "Fechar vídeo e voltar à biblioteca (Esc)",
+      titlePrevEp: "Episódio anterior (P)",
+      titleBack10: "Voltar 10 s (←)",
+      titlePlayPause: "Reproduzir / Pausar (Espaço)",
+      titleFwd10: "Avançar 10 s (→)",
+      titleNextEp: "Próximo episódio (N)",
+      titleMute: "Mudo (M)",
+      titleVolume: "Volume",
+      titleSpeed: "Velocidade de reprodução",
+      titleMoreEpisodes: "Mais episódios (E)",
+      titleCloseDrawer: "Fechar (Esc)",
+      moreEpisodes: "Mais episódios",
+      epPlaceholder: "EP",
+      playingNow: "Reproduzindo",
+      offline: "Offline",
+      tmdbInfoTitle: "Info TMDB",
+      noTmdbInfo: "Nenhuma ficha TMDB associada a este vídeo.",
+      directorLabel: "Direção:",
+      castLabel: "Elenco:",
+      subtitlesTitle: "Legendas",
+      subtitlesOff: "Desativadas",
+      trackFallback: "Faixa {id}",
+      subExternal: "Externo",
+      btnLoadSubFile: "+ Carregar arquivo de legenda (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Configurações do player",
+      audioTrackSec: "Faixa de áudio",
+      audioTrackFallback: "Faixa de áudio {id}",
+      audioDefaultOnly: "Faixa de áudio única padrão",
+      subtitlesCountSec: "Legendas ({count})",
+      btnChooseOrLoadSubs: "Escolher ou carregar legendas",
+      speedSec: "Velocidade de reprodução",
+      aspectSec: "Formato e enquadramento",
+      aspectFit: "Ajustar",
+      aspectFillZoom: "Preencher (Zoom)",
+      aspectFill: "Preencher",
+      aspectStretch: "Esticar",
+      shortcutsSec: "Atalhos de teclado",
+      shortcutsHtml: "<strong>Espaço</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Tela cheia • <strong>C</strong> Legendas • <strong>E</strong> Episódios • <strong>M</strong> Mudo • <strong>Esc</strong> Fechar",
+      hudSpeed: "Velocidade {sp}×",
+      hudVolume: "Volume {vol}%",
+      hudSeekNeg: "{sec}s",
+      hudSeekPos: "+{sec}s",
+      hudUnmuted: "Som ativado",
+      hudMuted: "Mudo",
+      hudSubsHidden: "Legendas ocultas",
+      hudSubsShown: "Legendas exibidas",
+    },
+    de: {
+      errorTitle: "Wiedergabefehler",
+      errorFallback: "Wiedergabefehler.",
+      btnBackLibrary: "Zurück zur Bibliothek",
+      nextEpDefault: "Nächste Episode in 5 s",
+      nextEpIn: "Nächste Episode in {sec} s",
+      btnWatchNow: "Jetzt ansehen",
+      btnCancel: "Abbrechen",
+      titleBack: "Zurück zur Bibliothek (Esc)",
+      titleDragZone: "Ziehen zum Verschieben • Doppelklick für Vollbild",
+      titleSubtitles: "Untertitel (C)",
+      titleInfo: "TMDB-Infos (I)",
+      titleSettings: "Audio, Untertitel, Geschwindigkeit & Format",
+      titleFullscreen: "Vollbild (F)",
+      titleMinimize: "Fenster minimieren",
+      titleCloseVideo: "Video schließen und zur Bibliothek zurückkehren (Esc)",
+      titlePrevEp: "Vorherige Episode (P)",
+      titleBack10: "10 s zurück (←)",
+      titlePlayPause: "Wiedergabe / Pause (Leertaste)",
+      titleFwd10: "10 s vor (→)",
+      titleNextEp: "Nächste Episode (N)",
+      titleMute: "Stumm (M)",
+      titleVolume: "Lautstärke",
+      titleSpeed: "Wiedergabegeschwindigkeit",
+      titleMoreEpisodes: "Weitere Episoden (E)",
+      titleCloseDrawer: "Schließen (Esc)",
+      moreEpisodes: "Weitere Episoden",
+      epPlaceholder: "EP",
+      playingNow: "Läuft",
+      offline: "Offline",
+      tmdbInfoTitle: "TMDB-Infos",
+      noTmdbInfo: "Kein TMDB-Eintrag für dieses Video vorhanden.",
+      directorLabel: "Regie:",
+      castLabel: "Besetzung:",
+      subtitlesTitle: "Untertitel",
+      subtitlesOff: "Aus",
+      trackFallback: "Spur {id}",
+      subExternal: "Extern",
+      btnLoadSubFile: "+ Untertiteldatei laden (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Player-Einstellungen",
+      audioTrackSec: "Audiospur",
+      audioTrackFallback: "Audiospur {id}",
+      audioDefaultOnly: "Einzelne Standard-Audiospur",
+      subtitlesCountSec: "Untertitel ({count})",
+      btnChooseOrLoadSubs: "Untertitel wählen oder laden",
+      speedSec: "Wiedergabegeschwindigkeit",
+      aspectSec: "Format & Zuschnitt",
+      aspectFit: "Anpassen",
+      aspectFillZoom: "Ausfüllen (Zoom)",
+      aspectFill: "Ausfüllen",
+      aspectStretch: "Strecken",
+      shortcutsSec: "Tastenkürzel",
+      shortcutsHtml: "<strong>Leertaste</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Lautstärke • <strong>F</strong> Vollbild • <strong>C</strong> Untertitel • <strong>E</strong> Episoden • <strong>M</strong> Stumm • <strong>Esc</strong> Schließen",
+      hudSpeed: "Tempo {sp}×",
+      hudVolume: "Lautstärke {vol} %",
+      hudSeekNeg: "{sec} s",
+      hudSeekPos: "+{sec} s",
+      hudUnmuted: "Ton an",
+      hudMuted: "Stumm",
+      hudSubsHidden: "Untertitel ausgeblendet",
+      hudSubsShown: "Untertitel eingeblendet",
+    },
+    it: {
+      errorTitle: "Errore di riproduzione",
+      errorFallback: "Errore di riproduzione.",
+      btnBackLibrary: "Torna alla libreria",
+      nextEpDefault: "Prossimo episodio tra 5 s",
+      nextEpIn: "Prossimo episodio tra {sec} s",
+      btnWatchNow: "Guarda ora",
+      btnCancel: "Annulla",
+      titleBack: "Torna alla libreria (Esc)",
+      titleDragZone: "Trascina per spostare • Doppio clic per schermo intero",
+      titleSubtitles: "Sottotitoli (C)",
+      titleInfo: "Info TMDB (I)",
+      titleSettings: "Audio, sottotitoli, velocità e formato",
+      titleFullscreen: "Schermo intero (F)",
+      titleMinimize: "Riduci finestra",
+      titleCloseVideo: "Chiudi video e torna alla libreria (Esc)",
+      titlePrevEp: "Episodio precedente (P)",
+      titleBack10: "Indietro 10 s (←)",
+      titlePlayPause: "Riproduci / Pausa (Spazio)",
+      titleFwd10: "Avanti 10 s (→)",
+      titleNextEp: "Episodio successivo (N)",
+      titleMute: "Muto (M)",
+      titleVolume: "Volume",
+      titleSpeed: "Velocità di riproduzione",
+      titleMoreEpisodes: "Altri episodi (E)",
+      titleCloseDrawer: "Chiudi (Esc)",
+      moreEpisodes: "Altri episodi",
+      epPlaceholder: "EP",
+      playingNow: "In corso",
+      offline: "Offline",
+      tmdbInfoTitle: "Info TMDB",
+      noTmdbInfo: "Nessuna scheda TMDB associata a questo video.",
+      directorLabel: "Regia:",
+      castLabel: "Cast:",
+      subtitlesTitle: "Sottotitoli",
+      subtitlesOff: "Disattivati",
+      trackFallback: "Traccia {id}",
+      subExternal: "Esterno",
+      btnLoadSubFile: "+ Carica file sottotitoli (.srt, .ass, .vtt)",
+      playerSettingsTitle: "Impostazioni lettore",
+      audioTrackSec: "Traccia audio",
+      audioTrackFallback: "Traccia audio {id}",
+      audioDefaultOnly: "Singola traccia audio predefinita",
+      subtitlesCountSec: "Sottotitoli ({count})",
+      btnChooseOrLoadSubs: "Scegli o carica sottotitoli",
+      speedSec: "Velocità di riproduzione",
+      aspectSec: "Formato e ritaglio",
+      aspectFit: "Adatta",
+      aspectFillZoom: "Riempi (Zoom)",
+      aspectFill: "Riempi",
+      aspectStretch: "Estendi",
+      shortcutsSec: "Scorciatoie da tastiera",
+      shortcutsHtml: "<strong>Spazio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Schermo intero • <strong>C</strong> Sottotitoli • <strong>E</strong> Episodi • <strong>M</strong> Muto • <strong>Esc</strong> Chiudi",
+      hudSpeed: "Velocità {sp}×",
+      hudVolume: "Volume {vol}%",
+      hudSeekNeg: "{sec} s",
+      hudSeekPos: "+{sec} s",
+      hudUnmuted: "Audio attivo",
+      hudMuted: "Muto",
+      hudSubsHidden: "Sottotitoli nascosti",
+      hudSubsShown: "Sottotitoli mostrati",
+    },
+  };
+
+  function tr(key, vars = null) {
+    const dict = I18N[currentLang] || I18N.en;
+    let out = dict[key] ?? I18N.en[key] ?? I18N.fr[key] ?? key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        out = out.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return out;
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.lang = currentLang;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = tr(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.title = tr(el.dataset.i18nTitle);
+    });
+  }
+
   function ipc(cmd, payload = {}) {
     try {
       window.ipc.postMessage(JSON.stringify({ cmd, ...payload }));
@@ -30,22 +438,34 @@
     return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
   }
 
+  const ISO3_TO_ISO2 = {
+    fre: "fr", fra: "fr", eng: "en", jpn: "ja", spa: "es", deu: "de", ger: "de",
+    ita: "it", por: "pt", kor: "ko", zho: "zh", chi: "zh", rus: "ru", ara: "ar",
+    nld: "nl", dut: "nl", pol: "pl", tur: "tr",
+  };
+  const UND_LABELS = {
+    fr: "Inconnu", en: "Unknown", es: "Desconocido", pt: "Desconhecido", de: "Unbekannt", it: "Sconosciuto",
+  };
+  let cachedDisplayNamesLang = "";
+  let cachedDisplayNames = null;
+
   function formatLangLabel(code) {
-    const c = (code || "").toLowerCase();
-    const map = {
-      fr: "Français", fre: "Français", fra: "Français",
-      en: "Anglais", eng: "Anglais",
-      ja: "Japonais", jpn: "Japonais",
-      es: "Espagnol", spa: "Espagnol",
-      de: "Allemand", deu: "Allemand", ger: "Allemand",
-      it: "Italien", ita: "Italien",
-      pt: "Portugais", por: "Portugais",
-      ar: "Arabe", ara: "Arabe",
-      ko: "Coréen", kor: "Coréen",
-      zh: "Chinois", zho: "Chinois", chi: "Chinois",
-      und: "Inconnu",
-    };
-    return map[c] || (code ? code.toUpperCase() : "");
+    const c = (code || "").trim().toLowerCase();
+    if (!c) return "";
+    if (c === "und") return UND_LABELS[currentLang] || UND_LABELS.en;
+    const base = c.split(/[-_]/)[0];
+    const iso = ISO3_TO_ISO2[base] || (base.length === 2 ? base : null);
+    if (iso && typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+      try {
+        if (cachedDisplayNamesLang !== currentLang) {
+          cachedDisplayNames = new Intl.DisplayNames([currentLang], { type: "language" });
+          cachedDisplayNamesLang = currentLang;
+        }
+        const label = cachedDisplayNames.of(iso);
+        if (label) return label.charAt(0).toUpperCase() + label.slice(1);
+      } catch (_) {}
+    }
+    return code.toUpperCase();
   }
 
   const pState = {
@@ -136,7 +556,7 @@
     cancelNextCountdown();
     pState.nextCountdownRemaining = 5;
     $("nextEpTitle").textContent = `${next.code ? next.code + " — " : ""}${next.title}`;
-    $("nextEpCountdown").textContent = `Épisode suivant dans ${pState.nextCountdownRemaining} s`;
+    $("nextEpCountdown").textContent = tr("nextEpIn", { sec: pState.nextCountdownRemaining });
     $("nextEpToast").classList.add("show");
     showControls(false);
 
@@ -146,7 +566,7 @@
         cancelNextCountdown();
         ipc("switch_item", { id: next.id });
       } else {
-        $("nextEpCountdown").textContent = `Épisode suivant dans ${pState.nextCountdownRemaining} s`;
+        $("nextEpCountdown").textContent = tr("nextEpIn", { sec: pState.nextCountdownRemaining });
       }
     }, 1000);
   }
@@ -263,7 +683,7 @@
     const body = $("drawerBody");
 
     if (mode === "episodes") {
-      $("drawerTitle").textContent = "Plus d'épisodes";
+      $("drawerTitle").textContent = tr("moreEpisodes");
       const list = pState.media?.playlist || [];
       const seasons = [...new Set(list.map((e) => e.seasonNumber).filter((n) => n != null))].sort((a, b) => a - b);
       if (seasons.length > 0 && (pState.selectedSeason == null || !seasons.includes(pState.selectedSeason))) {
@@ -283,12 +703,12 @@
         const isCurrent = ep.id === pState.media?.id;
         const thumbHtml = isSafeTmdbImg(ep.thumbUrl)
           ? `<img src="${escapeHtml(ep.thumbUrl)}" alt="" loading="lazy" />`
-          : escapeHtml(ep.code || "ÉP");
+          : escapeHtml(ep.code || tr("epPlaceholder"));
         const pct = ep.durationMs > 0 ? Math.min(100, Math.round((ep.positionMs / ep.durationMs) * 100)) : 0;
         const progHtml = pct > 1 ? `<div class="ep-row-prog"><div style="width:${pct}%"></div></div>` : "";
         const metaParts = [];
-        if (isCurrent) metaParts.push('<span class="playing-tag">En cours</span>');
-        else if (!ep.isAvailable) metaParts.push("Hors ligne");
+        if (isCurrent) metaParts.push(`<span class="playing-tag">${escapeHtml(tr("playingNow"))}</span>`);
+        else if (!ep.isAvailable) metaParts.push(escapeHtml(tr("offline")));
         if (ep.runtimeMinutes) metaParts.push(`${ep.runtimeMinutes} min`);
         if (ep.extension) metaParts.push(escapeHtml(ep.extension));
 
@@ -312,11 +732,11 @@
     }
 
     if (mode === "info") {
-      $("drawerTitle").textContent = "Infos TMDB";
+      $("drawerTitle").textContent = tr("tmdbInfoTitle");
       const m = pState.media;
       const t = m?.tmdb;
       if (!t) {
-        body.innerHTML = `<div style="color:var(--muted);font-size:13px;">Aucune fiche TMDB associée à cette vidéo.</div>`;
+        body.innerHTML = `<div style="color:var(--muted);font-size:13px;">${escapeHtml(tr("noTmdbInfo"))}</div>`;
         return;
       }
       const poster = isSafeTmdbImg(t.posterUrl) ? `<img src="${escapeHtml(t.posterUrl)}" alt="" />` : "";
@@ -336,29 +756,29 @@
           </div>
         </div>
         ${t.overview ? `<div class="tmdb-overview">${escapeHtml(t.overview)}</div>` : ""}
-        ${t.director ? `<div class="tmdb-credits"><strong>Réalisation :</strong> ${escapeHtml(t.director)}</div>` : ""}
-        ${t.cast?.length ? `<div class="tmdb-credits"><strong>Avec :</strong> ${escapeHtml(t.cast.join(", "))}</div>` : ""}
+        ${t.director ? `<div class="tmdb-credits"><strong>${escapeHtml(tr("directorLabel"))}</strong> ${escapeHtml(t.director)}</div>` : ""}
+        ${t.cast?.length ? `<div class="tmdb-credits"><strong>${escapeHtml(tr("castLabel"))}</strong> ${escapeHtml(t.cast.join(", "))}</div>` : ""}
       `;
       return;
     }
 
     if (mode === "subtitles") {
-      $("drawerTitle").textContent = "Sous-titres";
+      $("drawerTitle").textContent = tr("subtitlesTitle");
       const s = pState.mpv;
       const subs = s.subtitleTracks || [];
       const noneActive = !s.subVisible || s.activeSubId == null;
       const itemsHtml = [
-        `<button class="choice-btn ${noneActive ? "active" : ""}" data-set-sub="none"><span>Désactivés</span>${noneActive ? "<span>✓</span>" : ""}</button>`,
-        ...subs.map((tr) => {
-          const active = s.subVisible && s.activeSubId === tr.id;
+        `<button class="choice-btn ${noneActive ? "active" : ""}" data-set-sub="none"><span>${escapeHtml(tr("subtitlesOff"))}</span>${noneActive ? "<span>✓</span>" : ""}</button>`,
+        ...subs.map((trItem) => {
+          const active = s.subVisible && s.activeSubId === trItem.id;
           const labelParts = [];
-          const lang = formatLangLabel(tr.lang);
+          const lang = formatLangLabel(trItem.lang);
           if (lang) labelParts.push(lang);
-          if (tr.title) labelParts.push(tr.title);
-          if (labelParts.length === 0) labelParts.push(`Piste ${tr.id}`);
-          const subMeta = [tr.codec, tr.external ? "Externe" : "MKV"].filter(Boolean).join(" • ");
+          if (trItem.title) labelParts.push(trItem.title);
+          if (labelParts.length === 0) labelParts.push(tr("trackFallback", { id: trItem.id }));
+          const subMeta = [trItem.codec, trItem.external ? tr("subExternal") : "MKV"].filter(Boolean).join(" • ");
           return `
-            <button class="choice-btn ${active ? "active" : ""}" data-set-sub="${tr.id}">
+            <button class="choice-btn ${active ? "active" : ""}" data-set-sub="${trItem.id}">
               <span>${escapeHtml(labelParts.join(" — "))} <span class="choice-sub">${escapeHtml(subMeta)}</span></span>
               ${active ? "<span>✓</span>" : ""}
             </button>
@@ -368,33 +788,33 @@
 
       body.innerHTML = `
         <div class="choice-list">${itemsHtml}</div>
-        <button class="pill-btn" data-action="pick-sub" style="margin-top:6px;">+ Charger un fichier sous-titres (.srt, .ass, .vtt)</button>
+        <button class="pill-btn" data-action="pick-sub" style="margin-top:6px;">${escapeHtml(tr("btnLoadSubFile"))}</button>
       `;
       return;
     }
 
     if (mode === "settings") {
-      $("drawerTitle").textContent = "Paramètres lecteur";
+      $("drawerTitle").textContent = tr("playerSettingsTitle");
       const s = pState.mpv;
       const audios = s.audioTracks || [];
       const subs = s.subtitleTracks || [];
 
       const audioHtml = audios.length
-        ? audios.map((tr) => {
-            const active = s.activeAudioId === tr.id;
+        ? audios.map((trItem) => {
+            const active = s.activeAudioId === trItem.id;
             const parts = [];
-            const lang = formatLangLabel(tr.lang);
+            const lang = formatLangLabel(trItem.lang);
             if (lang) parts.push(lang);
-            if (tr.title) parts.push(tr.title);
-            if (!parts.length) parts.push(`Piste audio ${tr.id}`);
+            if (trItem.title) parts.push(trItem.title);
+            if (!parts.length) parts.push(tr("audioTrackFallback", { id: trItem.id }));
             return `
-              <button class="choice-btn ${active ? "active" : ""}" data-set-audio="${tr.id}">
-                <span>${escapeHtml(parts.join(" — "))} <span class="choice-sub">${escapeHtml(tr.codec)}</span></span>
+              <button class="choice-btn ${active ? "active" : ""}" data-set-audio="${trItem.id}">
+                <span>${escapeHtml(parts.join(" — "))} <span class="choice-sub">${escapeHtml(trItem.codec)}</span></span>
                 ${active ? "<span>✓</span>" : ""}
               </button>
             `;
           }).join("")
-        : `<div style="font-size:12px;color:var(--muted);">Piste audio unique par défaut</div>`;
+        : `<div style="font-size:12px;color:var(--muted);">${escapeHtml(tr("audioDefaultOnly"))}</div>`;
 
       const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
       const speedHtml = speeds.map((sp) => {
@@ -403,31 +823,31 @@
       }).join("");
 
       const aspects = [
-        { id: "fit", label: "Adapter" },
-        { id: "fill", label: "Remplir (Zoom)" },
-        { id: "stretch", label: "Étirer" },
+        { id: "fit", label: tr("aspectFit") },
+        { id: "fill", label: tr("aspectFillZoom") },
+        { id: "stretch", label: tr("aspectStretch") },
       ];
       const aspectHtml = aspects.map((a) => {
         const active = (s.aspectMode || "fit") === a.id;
-        return `<button class="season-chip ${active ? "active" : ""}" data-set-aspect="${a.id}">${a.label}</button>`;
+        return `<button class="season-chip ${active ? "active" : ""}" data-set-aspect="${a.id}">${escapeHtml(a.label)}</button>`;
       }).join("");
 
       const subCount = subs.length;
       body.innerHTML = `
-        <div class="sec-label">Piste audio</div>
+        <div class="sec-label">${escapeHtml(tr("audioTrackSec"))}</div>
         <div class="choice-list">${audioHtml}</div>
-        <div class="sec-label">Sous-titres (${subCount})</div>
+        <div class="sec-label">${escapeHtml(tr("subtitlesCountSec", { count: subCount }))}</div>
         <button class="choice-btn" data-open-sub-drawer="1">
-          <span>Choisir ou charger des sous-titres</span>
+          <span>${escapeHtml(tr("btnChooseOrLoadSubs"))}</span>
           <span class="choice-sub">→</span>
         </button>
-        <div class="sec-label">Vitesse de lecture</div>
+        <div class="sec-label">${escapeHtml(tr("speedSec"))}</div>
         <div class="chip-grid">${speedHtml}</div>
-        <div class="sec-label">Format &amp; recadrage</div>
+        <div class="sec-label">${escapeHtml(tr("aspectSec"))}</div>
         <div class="chip-grid">${aspectHtml}</div>
-        <div class="sec-label">Raccourcis clavier</div>
+        <div class="sec-label">${escapeHtml(tr("shortcutsSec"))}</div>
         <div style="font-size:11.5px;color:var(--muted);line-height:1.55;">
-          <strong>Espace</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Plein écran • <strong>C</strong> Sous-titres • <strong>E</strong> Épisodes • <strong>M</strong> Muet • <strong>Échap</strong> Fermer
+          ${tr("shortcutsHtml")}
         </div>
       `;
     }
@@ -451,7 +871,7 @@
         pState.hold2xActive = true;
         pState.savedSpeedBeforeHold = pState.mpv.speed || 1;
         ipc("set_speed", { speed: 2.0 });
-        showHud("Vitesse 2×", 0);
+        showHud(tr("hudSpeed", { sp: 2 }), 0);
       }
     }, 420);
   });
@@ -504,7 +924,7 @@
     const delta = e.deltaY < 0 ? 5 : -5;
     const next = Math.max(0, Math.min(150, Math.round((pState.mpv.volume ?? 100) + delta)));
     ipc("set_volume", { volume: next });
-    showHud(`Volume ${next} %`);
+    showHud(tr("hudVolume", { vol: next }));
     showControls(true);
   }, { passive: false });
 
@@ -558,8 +978,8 @@
   });
   $("btnErrorClose").addEventListener("click", () => { cancelNextCountdown(); ipc("close_player"); });
   $("btnPlayPause").addEventListener("click", () => { cancelNextCountdown(); ipc("toggle_pause"); showControls(true); });
-  $("btnBack10").addEventListener("click", () => { ipc("seek_relative", { delta: -10 }); showHud("-10 s"); showControls(true); });
-  $("btnFwd10").addEventListener("click", () => { ipc("seek_relative", { delta: 10 }); showHud("+10 s"); showControls(true); });
+  $("btnBack10").addEventListener("click", () => { ipc("seek_relative", { delta: -10 }); showHud(tr("hudSeekNeg", { sec: -10 })); showControls(true); });
+  $("btnFwd10").addEventListener("click", () => { ipc("seek_relative", { delta: 10 }); showHud(tr("hudSeekPos", { sec: 10 })); showControls(true); });
   $("btnPrevEp").addEventListener("click", () => {
     const { prev } = findPlaylistNeighbors();
     if (prev) { cancelNextCountdown(); ipc("switch_item", { id: prev.id }); }
@@ -579,7 +999,7 @@
   $("volSlider").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     ipc("set_volume", { volume: v });
-    showHud(`Volume ${v} %`);
+    showHud(tr("hudVolume", { vol: v }));
   });
 
   $("btnSubtitles").addEventListener("click", () => openDrawer("subtitles"));
@@ -628,12 +1048,12 @@
     if (btn.dataset.setSpeed != null) {
       const sp = Number(btn.dataset.setSpeed);
       ipc("set_speed", { speed: sp });
-      showHud(`Vitesse ${sp}×`);
+      showHud(tr("hudSpeed", { sp }));
       return;
     }
     if (btn.dataset.setAspect) {
       ipc("set_aspect_mode", { mode: btn.dataset.setAspect });
-      const labels = { fit: "Adapter", fill: "Remplir", stretch: "Étirer" };
+      const labels = { fit: tr("aspectFit"), fill: tr("aspectFill"), stretch: tr("aspectStretch") };
       showHud(labels[btn.dataset.setAspect] || btn.dataset.setAspect);
       return;
     }
@@ -661,7 +1081,7 @@
       e.preventDefault();
       const d = e.shiftKey ? -30 : -10;
       ipc("seek_relative", { delta: d });
-      showHud(`${d} s`);
+      showHud(tr("hudSeekNeg", { sec: d }));
       showControls(true);
       return;
     }
@@ -669,7 +1089,7 @@
       e.preventDefault();
       const d = e.shiftKey ? 30 : 10;
       ipc("seek_relative", { delta: d });
-      showHud(`+${d} s`);
+      showHud(tr("hudSeekPos", { sec: d }));
       showControls(true);
       return;
     }
@@ -677,7 +1097,7 @@
       e.preventDefault();
       const next = Math.min(150, Math.round((pState.mpv.volume ?? 100) + 5));
       ipc("set_volume", { volume: next });
-      showHud(`Volume ${next} %`);
+      showHud(tr("hudVolume", { vol: next }));
       showControls(true);
       return;
     }
@@ -685,14 +1105,14 @@
       e.preventDefault();
       const next = Math.max(0, Math.round((pState.mpv.volume ?? 100) - 5));
       ipc("set_volume", { volume: next });
-      showHud(`Volume ${next} %`);
+      showHud(tr("hudVolume", { vol: next }));
       showControls(true);
       return;
     }
     if (key === "m" || key === "M") {
       e.preventDefault();
       ipc("toggle_mute");
-      showHud(pState.mpv.muted ? "Son activé" : "Muet");
+      showHud(pState.mpv.muted ? tr("hudUnmuted") : tr("hudMuted"));
       showControls(true);
       return;
     }
@@ -704,7 +1124,7 @@
     if (key === "c" || key === "C") {
       e.preventDefault();
       ipc("toggle_subtitles");
-      showHud(pState.mpv.subVisible ? "Sous-titres masqués" : "Sous-titres affichés");
+      showHud(pState.mpv.subVisible ? tr("hudSubsHidden") : tr("hudSubsShown"));
       showControls(true);
       return;
     }
@@ -734,6 +1154,13 @@
   // Push channel from Rust
   window.__zakievPlayerPush = (msg) => {
     if (!msg || typeof msg !== "object") return;
+    if (SUPPORTED_LANGS.has(msg.lang)) {
+      if (msg.lang !== currentLang) {
+        currentLang = msg.lang;
+        applyStaticI18n();
+        if (pState.drawerMode) renderDrawer();
+      }
+    }
     switch (msg.type) {
       case "media":
         cancelNextCountdown();
@@ -759,7 +1186,7 @@
         startNextEpisodeCountdown();
         break;
       case "error":
-        pState.mpv.error = msg.message || "Erreur de lecture.";
+        pState.mpv.error = msg.message || tr("errorFallback");
         updatePlaybackChrome();
         break;
       case "reset":
@@ -772,5 +1199,6 @@
     }
   };
 
+  applyStaticI18n();
   ipc("ready");
 })();

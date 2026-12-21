@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import java.util.Locale
 
 /**
  * Provides whether the app is currently running on an Android TV / Google TV / Leanback device.
@@ -65,7 +66,8 @@ object TvDeviceDetector {
 object TvBranding {
     const val TV_APP_NAME = "ZK Player"
     const val PHONE_APP_NAME = "Zakiev Player"
-    const val TV_SERVER_NAME = "Serveur PC"
+    val TV_SERVER_NAME: String
+        get() = if (Locale.getDefault().language.equals("fr", ignoreCase = true)) "Serveur PC" else "PC Server"
 
     private val zakievBridgeRegex = Regex("Zakiev\\s+Bridge", RegexOption.IGNORE_CASE)
     private val zakievPlayerRegex = Regex("Zakiev\\s+Player", RegexOption.IGNORE_CASE)

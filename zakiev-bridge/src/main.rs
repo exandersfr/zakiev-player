@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(test), target_os = "windows"), windows_subsystem = "windows")]
 
+mod i18n;
 mod lan_server;
 mod models;
 mod mpv_engine;
@@ -10,8 +11,9 @@ mod updater;
 use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState};
 use crate::models::{
     data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
-    is_video_extension, stable_id_for_path, LocalUiMediaItem, MediaItem, ProgressRecord,
-    SubtitleDirIndex, UpdateCheckResult, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
+    is_video_extension, normalize_preferred_audio_lang, stable_id_for_path, LocalUiMediaItem,
+    MediaItem, ProgressRecord, SubtitleDirIndex, UpdateCheckResult, BRIDGE_VERSION,
+    OFFICIAL_GITHUB_REPO,
 };
 use crate::mpv_engine::{
     download_and_install_engine, find_installed_engine_dll, get_engine_status, MpvPlayer,
@@ -59,6 +61,7 @@ struct PlaybackOpenRequest {
     video_path: String,
     start_secs: Option<f64>,
     external_subtitles: Vec<String>,
+    preferred_audio_lang: String,
     media_payload_json: String,
 }
 
@@ -89,6 +92,8 @@ enum IpcCommand {
         new_pin: String,
         #[serde(rename = "newTmdb", default)]
         new_tmdb: String,
+        #[serde(rename = "preferredAudioLang", default)]
+        preferred_audio_lang: Option<String>,
     },
     SearchTmdb { query: String },
     ApplyTmdb {
@@ -348,12 +353,17 @@ async fn prepare_playback_request(
 ) -> Result<PlaybackOpenRequest, String> {
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
+    let preferred_audio_lang = state.config.read().await.preferred_audio_lang.clone();
     let ts_cache = state.ts_magic_cache.clone();
     let target_id = item_id.to_string();
 
     tokio::task::spawn_blocking(move || {
         let Some(target) = items.iter().find(|i| i.id == target_id).cloned() else {
-            return Err("Média introuvable dans le catalogue.".to_string());
+            return Err(i18n::pick(
+                "Média introuvable dans le catalogue.",
+                "Media not found in library.",
+            )
+            .to_string());
         };
         let target_path = Path::new(&target.file_path);
         let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
@@ -368,9 +378,11 @@ async fn prepare_playback_request(
                 .as_deref()
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default();
-            return Err(format!(
-                "Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie."
-            ));
+            return Err(if i18n::is_fr() {
+                format!("Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie.")
+            } else {
+                format!("This file is currently offline{drive}. Reconnect the drive and try again.")
+            });
         }
 
         let ext_subs: Vec<String> = find_sibling_subtitles(target_path)
@@ -478,6 +490,7 @@ async fn prepare_playback_request(
 
         let payload = serde_json::json!({
             "type": "media",
+            "lang": i18n::code(),
             "media": {
                 "id": target.id,
                 "title": display_title,
@@ -486,19 +499,31 @@ async fn prepare_playback_request(
                 "playlist": playlist_json,
             }
         });
-        let payload_json = serde_json::to_string(&payload)
-            .map_err(|_| "Erreur de sérialisation des métadonnées lecteur.".to_string())?;
+        let payload_json = serde_json::to_string(&payload).map_err(|_| {
+            i18n::pick(
+                "Erreur de sérialisation des métadonnées lecteur.",
+                "Failed to serialize player metadata.",
+            )
+            .to_string()
+        })?;
 
         Ok(PlaybackOpenRequest {
             item_id: target.id,
             video_path: target.file_path,
             start_secs,
             external_subtitles: ext_subs,
+            preferred_audio_lang,
             media_payload_json: payload_json,
         })
     })
     .await
-    .map_err(|_| "Erreur interne lors de la préparation de la lecture.".to_string())?
+    .map_err(|_| {
+        i18n::pick(
+            "Erreur interne lors de la préparation de la lecture.",
+            "Internal error while preparing playback.",
+        )
+        .to_string()
+    })?
 }
 
 fn detect_local_lan_ips(port: u16) -> Vec<String> {
@@ -519,7 +544,13 @@ fn detect_local_lan_ips(port: u16) -> Vec<String> {
 }
 
 async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
-    let server_name = state.config.read().await.server_name.clone();
+    let (server_name, preferred_audio_lang) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.server_name.clone(),
+            normalize_preferred_audio_lang(&cfg.preferred_audio_lang).to_string(),
+        )
+    };
     let display_pin = state.cached_display_pin.read().await.clone();
     let has_custom_tmdb = !state.cached_custom_tmdb_key.read().await.is_empty();
     let items = state.catalog.read().await.clone();
@@ -589,6 +620,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
 
     serde_json::json!({
         "type": "state",
+        "lang": i18n::code(),
         "serverName": server_name,
         "version": BRIDGE_VERSION,
         "port": state.port,
@@ -596,6 +628,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "pin": display_pin,
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
         "hasCustomTmdb": has_custom_tmdb,
+        "preferredAudioLang": preferred_audio_lang,
         "officialRepo": OFFICIAL_GITHUB_REPO,
         "items": ui_items,
     })
@@ -744,7 +777,11 @@ async fn import_paths(
             &proxy,
             serde_json::json!({
                 "type": "toast",
-                "message": format!("{added_count} vidéo(s) liée(s) sans copie. Recherche TMDB en cours...")
+                "message": if i18n::is_fr() {
+                    format!("{added_count} vidéo(s) liée(s) sans copie. Recherche TMDB en cours...")
+                } else {
+                    format!("{added_count} video(s) linked without copying. Fetching TMDB metadata...")
+                }
             }),
         );
         push_event(&proxy, build_ui_state_payload(&state).await);
@@ -793,7 +830,10 @@ async fn import_paths(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": "Aucune nouvelle vidéo compatible trouvée (fichiers déjà liés ou non vidéo)."
+                    "message": i18n::pick(
+                        "Aucune nouvelle vidéo compatible trouvée (fichiers déjà liés ou non vidéo).",
+                        "No new compatible videos found (already linked or unsupported files)."
+                    )
                 }),
             );
         }
@@ -824,9 +864,12 @@ async fn handle_ipc_command(
         IpcCommand::PickFiles => {
             let picked = tokio::task::spawn_blocking(|| {
                 rfd::FileDialog::new()
-                    .set_title("Sélectionner des vidéos — Zakiev Bridge")
+                    .set_title(i18n::pick(
+                        "Sélectionner des vidéos — Zakiev Bridge",
+                        "Select videos — Zakiev Bridge",
+                    ))
                     .add_filter(
-                        "Vidéos",
+                        i18n::pick("Vidéos", "Videos"),
                         &["mp4", "mkv", "m4v", "webm", "avi", "mov", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg"],
                     )
                     .pick_files()
@@ -841,7 +884,10 @@ async fn handle_ipc_command(
         IpcCommand::PickFolder => {
             let picked = tokio::task::spawn_blocking(|| {
                 rfd::FileDialog::new()
-                    .set_title("Sélectionner un dossier de films ou séries — Zakiev Bridge")
+                    .set_title(i18n::pick(
+                        "Sélectionner un dossier de films ou séries — Zakiev Bridge",
+                        "Select a movies or series folder — Zakiev Bridge",
+                    ))
                     .pick_folder()
             })
             .await
@@ -870,7 +916,13 @@ async fn handle_ipc_command(
             }
             push_event(
                 &proxy,
-                serde_json::json!({ "type": "toast", "message": "Bibliothèque et disques externes actualisés." }),
+                serde_json::json!({
+                    "type": "toast",
+                    "message": i18n::pick(
+                        "Bibliothèque et disques externes actualisés.",
+                        "Library and external drives refreshed."
+                    )
+                }),
             );
         }
         IpcCommand::RemoveItem { id } => {
@@ -896,7 +948,13 @@ async fn handle_ipc_command(
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Lien retiré du catalogue (fichier disque intact)." }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Lien retiré du catalogue (fichier disque intact).",
+                            "Removed from library (file on disk untouched)."
+                        )
+                    }),
                 );
             }
         }
@@ -920,7 +978,10 @@ async fn handle_ipc_command(
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Nouveau code PIN généré !" }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick("Nouveau code PIN généré !", "New PIN generated!")
+                    }),
                 );
             }
         }
@@ -928,6 +989,7 @@ async fn handle_ipc_command(
             server_name,
             new_pin,
             new_tmdb,
+            preferred_audio_lang,
         } => {
             let pin_trim = new_pin.trim().to_string();
             let tmdb_trim = new_tmdb.trim().to_string();
@@ -936,7 +998,11 @@ async fn handle_ipc_command(
             let prepared = tokio::task::spawn_blocking(move || {
                 let pin_update = if !pin_trim.is_empty() {
                     if pin_trim.len() < 4 || pin_trim.len() > 32 {
-                        return Err("Le code PIN doit contenir entre 4 et 32 caractères.".to_string());
+                        return Err(i18n::pick(
+                            "Le code PIN doit contenir entre 4 et 32 caractères.",
+                            "PIN must be between 4 and 32 characters.",
+                        )
+                        .to_string());
                     }
                     let hash = hash_pin_argon2(&pin_trim)?;
                     let dpapi = dpapi_protect_base64(&pin_trim)?;
@@ -975,6 +1041,10 @@ async fn handle_ipc_command(
                         if let Some((_, ref dpapi)) = tmdb_update {
                             cfg.tmdb_api_key_dpapi = dpapi.clone();
                         }
+                        if let Some(ref lang_raw) = preferred_audio_lang {
+                            cfg.preferred_audio_lang =
+                                normalize_preferred_audio_lang(lang_raw).to_string();
+                        }
                     }
                     if let Some((raw_pin, _, _)) = pin_update {
                         *state.cached_display_pin.write().await = raw_pin;
@@ -986,7 +1056,10 @@ async fn handle_ipc_command(
                     push_event(&proxy, build_ui_state_payload(&state).await);
                     push_event(
                         &proxy,
-                        serde_json::json!({ "type": "toast", "message": "Paramètres enregistrés." }),
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick("Paramètres enregistrés.", "Settings saved.")
+                        }),
                     );
                 }
                 Ok(Err(e)) => {
@@ -995,7 +1068,13 @@ async fn handle_ipc_command(
                 Err(_) => {
                     push_event(
                         &proxy,
-                        serde_json::json!({ "type": "toast", "message": "Erreur lors de l'enregistrement des paramètres." }),
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick(
+                                "Erreur lors de l'enregistrement des paramètres.",
+                                "Failed to save settings."
+                            )
+                        }),
                     );
                 }
             }
@@ -1032,12 +1111,21 @@ async fn handle_ipc_command(
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Fiche TMDB mise à jour !" }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick("Fiche TMDB mise à jour !", "TMDB entry updated!")
+                    }),
                 );
             } else {
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Impossible de récupérer cette fiche TMDB." }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Impossible de récupérer cette fiche TMDB.",
+                            "Unable to fetch this TMDB entry."
+                        )
+                    }),
                 );
             }
         }
@@ -1049,7 +1137,13 @@ async fn handle_ipc_command(
             if api_key.is_empty() {
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Configure une clé TMDB dans Paramètres." }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Configure une clé TMDB dans Paramètres.",
+                            "Configure a TMDB API key in Settings."
+                        )
+                    }),
                 );
                 return;
             }
@@ -1086,7 +1180,11 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": format!("Mise à jour TMDB de {} épisode(s)...", targets.len())
+                    "message": if i18n::is_fr() {
+                        format!("Mise à jour TMDB de {} épisode(s)...", targets.len())
+                    } else {
+                        format!("Updating TMDB metadata for {} episode(s)...", targets.len())
+                    }
                 }),
             );
             let mut cache = TmdbBatchCache::default();
@@ -1117,7 +1215,11 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": format!("Série mise à jour ({updated_count} épisode(s)).")
+                    "message": if i18n::is_fr() {
+                        format!("Série mise à jour ({updated_count} épisode(s)).")
+                    } else {
+                        format!("Series updated ({updated_count} episode(s)).")
+                    }
                 }),
             );
         }
@@ -1130,7 +1232,13 @@ async fn handle_ipc_command(
             {
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Recherche TMDB déjà en cours..." }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Recherche TMDB déjà en cours...",
+                            "TMDB scan already in progress..."
+                        )
+                    }),
                 );
                 return;
             }
@@ -1139,7 +1247,13 @@ async fn handle_ipc_command(
                 state.tmdb_refresh_running.store(false, Ordering::SeqCst);
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Configure une clé TMDB dans Paramètres." }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Configure une clé TMDB dans Paramètres.",
+                            "Configure a TMDB API key in Settings."
+                        )
+                    }),
                 );
                 return;
             }
@@ -1163,7 +1277,13 @@ async fn handle_ipc_command(
                 state.tmdb_refresh_running.store(false, Ordering::SeqCst);
                 push_event(
                     &proxy,
-                    serde_json::json!({ "type": "toast", "message": "Tous tes médias ont déjà leur fiche TMDB !" }),
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick(
+                            "Tous tes médias ont déjà leur fiche TMDB !",
+                            "All your media already have TMDB metadata!"
+                        )
+                    }),
                 );
                 return;
             }
@@ -1171,11 +1291,19 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": format!(
-                        "{} TMDB pour {} média(s)...",
-                        if force_all { "Ré-analyse" } else { "Recherche" },
-                        targets.len()
-                    )
+                    "message": if i18n::is_fr() {
+                        format!(
+                            "{} TMDB pour {} média(s)...",
+                            if force_all { "Ré-analyse" } else { "Recherche" },
+                            targets.len()
+                        )
+                    } else {
+                        format!(
+                            "{} TMDB metadata for {} item(s)...",
+                            if force_all { "Re-scanning" } else { "Fetching" },
+                            targets.len()
+                        )
+                    }
                 }),
             );
             let mut cache = TmdbBatchCache::default();
@@ -1207,7 +1335,11 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": format!("{updated_count} fiche(s) TMDB mise(s) à jour.")
+                    "message": if i18n::is_fr() {
+                        format!("{updated_count} fiche(s) TMDB mise(s) à jour.")
+                    } else {
+                        format!("{updated_count} TMDB entry(ies) updated.")
+                    }
                 }),
             );
         }
@@ -1333,7 +1465,7 @@ async fn handle_ipc_command(
                             .filter(|s| !s.is_empty())
                             .unwrap_or_else(|| i.title.clone())
                     })
-                    .unwrap_or_else(|| "cette vidéo".to_string());
+                    .unwrap_or_else(|| i18n::pick("cette vidéo", "this video").to_string());
                 push_event(
                     &proxy,
                     serde_json::json!({
@@ -1691,7 +1823,10 @@ fn main() {
                         &px_player,
                         serde_json::json!({
                             "type": "toast",
-                            "message": "Moteur vidéo libmpv introuvable. Réessaie l'installation."
+                            "message": i18n::pick(
+                                "Moteur vidéo libmpv introuvable. Réessaie l'installation.",
+                                "libmpv video engine not found. Please retry installation."
+                            )
                         }),
                     );
                     return;
@@ -1808,9 +1943,12 @@ fn main() {
                 );
 
                 if let Some(ref player) = mpv_player {
-                    if let Err(err) =
-                        player.load_file(&req.video_path, req.start_secs, req.external_subtitles)
-                    {
+                    if let Err(err) = player.load_file(
+                        &req.video_path,
+                        req.start_secs,
+                        req.external_subtitles,
+                        &req.preferred_audio_lang,
+                    ) {
                         push_player_event(
                             &px_player,
                             serde_json::json!({ "type": "error", "message": err }),
@@ -1947,8 +2085,14 @@ fn main() {
                 PlayerIpcCommand::PickExternalSubtitle => {
                     if let Some(ref p) = mpv_player {
                         let picked = rfd::FileDialog::new()
-                            .set_title("Charger un fichier de sous-titres — Zakiev Bridge")
-                            .add_filter("Sous-titres", &["srt", "ass", "ssa", "vtt", "sub"])
+                            .set_title(i18n::pick(
+                                "Charger un fichier de sous-titres — Zakiev Bridge",
+                                "Load subtitle file — Zakiev Bridge",
+                            ))
+                            .add_filter(
+                                i18n::pick("Sous-titres", "Subtitles"),
+                                &["srt", "ass", "ssa", "vtt", "sub"],
+                            )
                             .pick_file();
                         if let Some(path) = picked {
                             if validate_safe_local_path(&path).is_ok() {

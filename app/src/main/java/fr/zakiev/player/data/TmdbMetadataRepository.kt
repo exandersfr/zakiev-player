@@ -453,6 +453,16 @@ class TmdbMetadataRepository(
         }
     }
 
+    private fun tmdbLanguage(): String =
+        when (java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)) {
+            "fr" -> "fr-FR"
+            "es" -> "es-ES"
+            "pt" -> "pt-BR"
+            "de" -> "de-DE"
+            "it" -> "it-IT"
+            else -> "en-US"
+        }
+
     private fun fetchMovieMetadata(
         encodedKey: String,
         mediaKey: String,
@@ -460,21 +470,22 @@ class TmdbMetadataRepository(
     ): MediaMetadata? {
         val encodedQuery = URLEncoder.encode(query.cleanTitle, "UTF-8")
         val yearParam = query.year?.let { "&year=$it" }.orEmpty()
+        val lang = tmdbLanguage()
         var searchJson = httpGetJson(
-            "$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encodedQuery$yearParam"
+            "$API_BASE/search/movie?api_key=$encodedKey&language=$lang&query=$encodedQuery$yearParam"
         )
         var candidates = extractRankCandidates(searchJson?.optJSONArray("results"), isTv = false).toMutableList()
 
         if (candidates.isEmpty() && query.year != null) {
             searchJson = httpGetJson(
-                "$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encodedQuery"
+                "$API_BASE/search/movie?api_key=$encodedKey&language=$lang&query=$encodedQuery"
             )
             candidates.addAll(extractRankCandidates(searchJson?.optJSONArray("results"), isTv = false))
         }
 
         MediaTitleParser.expandedSearchQueryIfAbbreviated(query.cleanTitle)?.let { expanded ->
             val encExp = URLEncoder.encode(expanded, "UTF-8")
-            val extra = httpGetJson("$API_BASE/search/movie?api_key=$encodedKey&language=fr-FR&query=$encExp")
+            val extra = httpGetJson("$API_BASE/search/movie?api_key=$encodedKey&language=$lang&query=$encExp")
             candidates.addAll(extractRankCandidates(extra?.optJSONArray("results"), isTv = false))
         }
 
@@ -483,11 +494,11 @@ class TmdbMetadataRepository(
         val movieId = bestCand.id
 
         val detail = httpGetJson(
-            "$API_BASE/movie/$movieId?api_key=$encodedKey&language=fr-FR&append_to_response=credits"
+            "$API_BASE/movie/$movieId?api_key=$encodedKey&language=$lang&append_to_response=credits"
         ) ?: return null
 
         var overview = detail.optString("overview").trim()
-        if (overview.isBlank()) {
+        if (overview.isBlank() && lang != "en-US") {
             val enDetail = httpGetJson("$API_BASE/movie/$movieId?api_key=$encodedKey&language=en-US")
             overview = enDetail?.optString("overview")?.trim().orEmpty()
         }
@@ -573,12 +584,13 @@ class TmdbMetadataRepository(
 
     private fun fetchShowDetailById(encodedKey: String, tvId: Int, fallbackTitle: String): CachedShowInfo? {
         synchronized(transientCacheLock) { showByIdCache.get(tvId) }?.let { return it }
+        val lang = tmdbLanguage()
         val detail = httpGetJson(
-            "$API_BASE/tv/$tvId?api_key=$encodedKey&language=fr-FR&append_to_response=credits"
+            "$API_BASE/tv/$tvId?api_key=$encodedKey&language=$lang&append_to_response=credits"
         ) ?: return null
 
         var overview = detail.optString("overview").trim()
-        if (overview.isBlank()) {
+        if (overview.isBlank() && lang != "en-US") {
             val enDetail = httpGetJson("$API_BASE/tv/$tvId?api_key=$encodedKey&language=en-US")
             overview = enDetail?.optString("overview")?.trim().orEmpty()
         }
@@ -619,13 +631,14 @@ class TmdbMetadataRepository(
 
         val encoded = URLEncoder.encode(query.cleanTitle, "UTF-8")
         val yearParam = query.year?.let { "&first_air_date_year=$it" }.orEmpty()
+        val lang = tmdbLanguage()
         var searchJson = httpGetJson(
-            "$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encoded$yearParam"
+            "$API_BASE/search/tv?api_key=$encodedKey&language=$lang&query=$encoded$yearParam"
         )
         val candidates = extractRankCandidates(searchJson?.optJSONArray("results"), isTv = true).toMutableList()
         if (candidates.isEmpty() && query.year != null) {
             searchJson = httpGetJson(
-                "$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encoded"
+                "$API_BASE/search/tv?api_key=$encodedKey&language=$lang&query=$encoded"
             )
             candidates.addAll(extractRankCandidates(searchJson?.optJSONArray("results"), isTv = true))
         }
@@ -633,7 +646,7 @@ class TmdbMetadataRepository(
         // Expand "Dr Who" -> also search "Doctor Who" and merge candidates
         MediaTitleParser.expandedSearchQueryIfAbbreviated(query.cleanTitle)?.let { expanded ->
             val encExp = URLEncoder.encode(expanded, "UTF-8")
-            val extra = httpGetJson("$API_BASE/search/tv?api_key=$encodedKey&language=fr-FR&query=$encExp$yearParam")
+            val extra = httpGetJson("$API_BASE/search/tv?api_key=$encodedKey&language=$lang&query=$encExp$yearParam")
             candidates.addAll(extractRankCandidates(extra?.optJSONArray("results"), isTv = true))
         }
 
@@ -668,7 +681,8 @@ class TmdbMetadataRepository(
         val seasonKey = "$tvId:$season"
         synchronized(transientCacheLock) { seasonDetailsCache.get(seasonKey) }?.let { return it }
 
-        val json = httpGetJson("$API_BASE/tv/$tvId/season/$season?api_key=$encodedKey&language=fr-FR")
+        val lang = tmdbLanguage()
+        val json = httpGetJson("$API_BASE/tv/$tvId/season/$season?api_key=$encodedKey&language=$lang")
         val episodes = json?.optJSONArray("episodes") ?: return emptyMap()
         val parsed = HashMap<Int, CachedEpisodeInfo>(episodes.length())
         for (i in 0 until episodes.length()) {

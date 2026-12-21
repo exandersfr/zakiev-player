@@ -864,7 +864,8 @@ pub async fn fetch_tmdb_auto_cached(
 async fn fetch_movie_by_query(client: &Client, api_key: &str, query: &ParsedQuery) -> Option<TmdbMetadata> {
     let enc_key = urlencoding::encode(api_key);
     let encoded = urlencoding::encode(&query.clean_title);
-    let mut url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language=fr-FR&query={encoded}");
+    let lang = crate::i18n::tmdb_language();
+    let mut url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language={lang}&query={encoded}");
     if let Some(y) = query.year {
         url.push_str(&format!("&year={y}"));
     }
@@ -875,7 +876,7 @@ async fn fetch_movie_by_query(client: &Client, api_key: &str, query: &ParsedQuer
         .unwrap_or_default();
 
     if results.is_empty() && query.year.is_some() {
-        let fallback_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language=fr-FR&query={encoded}");
+        let fallback_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language={lang}&query={encoded}");
         results = fetch_json(client, &fallback_url)
             .await
             .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
@@ -884,7 +885,7 @@ async fn fetch_movie_by_query(client: &Client, api_key: &str, query: &ParsedQuer
 
     if let Some(expanded) = expanded_search_query_if_abbreviated(&query.clean_title) {
         let enc_exp = urlencoding::encode(&expanded);
-        let exp_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        let exp_url = format!("{TMDB_API_BASE}/search/movie?api_key={enc_key}&language={lang}&query={enc_exp}");
         if let Some(extra) = fetch_json(client, &exp_url)
             .await
             .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
@@ -900,8 +901,9 @@ async fn fetch_movie_by_query(client: &Client, api_key: &str, query: &ParsedQuer
 
 pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) -> Option<TmdbMetadata> {
     let enc_key = urlencoding::encode(api_key.trim());
+    let lang = crate::i18n::tmdb_language();
     let detail_url = format!(
-        "{TMDB_API_BASE}/movie/{movie_id}?api_key={enc_key}&language=fr-FR&append_to_response=credits"
+        "{TMDB_API_BASE}/movie/{movie_id}?api_key={enc_key}&language={lang}&append_to_response=credits"
     );
     let detail = fetch_json(client, &detail_url).await?;
 
@@ -911,7 +913,7 @@ pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) ->
         .unwrap_or("")
         .trim()
         .to_string();
-    if overview.is_empty() {
+    if overview.is_empty() && lang != "en-US" {
         let en_url = format!("{TMDB_API_BASE}/movie/{movie_id}?api_key={enc_key}&language=en-US");
         if let Some(en) = fetch_json(client, &en_url).await {
             overview = en
@@ -936,7 +938,7 @@ pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) ->
         title: detail
             .get("title")
             .and_then(|v| v.as_str())
-            .unwrap_or("Film")
+            .unwrap_or(crate::i18n::pick("Film", "Movie"))
             .to_string(),
         original_title: detail
             .get("original_title")
@@ -984,7 +986,8 @@ async fn resolve_best_tv_id_cached(
 
     let enc_key = urlencoding::encode(api_key);
     let encoded = urlencoding::encode(&query.clean_title);
-    let mut url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
+    let lang = crate::i18n::tmdb_language();
+    let mut url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language={lang}&query={encoded}");
     if let Some(y) = query.year {
         url.push_str(&format!("&first_air_date_year={y}"));
     }
@@ -995,7 +998,7 @@ async fn resolve_best_tv_id_cached(
         .unwrap_or_default();
 
     if results.is_empty() && query.year.is_some() {
-        let fallback_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={encoded}");
+        let fallback_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language={lang}&query={encoded}");
         results = fetch_json(client, &fallback_url)
             .await
             .and_then(|j| j.get("results").and_then(|r| r.as_array()).cloned())
@@ -1005,7 +1008,7 @@ async fn resolve_best_tv_id_cached(
     // Expand leading abbreviations like "Dr Who" -> also search "Doctor Who"
     if let Some(expanded) = expanded_search_query_if_abbreviated(&query.clean_title) {
         let enc_exp = urlencoding::encode(&expanded);
-        let mut exp_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        let mut exp_url = format!("{TMDB_API_BASE}/search/tv?api_key={enc_key}&language={lang}&query={enc_exp}");
         if let Some(y) = query.year {
             exp_url.push_str(&format!("&first_air_date_year={y}"));
         }
@@ -1080,8 +1083,9 @@ async fn fetch_tv_detail_cached(
         return Some(existing.clone());
     }
     let enc_key = urlencoding::encode(api_key.trim());
+    let lang = crate::i18n::tmdb_language();
     let detail_url = format!(
-        "{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language=fr-FR&append_to_response=credits"
+        "{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language={lang}&append_to_response=credits"
     );
     let detail = fetch_json(client, &detail_url).await?;
 
@@ -1091,7 +1095,7 @@ async fn fetch_tv_detail_cached(
         .unwrap_or("")
         .trim()
         .to_string();
-    if overview.is_empty() {
+    if overview.is_empty() && lang != "en-US" {
         let en_url = format!("{TMDB_API_BASE}/tv/{tv_id}?api_key={enc_key}&language=en-US");
         if let Some(en) = fetch_json(client, &en_url).await {
             overview = en
@@ -1121,7 +1125,7 @@ async fn fetch_tv_detail_cached(
         show_name: detail
             .get("name")
             .and_then(|v| v.as_str())
-            .unwrap_or("Série")
+            .unwrap_or(crate::i18n::pick("Série", "Series"))
             .to_string(),
         original_name: detail
             .get("original_name")
@@ -1159,7 +1163,8 @@ async fn fetch_season_episode_cached(
     let key = (tv_id, season);
     if !cache.seasons.contains_key(&key) {
         let enc_key = urlencoding::encode(api_key.trim());
-        let url = format!("{TMDB_API_BASE}/tv/{tv_id}/season/{season}?api_key={enc_key}&language=fr-FR");
+        let lang = crate::i18n::tmdb_language();
+        let url = format!("{TMDB_API_BASE}/tv/{tv_id}/season/{season}?api_key={enc_key}&language={lang}");
         let mut map = HashMap::new();
         if let Some(json) = fetch_json(client, &url).await {
             if let Some(eps) = json.get("episodes").and_then(|v| v.as_array()) {
@@ -1266,7 +1271,8 @@ pub async fn search_tmdb_multi(
     }
     let enc_key = urlencoding::encode(key);
     let encoded = urlencoding::encode(query.trim());
-    let url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language=fr-FR&query={encoded}");
+    let lang = crate::i18n::tmdb_language();
+    let url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language={lang}&query={encoded}");
     let mut raw_items = fetch_json(client, &url)
         .await
         .and_then(|j| j.get("results").and_then(|v| v.as_array()).cloned())
@@ -1274,7 +1280,7 @@ pub async fn search_tmdb_multi(
 
     if let Some(expanded) = expanded_search_query_if_abbreviated(query.trim()) {
         let enc_exp = urlencoding::encode(&expanded);
-        let exp_url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language=fr-FR&query={enc_exp}");
+        let exp_url = format!("{TMDB_API_BASE}/search/multi?api_key={enc_key}&language={lang}&query={enc_exp}");
         if let Some(extra) = fetch_json(client, &exp_url)
             .await
             .and_then(|j| j.get("results").and_then(|v| v.as_array()).cloned())

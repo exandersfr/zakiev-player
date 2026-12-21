@@ -49,9 +49,18 @@ data class MediaMetadata(
         }
 
     val formattedRating: String?
-        get() = rating?.takeIf { it > 0.0 }?.let {
-            String.format(Locale.FRANCE, "%.1f", it)
+        get() = rating?.takeIf { it > 0.0 }?.let(::formatRating)
+
+    companion object {
+        fun formatRating(value: Double): String {
+            val locale = if (Locale.getDefault().language.equals("fr", ignoreCase = true)) {
+                Locale.FRANCE
+            } else {
+                Locale.US
+            }
+            return String.format(locale, "%.1f", value)
         }
+    }
 
     val preferredLandscapeImageUrl: String?
         get() = stillUrl ?: backdropUrl ?: posterUrl

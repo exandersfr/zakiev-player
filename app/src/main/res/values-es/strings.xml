@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zakiev Player</string>
+    <string name="app_name_tv">ZK Player</string>
+
+    <!-- Playback notification & actions -->
+    <string name="notification_channel_name">Reproducción de vídeo y audio</string>
+    <string name="notification_channel_description">Controles de reproducción activa y reproducción en segundo plano</string>
+    <string name="action_play">Reproducir</string>
+    <string name="action_pause">Pausa</string>
+    <string name="action_rewind_10">Retroceder 10s</string>
+    <string name="action_forward_10">Avanzar 10s</string>
+    <string name="action_stop">Cerrar</string>
+    <string name="playback_playing">Reproduciendo</string>
+    <string name="playback_paused">En pausa</string>
+
+    <!-- Scale modes -->
+    <string name="scale_fit_label">Ajustar</string>
+    <string name="scale_fit_sub">Imagen completa sin recortar</string>
+    <string name="scale_fill_label">Rellenar (Pantalla completa)</string>
+    <string name="scale_fill_sub">Zoom proporcional a los 4 bordes sin deformar</string>
+    <string name="scale_stretch_label">Estirar</string>
+    <string name="scale_stretch_sub">Estira hasta los bordes (puede deformar)</string>
+    <string name="scale_16_9_label">16:9</string>
+    <string name="scale_16_9_sub">Forzar formato 16:9</string>
+    <string name="scale_4_3_label">4:3</string>
+    <string name="scale_4_3_sub">Forzar formato 4:3</string>
+    <string name="scale_original_label">Original</string>
+    <string name="scale_original_sub">Resolución nativa (1:1)</string>
+
+    <!-- Duration filter -->
+    <string name="duration_unlimited">Sin límite</string>
+    <string name="duration_summary_disabled">Filtro desactivado — se muestran todos los vídeos del dispositivo.</string>
+    <string name="duration_summary_range">Muestra solo vídeos entre %1$s y %2$s.</string>
+    <string name="duration_summary_min">Oculta vídeos de menos de %1$s (clips cortos, Reels, capturas…).</string>
+    <string name="duration_summary_max">Oculta vídeos de más de %1$s.</string>
+    <string name="duration_summary_none">Sin límite definido — se muestran todas las duraciones.</string>
+
+    <!-- Scanner & generic labels -->
+    <string name="folder_internal_storage">Almacenamiento interno</string>
+    <string name="folder_videos">Vídeos</string>
+    <string name="local_video_fallback">Vídeo local</string>
+    <string name="remote_video_fallback">Vídeo</string>
+    <string name="external_drive_fallback">disco externo</string>
+    <string name="track_audio_numbered">Pista de audio %1$d</string>
+    <string name="track_subtitle_numbered">Subtítulos %1$d</string>
+    <string name="track_disabled">Desactivado</string>
+
+    <!-- Remote server & connection errors -->
+    <string name="server_err_invalid_auth">Respuesta de autenticación no válida.</string>
+    <string name="server_err_pin_required">Código PIN requerido o incorrecto.</string>
+    <string name="server_err_pin_rate_limit">Demasiados intentos de PIN. Espera unos segundos.</string>
+    <string name="server_err_http">Error del servidor PC (HTTP %1$d).</string>
+    <string name="server_err_unreachable_network">Zakiev Bridge no accesible. Asegúrate de que esté abierto en la misma red.</string>
+    <string name="server_err_invalid_bridge_addr">Dirección de Zakiev Bridge no válida (se requiere IP local o HTTPS).</string>
+    <string name="server_err_session_expired">Sesión caducada o PIN incorrecto.</string>
+    <string name="server_err_too_many_requests">Demasiadas solicitudes. Inténtalo de nuevo en unos segundos.</string>
+    <string name="server_err_invalid_url_hint">Dirección no válida. Usa una IP local (ej. 192.168.1.42:8765) o HTTPS.</string>
+    <string name="server_err_cannot_reach">No se pudo conectar con Zakiev Bridge en %1$s</string>
+
+    <!-- Player banners & errors -->
+    <string name="banner_tmdb_searching">Buscando en TMDB…</string>
+    <string name="banner_pip_unsupported">Picture-in-Picture no compatible con este dispositivo</string>
+    <string name="banner_background_audio">Reproducción de audio en segundo plano</string>
+    <string name="banner_file_offline_pc">Archivo sin conexión (%1$s desconectado en el PC)</string>
+    <string name="banner_offline_pc">Sin conexión (%1$s desconectado en el PC)</string>
+    <string name="banner_bridge_not_connected">Zakiev Bridge no conectado</string>
+    <string name="err_bridge_auth_expired">Autenticación de Zakiev Bridge requerida o caducada.</string>
+    <string name="err_bridge_session_expired">Sesión de Zakiev Bridge caducada.</string>
+    <string name="err_cannot_open_video">No se pudo abrir este archivo de vídeo.</string>
+    <string name="err_playback_failed">Error de reproducción en este archivo de vídeo.</string>
+    <string name="banner_sub_detected_one">Subtítulos detectados: %1$s</string>
+    <string name="banner_sub_detected_many">%1$d archivos de subtítulos detectados</string>
+    <string name="banner_no_subtitles">No hay subtítulos disponibles</string>
+    <string name="banner_subtitles_disabled">Subtítulos desactivados</string>
+    <string name="banner_subtitles_selected">Subtítulos: %1$s</string>
+    <string name="banner_sub_load_failed">No se pudo cargar el archivo de subtítulos</string>
+    <string name="banner_sub_loaded">Subtítulos cargados: %1$s</string>
+    <string name="banner_sub_unsupported">Formato de subtítulos no compatible</string>
+    <string name="banner_scale_mode">Formato: %1$s</string>
+    <string name="banner_manual_zoom_on">Zoom manual activado (pellizca con 2 dedos)</string>
+    <string name="banner_manual_zoom_off">Zoom automático activado (ajusta a los 4 bordes)</string>
+    <string name="banner_zoom_reset">Zoom restablecido (100%)</string>
+
+    <!-- Common actions & labels -->
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_search">Buscar</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="badge_offline">Sin conexión</string>
+    <string name="badge_now_playing">En curso</string>
+    <string name="badge_external">Externo</string>
+    <string name="label_synopsis">Sinopsis</string>
+    <string name="label_director">Dirección: %1$s</string>
+    <string name="label_cast">Reparto: %1$s</string>
+
+    <!-- Player overlay & HUD -->
+    <string name="player_speed_2x">Velocidad 2x</string>
+    <string name="player_resumed_at">Reanudado en %1$s</string>
+    <string name="player_restart">Reiniciar</string>
+    <string name="player_up_next_in">Siguiente en %1$ds</string>
+    <string name="player_play_short">Ver</string>
+    <string name="player_subtitles">Subtítulos</string>
+    <string name="player_more_episodes">Más episodios</string>
+    <string name="player_zoom_badge">Zoom %1$d%%</string>
+    <string name="player_scale_mode">Relación de aspecto</string>
+    <string name="player_zoom_fullscreen_4_edges">Pantalla completa (4 bordes)</string>
+    <string name="player_manual_zoom">Zoom manual</string>
+    <string name="cd_minimize">Minimizar</string>
+    <string name="cd_rewind_10s">Retroceder 10 segundos</string>
+    <string name="cd_play_pause">Reproducir / Pausa</string>
+    <string name="cd_forward_10s">Avanzar 10 segundos</string>
+    <string name="cd_next">Siguiente</string>
+    <string name="cd_previous">Anterior</string>
+    <string name="cd_fullscreen_rotate">Pantalla completa / Girar</string>
+
+    <!-- Player sheets -->
+    <string name="sheet_audio_tracks">Pistas de audio</string>
+    <string name="sheet_no_extra_audio">No se detectaron pistas de audio adicionales.</string>
+    <string name="sheet_default">Predeterminado</string>
+    <string name="sheet_view_details">Ver ficha</string>
+    <string name="sheet_manual_zoom_percent">Manual (%1$d%%)</string>
+    <string name="sheet_tmdb_info">Info película / episodio (TMDB)</string>
+    <string name="sheet_audio_track">Pista de audio</string>
+    <string name="sheet_playback_speed">Velocidad de reproducción</string>
+    <string name="sheet_pip_mode">Modo Picture-in-Picture</string>
+    <string name="sheet_floating_window">Ventana flotante</string>
+    <string name="sheet_bg_audio">Audio en segundo plano</string>
+    <string name="sheet_bg_audio_sub">Escuchar con pantalla apagada</string>
+    <string name="sheet_auto_pip_title">PiP automático al salir</string>
+    <string name="sheet_auto_pip_on">Ventana flotante al volver al inicio</string>
+    <string name="sheet_auto_pip_off">Solo audio en segundo plano</string>
+    <string name="sheet_load_sub_file">Cargar archivo (.srt, .ass, .vtt)</string>
+    <string name="sheet_sub_sync">Sincronización</string>
+    <string name="sheet_manual_zoom_pinch">Zoom manual (pellizco)</string>
+    <string name="sheet_manual_zoom_on" formatted="false">ON: pellizca libremente de 100% a 400%</string>
+    <string name="sheet_manual_zoom_off">OFF: pellizca para rellenar los 4 bordes</string>
+    <string name="sheet_reset_zoom">Restablecer zoom (%1$d%% → 100%%)</string>
+    <string name="speed_normal_1x">Normal (1x)</string>
+
+    <!-- Player side panels -->
+    <string name="panel_tmdb_info">Info TMDB</string>
+    <string name="panel_episodes">Episodios</string>
+    <string name="cd_refresh_tmdb">Actualizar TMDB</string>
+    <string name="panel_tmdb_not_found">No se encontró ficha de TMDB para este archivo (comprueba tu conexión o el nombre del archivo).</string>
+
+    <!-- Footer, Bridge connection, Settings & About dialogs -->
+    <string name="footer_project_prefix">"Un proyecto "</string>
+    <string name="footer_project_middle">" • por "</string>
+    <string name="footer_version_about">Zakiev Player v%1$s • Acerca de y licencias</string>
+    <string name="bridge_title_tv">Servidor PC</string>
+    <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
+    <string name="bridge_desc_tv">Abre la aplicación servidor en tu PC (misma red local), selecciona el PC abajo e introduce el código PIN que aparece en el PC.</string>
+    <string name="bridge_desc_phone">Abre Zakiev Bridge en tu PC Windows (mismo Wi-Fi o Tailscale) e introduce el código PIN que aparece en su ventana.</string>
+    <string name="bridge_download_btn">Descargar Zakiev Bridge</string>
+    <string name="bridge_searching_network">Buscando en la red…</string>
+    <string name="bridge_search_tv">Buscar mi PC en la red</string>
+    <string name="bridge_search_wifi">Buscar mi PC por Wi-Fi</string>
+    <string name="bridge_detected_tv">PC detectados (pulsa OK para rellenar la IP):</string>
+    <string name="bridge_detected_phone">PC detectados (toca para rellenar la IP):</string>
+    <string name="cd_pin_required">PIN requerido</string>
+    <string name="bridge_ip_label">Dirección IP local (o HTTPS)</string>
+    <string name="bridge_pin_label_saved">Código PIN (dejar vacío para mantener, o volver a introducir)</string>
+    <string name="bridge_pin_label_tv">Código PIN (mostrado en el PC)</string>
+    <string name="bridge_pin_label_phone">Código PIN (mostrado en Zakiev Bridge)</string>
+    <string name="cd_toggle_visibility">Mostrar / ocultar</string>
+    <string name="bridge_disconnect_tv">Desconectar servidor PC</string>
+    <string name="bridge_disconnect_phone">Desconectar Zakiev Bridge</string>
+    <string name="bridge_connect_btn">Conectar</string>
+    <string name="duration_min_label">Mín: %1$s</string>
+    <string name="duration_max_label">Máx: %1$s</string>
+    <string name="duration_onboarding_title">¿Filtrar la duración de los vídeos?</string>
+    <string name="duration_onboarding_desc">Puedes ocultar automáticamente los vídeos demasiado cortos (Reels, capturas de pantalla, clips de WhatsApp…) o demasiado largos en la pestaña Dispositivo:</string>
+    <string name="duration_onboarding_apply">Aplicar este filtro</string>
+    <string name="duration_onboarding_disable">Desactivar filtro (mostrar todo)</string>
+    <string name="duration_onboarding_hint">Recuerda: puedes cambiar estos límites o activar/desactivar esta opción cuando quieras en Ajustes (⚙️).</string>
+    <string name="settings_duration_title_tv">Filtro de duración (vídeos locales / USB)</string>
+    <string name="settings_duration_title_phone">Filtro de duración (vídeos del dispositivo)</string>
+    <string name="settings_duration_shown_hidden">%1$d / %2$d mostrados (%3$d ocultos)</string>
+    <string name="settings_duration_enabled">Filtro de duración activado</string>
+    <string name="settings_duration_disabled">Filtro de duración desactivado</string>
+    <string name="settings_duration_enabled_sub">Desactivar para mostrar todos los vídeos</string>
+    <string name="settings_duration_disabled_sub">Activar para ocultar vídeos fuera de este rango</string>
+    <string name="settings_player_zoom_section">Reproductor de vídeo (zoom con pellizco)</string>
+    <string name="settings_manual_zoom_on" formatted="false">ON: pellizca para hacer zoom libremente (100% a 400%).</string>
+    <string name="settings_manual_zoom_off">OFF: pellizca para rellenar los 4 bordes automáticamente (arriba, abajo, izquierda, derecha) sin franjas negras.</string>
+    <string name="settings_tmdb_section">Metadatos TMDB (%1$d fichas en caché)</string>
+    <string name="settings_tmdb_builtin_hint">Clave oficial de TMDB integrada activa. Déjalo vacío o introduce tu propia clave personal (cifrada en Android Keystore).</string>
+    <string name="settings_tmdb_custom_hint">Introduce tu clave API TMDB v3 personal (cifrada en Android Keystore).</string>
+    <string name="settings_tmdb_key_label">Clave API TMDB personal (opcional)</string>
+    <string name="settings_tmdb_clear_cache">Vaciar caché de TMDB</string>
+    <string name="settings_about_licenses">Acerca de y licencias</string>
+    <string name="about_version">Versión %1$s</string>
+    <string name="about_official_repo">Repositorio oficial: github.com/%1$s</string>
+    <string name="about_privacy_policy">Política de privacidad</string>
+    <string name="about_legal_notice">Aviso legal</string>
+    <string name="about_usage_title">Condiciones de uso</string>
+    <string name="about_usage_body">Zakiev Player es un reproductor de vídeo local y de red personal (LAN). No proporciona, aloja ni distribuye contenido audiovisual.</string>
+    <string name="about_tmdb_title">Atribución TMDB</string>
+    <string name="about_tmdb_body">Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB.</string>
+    <string name="about_licenses_title">Licencias de código abierto</string>
+    <string name="about_licenses_body">• Zakiev Player &amp; Zakiev Bridge — Licencia MIT\n• LibVLC (VideoLAN) — GNU LGPL v2.1 o posterior (enlazado dinámicamente)\n• AndroidX, Jetpack Compose &amp; Material 3 — Apache License 2.0\n• Kotlin &amp; Kotlinx Coroutines — Apache License 2.0</string>
+    <string name="details_offline_drive">Sin conexión (%1$s)</string>
+    <string name="details_subtitles_count">%1$d subtítulo(s)</string>
+    <string name="details_resume_at">Reanudar en %1$s</string>
+    <string name="details_watch_again">Ver de nuevo</string>
+    <string name="details_play_now">Reproducir ahora</string>
+    <string name="details_play_from_bridge">Reproducir desde Zakiev Bridge</string>
+    <string name="external_drive_the_fallback">el disco duro externo</string>
+    <string name="details_offline_banner">Archivo sin conexión: %1$s está desconectado actualmente del PC.</string>
+
+    <!-- Library screen, tabs, filters, Bridge onboarding & empty states -->
+    <string name="lib_open_fab">Abrir</string>
+    <string name="source_device_tv">Dispositivo / USB</string>
+    <string name="source_phone">Dispositivo</string>
+    <string name="source_server_tv_count">Servidor PC (%1$d)</string>
+    <string name="source_bridge_count">PC Bridge (%1$d)</string>
+    <string name="source_pc_bridge">PC (Bridge)</string>
+    <string name="bridge_onboard_title_tv">Conectar servidor PC</string>
+    <string name="bridge_onboard_title_phone">Conecta tu PC con Zakiev Bridge</string>
+    <string name="bridge_onboard_sub_tv">Mira las películas y series de tu PC en la TV por red local, sin copiar archivos.</string>
+    <string name="bridge_onboard_sub_phone">Mira las películas y series de tu PC en tu teléfono por Wi-Fi, sin copiar archivos.</string>
+    <string name="bridge_step1_title_tv">Inicia el servidor multimedia en el PC</string>
+    <string name="bridge_step1_title_phone">Descarga Zakiev Bridge en tu PC Windows</string>
+    <string name="bridge_step1_sub_tv">Asegúrate de que tu PC Windows y la TV estén conectados a la misma red local (Wi-Fi o Ethernet).</string>
+    <string name="bridge_step1_sub_phone">La aplicación gratuita se llama Zakiev Bridge (disponible en zakiev.fr).</string>
+    <string name="bridge_step2_title">Arrastra y suelta tus películas o carpetas</string>
+    <string name="bridge_step2_sub_tv">No se copia nada al disco: las películas y series compartidas en el PC aparecen automáticamente con sus carátulas.</string>
+    <string name="bridge_step2_sub_phone">No se copia nada al disco: Zakiev Bridge enlaza tus archivos y obtiene automáticamente los metadatos de TMDB.</string>
+    <string name="bridge_step3_title_tv">Conecta la TV con el código PIN</string>
+    <string name="bridge_step3_title_phone">Conecta tu teléfono con el código PIN</string>
+    <string name="bridge_step3_sub_tv">En la misma red local, ZK Player detecta tu PC automáticamente y pide el código PIN mostrado en la pantalla del PC.</string>
+    <string name="bridge_step3_sub_phone">En el mismo Wi-Fi, Zakiev Player detecta tu PC y pide el código PIN mostrado en Zakiev Bridge.</string>
+    <string name="bridge_connect_my_pc">Conectar mi PC</string>
+    <string name="bridge_connect_my_pc_detected_one">Conectar mi PC (%1$d detectado)</string>
+    <string name="bridge_connect_my_pc_detected_many">Conectar mi PC (%1$d detectados)</string>
+    <string name="remote_syncing">Sincronizando…</string>
+    <string name="remote_status_counts">%1$d en línea • %2$d sin conexión</string>
+    <string name="action_configure">Configurar</string>
+    <string name="filter_all_count">Todo (%1$d)</string>
+    <string name="filter_movies">Películas</string>
+    <string name="filter_series">Series</string>
+    <string name="filter_online_count">En línea (%1$d)</string>
+    <string name="filter_offline_count">Sin conexión (%1$d)</string>
+    <string name="filter_folders_count">Carpetas (%1$d)</string>
+    <string name="remote_offline_tv">Servidor PC sin conexión</string>
+    <string name="remote_offline_phone">Zakiev Bridge sin conexión</string>
+    <string name="remote_empty_tv">No hay vídeos disponibles en el servidor PC</string>
+    <string name="remote_empty_phone">No hay vídeos en Zakiev Bridge</string>
+    <string name="remote_empty_hint_tv">Añade películas o series en el PC y actualiza.</string>
+    <string name="remote_empty_hint_phone">Arrastra y suelta tus películas o carpetas en Zakiev Bridge en tu PC.</string>
+    <string name="season_count_one">%1$d temporada</string>
+    <string name="season_count_many">%1$d temporadas</string>
+    <string name="lib_pc_library">Biblioteca PC</string>
+    <string name="lib_seasons_heading">Temporadas</string>
+    <string name="season_online_ratio">%1$d/%2$d en línea</string>
+    <string name="season_numbered">Temporada %1$d</string>
+    <string name="episode_count_one">%1$d episodio</string>
+    <string name="episode_count_many">%1$d episodios</string>
+    <string name="episode_count_short">%1$d ep.</string>
+    <string name="season_drill_meta">T%1$d • %2$d ep.</string>
+    <string name="lib_scanning_local">Analizando vídeos locales…</string>
+    <string name="lib_folder_fallback">Carpeta</string>
+    <string name="lib_library_heading">Biblioteca</string>
+    <string name="lib_hidden_count">%1$d ocultos</string>
+    <string name="lib_title_count_one">%1$d título</string>
+    <string name="lib_title_count_many">%1$d títulos</string>
+    <string name="lib_continue_watching">Seguir viendo</string>
+    <string name="lib_remaining_time">Quedan %1$s</string>
+    <string name="cd_remove">Quitar</string>
+    <string name="cd_refresh">Actualizar</string>
+    <string name="cd_tmdb_details">Ficha TMDB</string>
+    <string name="cd_refresh_tmdb_info">Actualizar info TMDB</string>
+    <string name="cd_episode_info">Info del episodio</string>
+    <string name="lib_search_placeholder">Buscar película, serie, carpeta…</string>
+    <string name="details_tmdb_not_found_file">No se encontró ficha TMDB para «%1$s».</string>
+    <string name="details_file_info">Archivo: %1$s (%2$s)</string>
+    <string name="perm_title">Acceder a tus vídeos locales</string>
+    <string name="perm_desc">Permite el acceso a los vídeos para mostrar automáticamente tus carpetas MP4/MKV, o abre un archivo manualmente.</string>
+    <string name="perm_allow_btn">Permitir</string>
+    <string name="perm_pick_file_btn">Elegir un archivo</string>
+    <string name="perm_partial_banner">Acceso limitado a los archivos seleccionados.</string>
+    <string name="perm_manage_btn">Gestionar</string>
+    <string name="empty_search">Ningún vídeo coincide con tu búsqueda.</string>
+    <string name="empty_no_permission">No hay archivos mostrados por ahora.</string>
+    <string name="empty_hidden_by_duration">%1$d vídeo(s) oculto(s) por el filtro de duración.</string>
+    <string name="empty_no_local">No se detectaron vídeos locales.</string>
+    <string name="empty_hint_duration">Ajusta o desactiva el filtro de duración en Ajustes (⚙️), o abre un archivo directamente.</string>
+    <string name="empty_hint_tv">Puedes abrir un archivo de vídeo desde el almacenamiento local/USB, o usar la pestaña Servidor PC.</string>
+    <string name="empty_hint_phone">Puedes abrir un archivo MP4 o MKV desde tu dispositivo, o conectar tu PC mediante Zakiev Bridge.</string>
+    <string name="empty_adjust_filter_btn">Ajustar filtro</string>
+    <string name="empty_open_file_btn">Abrir un archivo</string>
+
+    <!-- Preferred audio language -->
+    <string name="settings_audio_lang_section">Idioma de audio preferido</string>
+    <string name="settings_audio_lang_hint">Selecciona automáticamente tu pista preferida en vídeos multiaudio sin sobrescribir tus elecciones manuales.</string>
+    <string name="audio_lang_auto">Auto (idioma del dispositivo)</string>
+    <string name="audio_lang_fr_vff">Francés (prioridad VFF)</string>
+    <string name="audio_lang_fr_vfq">Francés (prioridad VFQ)</string>
+    <string name="audio_lang_en">Inglés (EN)</string>
+    <string name="audio_lang_default">Predeterminado del archivo</string>
+</resources>

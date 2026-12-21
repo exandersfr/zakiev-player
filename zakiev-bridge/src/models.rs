@@ -36,6 +36,9 @@ pub struct ServerConfig {
     pub tmdb_api_key_dpapi: String,
     #[serde(default)]
     pub watched_folders: Vec<String>,
+    /// Preferred audio track language for the built-in PC player ("auto" | "fr_vff" | "fr_vfq" | "en" | "default")
+    #[serde(default = "default_preferred_audio_lang")]
+    pub preferred_audio_lang: String,
 }
 
 fn default_server_name() -> String {
@@ -44,6 +47,20 @@ fn default_server_name() -> String {
 
 fn default_port() -> u16 {
     DEFAULT_PORT
+}
+
+pub fn default_preferred_audio_lang() -> String {
+    "auto".to_string()
+}
+
+pub fn normalize_preferred_audio_lang(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "fr_vff" => "fr_vff",
+        "fr_vfq" => "fr_vfq",
+        "en" => "en",
+        "default" => "default",
+        _ => "auto",
+    }
 }
 
 impl Default for ServerConfig {
@@ -58,6 +75,7 @@ impl Default for ServerConfig {
             pin_dpapi,
             tmdb_api_key_dpapi: String::new(),
             watched_folders: Vec::new(),
+            preferred_audio_lang: default_preferred_audio_lang(),
         }
     }
 }
@@ -79,7 +97,11 @@ impl ServerConfig {
     pub fn set_pin(&mut self, raw_pin: &str) -> Result<(), String> {
         let clean = raw_pin.trim();
         if clean.len() < 4 || clean.len() > 32 {
-            return Err("Le code PIN doit contenir entre 4 et 32 caractères.".to_string());
+            return Err(crate::i18n::pick(
+                "Le code PIN doit contenir entre 4 et 32 caractères.",
+                "PIN must be between 4 and 32 characters.",
+            )
+            .to_string());
         }
         self.pin_hash = hash_pin_argon2(clean)?;
         self.pin_dpapi = dpapi_protect_base64(clean)?;
@@ -274,7 +296,12 @@ pub fn extract_drive_label(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         let letter = (bytes[0] as char).to_ascii_uppercase();
-        return Some(format!("Disque {letter}:"));
+        let label = if crate::i18n::is_fr() {
+            format!("Disque {letter}:")
+        } else {
+            format!("Drive {letter}:")
+        };
+        return Some(label);
     }
     None
 }

@@ -244,7 +244,7 @@ class PlayerActivity : ComponentActivity() {
                                 folderName = s.folderName.takeIf { it.isNotBlank() },
                                 forceRefresh = true,
                             )
-                            controller.showBanner("Recherche TMDB en cours...")
+                            controller.showBanner(getString(R.string.banner_tmdb_searching))
                         }
                     },
                     onBrightnessDelta = { delta -> adjustBrightness(delta) },
@@ -431,7 +431,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun enterPipExplicitly() {
         if (!supportsPip()) {
-            controller.showBanner("Picture-in-Picture non pris en charge sur cet appareil")
+            controller.showBanner(getString(R.string.banner_pip_unsupported))
             return
         }
         runCatching {
@@ -442,7 +442,7 @@ class PlayerActivity : ComponentActivity() {
     private fun enterBackgroundAudioMode() {
         suppressAutoPipOnce = true
         updatePipParamsIfSupported(controller.state.value)
-        controller.showBanner("Lecture audio en arrière-plan")
+        controller.showBanner(getString(R.string.banner_background_audio))
         moveTaskToBack(true)
     }
 

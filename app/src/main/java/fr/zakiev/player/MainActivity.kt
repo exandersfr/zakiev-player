@@ -165,9 +165,10 @@ class MainActivity : ComponentActivity() {
                         viewModel.connectToServer(url, pin, onSuccess)
                     },
                     onDisconnectServer = { viewModel.disconnectServer() },
-                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom ->
+                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang ->
                         viewModel.saveDurationFilter(filterEnabled, minIdx, maxIdx)
                         viewModel.saveManualZoomEnabled(manualZoom)
+                        viewModel.savePreferredAudioLanguage(preferredAudioLang)
                         viewModel.saveUserCustomTmdbKey(key)
                     },
                     onSaveDurationFilter = { enabled, minIdx, maxIdx ->

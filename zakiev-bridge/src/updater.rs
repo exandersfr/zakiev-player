@@ -71,10 +71,10 @@ fn shared_github_client() -> Result<&'static Client, String> {
         .get_or_init(|| {
             let policy = Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 {
-                    return attempt.error("Trop de redirections GitHub.");
+                    return attempt.error(crate::i18n::pick("Trop de redirections GitHub.", "Too many GitHub redirects."));
                 }
                 if !is_allowed_github_url(attempt.url().as_str()) {
-                    return attempt.error("Redirection hors domaine GitHub refusée.");
+                    return attempt.error(crate::i18n::pick("Redirection hors domaine GitHub refusée.", "Redirect outside GitHub domain blocked."));
                 }
                 attempt.follow()
             });
@@ -84,7 +84,7 @@ fn shared_github_client() -> Result<&'static Client, String> {
                 .redirect(policy)
                 .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
                 .build()
-                .map_err(|_| "Impossible d'initialiser le client HTTPS.".to_string())
+                .map_err(|_| crate::i18n::pick("Impossible d'initialiser le client HTTPS.", "Failed to initialize HTTPS client.").to_string())
         })
         .as_ref()
         .map_err(Clone::clone)
@@ -93,7 +93,7 @@ fn shared_github_client() -> Result<&'static Client, String> {
 async fn read_bounded_response(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
     if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
-            return Err("Réponse GitHub trop volumineuse.".to_string());
+            return Err(crate::i18n::pick("Réponse GitHub trop volumineuse.", "GitHub response too large.").to_string());
         }
     }
     let mut out = Vec::with_capacity(
@@ -103,9 +103,11 @@ async fn read_bounded_response(resp: reqwest::Response, max_bytes: usize) -> Res
     );
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|_| "Lecture de la réponse GitHub impossible.".to_string())?;
+        let chunk = chunk_res.map_err(|_| {
+            crate::i18n::pick("Lecture de la réponse GitHub impossible.", "Failed to read GitHub response.").to_string()
+        })?;
         if out.len().saturating_add(chunk.len()) > max_bytes {
-            return Err("Réponse GitHub trop volumineuse.".to_string());
+            return Err(crate::i18n::pick("Réponse GitHub trop volumineuse.", "GitHub response too large.").to_string());
         }
         out.extend_from_slice(&chunk);
     }
@@ -142,12 +144,12 @@ pub fn lookup_asset_sha256(sums: &std::collections::HashMap<String, String>, ass
 
 pub async fn check_github_update() -> UpdateCheckResult {
     let Ok(client) = shared_github_client() else {
-        return err_result("Erreur client HTTPS.");
+        return err_result(crate::i18n::pick("Erreur client HTTPS.", "HTTPS client error."));
     };
 
     let url = format!("https://api.github.com/repos/{OFFICIAL_GITHUB_REPO}/releases/latest");
     if !is_allowed_github_url(&url) {
-        return err_result("Dépôt GitHub officiel invalide.");
+        return err_result(crate::i18n::pick("Dépôt GitHub officiel invalide.", "Invalid official GitHub repository."));
     }
 
     let resp = match client
@@ -157,7 +159,12 @@ pub async fn check_github_update() -> UpdateCheckResult {
         .await
     {
         Ok(r) => r,
-        Err(_) => return err_result("Impossible de contacter GitHub pour vérifier les mises à jour."),
+        Err(_) => {
+            return err_result(crate::i18n::pick(
+                "Impossible de contacter GitHub pour vérifier les mises à jour.",
+                "Unable to contact GitHub to check for updates.",
+            ))
+        }
     };
 
     if resp.status().as_u16() == 404 {
@@ -175,7 +182,13 @@ pub async fn check_github_update() -> UpdateCheckResult {
     }
 
     if !resp.status().is_success() {
-        return err_result(&format!("GitHub a répondu HTTP {}.", resp.status().as_u16()));
+        let code = resp.status().as_u16();
+        let msg = if crate::i18n::is_fr() {
+            format!("GitHub a répondu HTTP {code}.")
+        } else {
+            format!("GitHub returned HTTP {code}.")
+        };
+        return err_result(&msg);
     }
 
     let bytes = match read_bounded_response(resp, MAX_API_BYTES).await {
@@ -184,7 +197,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
     };
 
     let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
-        return err_result("Réponse JSON GitHub invalide.");
+        return err_result(crate::i18n::pick("Réponse JSON GitHub invalide.", "Invalid GitHub JSON response."));
     };
 
     let tag = json
@@ -258,31 +271,58 @@ where
     F: FnMut(u8, &str),
 {
     if !info.has_update {
-        return Err("Zakiev Bridge est déjà à jour.".to_string());
+        return Err(crate::i18n::pick("Zakiev Bridge est déjà à jour.", "Zakiev Bridge is already up to date.").to_string());
     }
     let dl_url = info
         .download_url
         .as_deref()
         .filter(|u| is_allowed_github_url(u))
-        .ok_or_else(|| "Lien de téléchargement Windows introuvable ou invalide.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "Lien de téléchargement Windows introuvable ou invalide.",
+                "Windows download link missing or invalid.",
+            )
+            .to_string()
+        })?;
     let asset_name = info
         .asset_name
         .as_deref()
-        .ok_or_else(|| "Nom de l'exécutable de mise à jour manquant.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "Nom de l'exécutable de mise à jour manquant.",
+                "Update executable name is missing.",
+            )
+            .to_string()
+        })?;
     let sums_url = info
         .checksums_url
         .as_deref()
         .filter(|u| is_allowed_github_url(u))
-        .ok_or_else(|| "Fichier SHA256SUMS.txt absent de la release : mise à jour refusée.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "Fichier SHA256SUMS.txt absent de la release : mise à jour refusée.",
+                "SHA256SUMS.txt missing from release: update rejected.",
+            )
+            .to_string()
+        })?;
 
-    let current_exe = std::env::current_exe()
-        .map_err(|_| "Impossible de localiser Zakiev Bridge.exe.".to_string())?;
+    let current_exe = std::env::current_exe().map_err(|_| {
+        crate::i18n::pick(
+            "Impossible de localiser Zakiev Bridge.exe.",
+            "Unable to locate Zakiev Bridge.exe.",
+        )
+        .to_string()
+    })?;
     if is_reparse_point_or_symlink(&current_exe) {
-        return Err("Refus de mise à jour sur un lien symbolique.".to_string());
+        return Err(crate::i18n::pick(
+            "Refus de mise à jour sur un lien symbolique.",
+            "Refusing to update a symbolic link.",
+        )
+        .to_string());
     }
-    let exe_dir = current_exe
-        .parent()
-        .ok_or_else(|| "Répertoire de l'exécutable invalide.".to_string())?;
+    let exe_dir = current_exe.parent().ok_or_else(|| {
+        crate::i18n::pick("Répertoire de l'exécutable invalide.", "Invalid executable directory.").to_string()
+    })?;
     let exe_name = current_exe
         .file_name()
         .and_then(|s| s.to_str())
@@ -290,43 +330,67 @@ where
 
     let client = shared_github_client()?;
 
-    on_progress(5, "Vérification des empreintes SHA-256...");
-    let sums_resp = client
-        .get(sums_url)
-        .send()
-        .await
-        .map_err(|_| "Téléchargement de SHA256SUMS.txt impossible.".to_string())?;
+    on_progress(5, crate::i18n::pick("Vérification des empreintes SHA-256...", "Checking SHA-256 checksums..."));
+    let sums_resp = client.get(sums_url).send().await.map_err(|_| {
+        crate::i18n::pick(
+            "Téléchargement de SHA256SUMS.txt impossible.",
+            "Failed to download SHA256SUMS.txt.",
+        )
+        .to_string()
+    })?;
     if !sums_resp.status().is_success() {
-        return Err("SHA256SUMS.txt inaccessible sur GitHub.".to_string());
+        return Err(crate::i18n::pick(
+            "SHA256SUMS.txt inaccessible sur GitHub.",
+            "SHA256SUMS.txt unavailable on GitHub.",
+        )
+        .to_string());
     }
     let sums_bytes = read_bounded_response(sums_resp, MAX_CHECKSUMS_BYTES)
         .await
-        .map_err(|_| "SHA256SUMS.txt trop volumineux ou illisible.".to_string())?;
+        .map_err(|_| {
+            crate::i18n::pick(
+                "SHA256SUMS.txt trop volumineux ou illisible.",
+                "SHA256SUMS.txt too large or unreadable.",
+            )
+            .to_string()
+        })?;
     let sums_text = String::from_utf8_lossy(&sums_bytes);
     let parsed_sums = parse_sha256_sums(&sums_text);
-    let expected_hash = lookup_asset_sha256(&parsed_sums, asset_name)
-        .ok_or_else(|| format!("Empreinte SHA-256 absente pour {asset_name}."))?;
+    let expected_hash = lookup_asset_sha256(&parsed_sums, asset_name).ok_or_else(|| {
+        if crate::i18n::is_fr() {
+            format!("Empreinte SHA-256 absente pour {asset_name}.")
+        } else {
+            format!("Missing SHA-256 checksum for {asset_name}.")
+        }
+    })?;
 
-    on_progress(10, "Téléchargement de la nouvelle version...");
-    let resp = client
-        .get(dl_url)
-        .send()
-        .await
-        .map_err(|_| "Impossible de télécharger la mise à jour.".to_string())?;
+    on_progress(10, crate::i18n::pick("Téléchargement de la nouvelle version...", "Downloading new version..."));
+    let resp = client.get(dl_url).send().await.map_err(|_| {
+        crate::i18n::pick("Impossible de télécharger la mise à jour.", "Failed to download update.").to_string()
+    })?;
     if !resp.status().is_success() {
-        return Err(format!("Échec téléchargement (HTTP {}).", resp.status().as_u16()));
+        let code = resp.status().as_u16();
+        return Err(if crate::i18n::is_fr() {
+            format!("Échec téléchargement (HTTP {code}).")
+        } else {
+            format!("Download failed (HTTP {code}).")
+        });
     }
     let total_len = resp.content_length().unwrap_or(0);
     if total_len > MAX_EXE_BYTES {
-        return Err("Fichier de mise à jour trop volumineux.".to_string());
+        return Err(crate::i18n::pick("Fichier de mise à jour trop volumineux.", "Update file too large.").to_string());
     }
 
     let new_path: PathBuf = exe_dir.join(format!("{exe_name}.{}.new", std::process::id()));
     let old_path: PathBuf = exe_dir.join(format!("{exe_name}.old"));
 
-    let mut out_file = tokio::fs::File::create(&new_path)
-        .await
-        .map_err(|_| "Impossible d'écrire dans le dossier de Zakiev Bridge (vérifie les permissions).".to_string())?;
+    let mut out_file = tokio::fs::File::create(&new_path).await.map_err(|_| {
+        crate::i18n::pick(
+            "Impossible d'écrire dans le dossier de Zakiev Bridge (vérifie les permissions).",
+            "Unable to write to Zakiev Bridge folder (check permissions).",
+        )
+        .to_string()
+    })?;
 
     let mut downloaded: u64 = 0;
     let mut last_pct: u8 = 10;
@@ -337,46 +401,73 @@ where
             Err(_) => {
                 drop(out_file);
                 let _ = tokio::fs::remove_file(&new_path).await;
-                return Err("Connexion interrompue pendant le téléchargement.".to_string());
+                return Err(crate::i18n::pick(
+                    "Connexion interrompue pendant le téléchargement.",
+                    "Connection interrupted during download.",
+                )
+                .to_string());
             }
         };
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > MAX_EXE_BYTES {
             drop(out_file);
             let _ = tokio::fs::remove_file(&new_path).await;
-            return Err("Taille maximale autorisée dépassée.".to_string());
+            return Err(crate::i18n::pick(
+                "Taille maximale autorisée dépassée.",
+                "Maximum allowed file size exceeded.",
+            )
+            .to_string());
         }
         if out_file.write_all(&chunk).await.is_err() {
             drop(out_file);
             let _ = tokio::fs::remove_file(&new_path).await;
-            return Err("Erreur d'écriture disque pendant la mise à jour.".to_string());
+            return Err(crate::i18n::pick(
+                "Erreur d'écriture disque pendant la mise à jour.",
+                "Disk write error during update.",
+            )
+            .to_string());
         }
         if total_len > 0 {
             let pct = (10 + ((downloaded * 80) / total_len)).min(90) as u8;
             if pct >= last_pct + 2 {
                 last_pct = pct;
-                on_progress(pct, "Téléchargement de la nouvelle version...");
+                on_progress(
+                    pct,
+                    crate::i18n::pick("Téléchargement de la nouvelle version...", "Downloading new version..."),
+                );
             }
         }
     }
     let _ = out_file.flush().await;
     drop(out_file);
 
-    on_progress(92, "Vérification cryptographique SHA-256...");
+    on_progress(92, crate::i18n::pick("Vérification cryptographique SHA-256...", "Verifying SHA-256 checksum..."));
     let hash_path = new_path.clone();
     let actual_hash = tokio::task::spawn_blocking(move || sha256_hex_file(&hash_path))
         .await
-        .map_err(|_| "Erreur tâche de vérification SHA-256.".to_string())?
+        .map_err(|_| {
+            crate::i18n::pick("Erreur tâche de vérification SHA-256.", "SHA-256 verification task error.").to_string()
+        })?
         .map_err(|e| {
             let _ = fs::remove_file(&new_path);
             e
         })?;
     if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
         let _ = fs::remove_file(&new_path);
-        return Err("Vérification SHA-256 échouée : binaire rejeté par sécurité.".to_string());
+        return Err(crate::i18n::pick(
+            "Vérification SHA-256 échouée : binaire rejeté par sécurité.",
+            "SHA-256 verification failed: binary rejected for security.",
+        )
+        .to_string());
     }
 
-    on_progress(96, "Application de la mise à jour et redémarrage...");
+    on_progress(
+        96,
+        crate::i18n::pick(
+            "Application de la mise à jour et redémarrage...",
+            "Applying update and restarting...",
+        ),
+    );
     if old_path.exists() && !is_reparse_point_or_symlink(&old_path) {
         let _ = fs::remove_file(&old_path);
     }
@@ -384,13 +475,21 @@ where
     // Windows allows renaming a running executable on the same NTFS volume!
     if let Err(e) = fs::rename(&current_exe, &old_path) {
         let _ = fs::remove_file(&new_path);
-        return Err(format!("Impossible de préparer le remplacement de l'exécutable ({e})."));
+        return Err(if crate::i18n::is_fr() {
+            format!("Impossible de préparer le remplacement de l'exécutable ({e}).")
+        } else {
+            format!("Unable to prepare executable replacement ({e}).")
+        });
     }
     if let Err(e) = fs::rename(&new_path, &current_exe) {
         // Rollback immediately!
         let _ = fs::rename(&old_path, &current_exe);
         let _ = fs::remove_file(&new_path);
-        return Err(format!("Impossible d'installer la nouvelle version ({e})."));
+        return Err(if crate::i18n::is_fr() {
+            format!("Impossible d'installer la nouvelle version ({e}).")
+        } else {
+            format!("Unable to install new version ({e}).")
+        });
     }
 
     // Spawn the newly replaced executable directly (NO cmd.exe, NO batch, CREATE_NO_WINDOW)
@@ -403,10 +502,14 @@ where
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     if let Err(e) = cmd.spawn() {
-        return Err(format!("Mise à jour installée, relance Zakiev Bridge manuellement ({e})."));
+        return Err(if crate::i18n::is_fr() {
+            format!("Mise à jour installée, relance Zakiev Bridge manuellement ({e}).")
+        } else {
+            format!("Update installed, please restart Zakiev Bridge manually ({e}).")
+        });
     }
 
-    on_progress(100, "Redémarrage de Zakiev Bridge...");
+    on_progress(100, crate::i18n::pick("Redémarrage de Zakiev Bridge...", "Restarting Zakiev Bridge..."));
     Ok(())
 }
 

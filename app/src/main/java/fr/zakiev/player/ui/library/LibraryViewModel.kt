@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fr.zakiev.player.BuildConfig
+import fr.zakiev.player.R
 import fr.zakiev.player.ZakievApp
 import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.RemoteLibraryResult
@@ -17,6 +18,7 @@ import fr.zakiev.player.model.ServerConnectionConfig
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.MediaTitleParser
 import fr.zakiev.player.util.NaturalOrderComparator
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,7 @@ data class LibraryUiState(
     val localFilter: LocalFilter = LocalFilter.ALL,
     val durationFilter: DurationFilterConfig = DurationFilterConfig(),
     val manualZoomEnabled: Boolean = false,
+    val preferredAudioLanguage: AudioLanguagePreference = AudioLanguagePreference.AUTO,
     val selectedLocalSeriesKey: String? = null,
     val selectedLocalSeasonNumber: Int? = null,
     val searchQuery: String = "",
@@ -259,6 +262,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         catalogState.copy(
             historyMap = history,
             manualZoomEnabled = playerPrefs.manualZoomEnabled,
+            preferredAudioLanguage = playerPrefs.preferredAudioLanguage,
             continueWatching = resumable,
             remoteContinueWatching = remoteResumable,
         )
@@ -401,7 +405,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         isLoadingServer = false,
                         serverConnected = false,
-                        serverError = "Adresse invalide. Utilise une IP locale (ex. 192.168.1.42:8765) ou HTTPS.",
+                        serverError = app.getString(R.string.server_err_invalid_url_hint),
                     )
                 }
                 return@launch
@@ -412,7 +416,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         isLoadingServer = false,
                         serverConnected = false,
-                        serverError = "Impossible de joindre Zakiev Bridge à $normalized",
+                        serverError = app.getString(R.string.server_err_cannot_reach, normalized),
                     )
                 }
                 return@launch
@@ -719,6 +723,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveManualZoomEnabled(enabled: Boolean) {
         app.playerPreferencesStore.setManualZoomEnabled(enabled)
+    }
+
+    fun savePreferredAudioLanguage(language: AudioLanguagePreference) {
+        app.playerPreferencesStore.setPreferredAudioLanguage(language)
     }
 
     companion object {

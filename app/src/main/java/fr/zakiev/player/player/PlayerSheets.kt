@@ -49,10 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.zakiev.player.R
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.model.TrackOption
@@ -135,8 +137,8 @@ fun PlayerBottomSheetHost(
                 )
 
                 PlayerSheetType.AUDIO -> TrackListContent(
-                    title = "Pistes audio",
-                    emptyMessage = "Aucune piste audio supplémentaire détectée.",
+                    title = stringResource(R.string.sheet_audio_tracks),
+                    emptyMessage = stringResource(R.string.sheet_no_extra_audio),
                     tracks = state.audioTracks,
                     onSelect = {
                         onSelectAudio(it)
@@ -198,46 +200,46 @@ private fun SettingsMenuContent(
     onEnterBackgroundAudio: () -> Unit,
 ) {
     val isTv = LocalIsTv.current
-    val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name ?: "Par défaut"
-    val activeSubName = state.subtitleTracks.firstOrNull { it.isSelected }?.name ?: "Désactivé"
+    val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name ?: stringResource(R.string.sheet_default)
+    val activeSubName = state.subtitleTracks.firstOrNull { it.isSelected }?.name ?: stringResource(R.string.track_disabled)
     val infoValue = currentMetadata?.let { meta ->
-        listOfNotNull(meta.formattedRating?.let { "★ $it" }, meta.year).joinToString(" • ").ifBlank { "Voir la fiche" }
-    } ?: "Rechercher"
+        listOfNotNull(meta.formattedRating?.let { "★ $it" }, meta.year).joinToString(" • ").ifBlank { stringResource(R.string.sheet_view_details) }
+    } ?: stringResource(R.string.action_search)
     val formatValue = if (state.manualZoomFactor > 1.01f) {
-        "Manuel (${(state.manualZoomFactor * 100f).roundToInt()}%)"
+        stringResource(R.string.sheet_manual_zoom_percent, (state.manualZoomFactor * 100f).roundToInt())
     } else {
-        state.scaleMode.label
+        stringResource(state.scaleMode.labelRes)
     }
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        SheetHeader(title = "Paramètres")
+        SheetHeader(title = stringResource(R.string.settings_title))
         SettingsMenuRow(
             icon = Icons.Rounded.Info,
-            label = "Infos film / épisode (TMDB)",
+            label = stringResource(R.string.sheet_tmdb_info),
             value = infoValue,
             onClick = onOpenInfo,
         )
         SettingsMenuRow(
             icon = Icons.Rounded.Audiotrack,
-            label = "Piste audio",
+            label = stringResource(R.string.sheet_audio_track),
             value = activeAudioName,
             onClick = { onOpenSheet(PlayerSheetType.AUDIO) },
         )
         SettingsMenuRow(
             icon = Icons.Rounded.ClosedCaption,
-            label = "Sous-titres",
+            label = stringResource(R.string.player_subtitles),
             value = activeSubName,
             onClick = { onOpenSheet(PlayerSheetType.SUBTITLES) },
         )
         SettingsMenuRow(
             icon = Icons.Rounded.Speed,
-            label = "Vitesse de lecture",
+            label = stringResource(R.string.sheet_playback_speed),
             value = formatSpeedLabel(state.playbackSpeed),
             onClick = { onOpenSheet(PlayerSheetType.SPEED) },
         )
         SettingsMenuRow(
             icon = Icons.Rounded.AspectRatio,
-            label = "Format d'affichage",
+            label = stringResource(R.string.player_scale_mode),
             value = formatValue,
             onClick = { onOpenSheet(PlayerSheetType.SCALE) },
         )
@@ -249,14 +251,14 @@ private fun SettingsMenuContent(
             HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
             SettingsMenuRow(
                 icon = Icons.Rounded.PictureInPictureAlt,
-                label = "Mode Picture-in-Picture",
-                value = "Fenêtre flottante",
+                label = stringResource(R.string.sheet_pip_mode),
+                value = stringResource(R.string.sheet_floating_window),
                 onClick = onEnterPip,
             )
             SettingsMenuRow(
                 icon = Icons.Rounded.Headphones,
-                label = "Audio en arrière-plan",
-                value = "Écoute écran éteint",
+                label = stringResource(R.string.sheet_bg_audio),
+                value = stringResource(R.string.sheet_bg_audio_sub),
                 onClick = onEnterBackgroundAudio,
             )
             Row(
@@ -279,12 +281,12 @@ private fun SettingsMenuContent(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PiP automatique en quittant",
+                        text = stringResource(R.string.sheet_auto_pip_title),
                         color = ZakievColors.TextPrimary,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = if (state.autoPipEnabled) "Fenêtre flottante sur accueil" else "Audio seul en arrière-plan",
+                        text = stringResource(if (state.autoPipEnabled) R.string.sheet_auto_pip_on else R.string.sheet_auto_pip_off),
                         color = ZakievColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -360,11 +362,12 @@ private fun TrackListContent(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
         )
     } else {
+        val externalBadge = stringResource(R.string.badge_external)
         LazyColumn(modifier = Modifier.fillMaxWidth()) {
             items(tracks, key = { it.id }) { track ->
                 SelectableOptionRow(
                     label = track.name,
-                    badge = if (track.isExternal) "Externe" else null,
+                    badge = if (track.isExternal) externalBadge else null,
                     selected = track.isSelected,
                     onClick = { onSelect(track.id) },
                 )
@@ -382,7 +385,8 @@ private fun SubtitlesSheetContent(
     onAdjustDelay: (Long) -> Unit,
     onResetDelay: () -> Unit,
 ) {
-    SheetHeader(title = "Sous-titres")
+    SheetHeader(title = stringResource(R.string.player_subtitles))
+    val externalBadge = stringResource(R.string.badge_external)
 
     LazyColumn(
         modifier = Modifier
@@ -392,7 +396,7 @@ private fun SubtitlesSheetContent(
         items(tracks, key = { it.id }) { track ->
             SelectableOptionRow(
                 label = track.name,
-                badge = if (track.isExternal) "Externe" else null,
+                badge = if (track.isExternal) externalBadge else null,
                 selected = track.isSelected,
                 onClick = { onSelect(track.id) },
             )
@@ -414,7 +418,7 @@ private fun SubtitlesSheetContent(
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
-        Text("Charger un fichier (.srt, .ass, .vtt)", color = ZakievColors.TextPrimary)
+        Text(stringResource(R.string.sheet_load_sub_file), color = ZakievColors.TextPrimary)
     }
 
     Spacer(Modifier.height(12.dp))
@@ -428,7 +432,7 @@ private fun SubtitlesSheetContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Synchronisation",
+                text = stringResource(R.string.sheet_sub_sync),
                 color = ZakievColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -488,7 +492,7 @@ private fun SpeedSheetContent(
     currentSpeed: Float,
     onSelect: (Float) -> Unit,
 ) {
-    SheetHeader(title = "Vitesse de lecture")
+    SheetHeader(title = stringResource(R.string.sheet_playback_speed))
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
         SPEED_OPTIONS.forEach { speed ->
             val isSelected = kotlin.math.abs(currentSpeed - speed) < 0.01f
@@ -527,16 +531,12 @@ private fun ManualZoomToggleRow(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Zoom manuel (pincement)",
+                text = stringResource(R.string.sheet_manual_zoom_pinch),
                 color = ZakievColors.TextPrimary,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                text = if (enabled) {
-                    "ON : pince librement de 100% à 400%"
-                } else {
-                    "OFF : pince pour remplir les 4 bords auto"
-                },
+                text = stringResource(if (enabled) R.string.sheet_manual_zoom_on else R.string.sheet_manual_zoom_off),
                 color = ZakievColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -563,7 +563,7 @@ private fun ScaleModeSheetContent(
 ) {
     val isTv = LocalIsTv.current
     val isManualZoomActive = manualZoomFactor > 1.01f
-    SheetHeader(title = "Format d'affichage")
+    SheetHeader(title = stringResource(R.string.player_scale_mode))
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
         if (!isTv) {
             ManualZoomToggleRow(
@@ -587,7 +587,7 @@ private fun ScaleModeSheetContent(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Réinitialiser le zoom (${(manualZoomFactor * 100f).roundToInt()}% → 100%)",
+                        text = stringResource(R.string.sheet_reset_zoom, (manualZoomFactor * 100f).roundToInt()),
                         color = ZakievColors.TextPrimary,
                     )
                 }
@@ -597,8 +597,8 @@ private fun ScaleModeSheetContent(
         }
         VideoScaleMode.entries.forEach { mode ->
             SelectableOptionRow(
-                label = mode.label,
-                subtitle = mode.subtitle,
+                label = stringResource(mode.labelRes),
+                subtitle = stringResource(mode.subtitleRes),
                 badge = null,
                 selected = !isManualZoomActive && currentMode == mode,
                 onClick = { onSelect(mode) },
@@ -679,8 +679,13 @@ private fun SelectableOptionRow(
     }
 }
 
+@Composable
 fun formatSpeedLabel(speed: Float): String {
-    if (kotlin.math.abs(speed - 1.0f) < 0.01f) return "Normale (1x)"
+    return formatSpeedLabel(speed, stringResource(R.string.speed_normal_1x))
+}
+
+fun formatSpeedLabel(speed: Float, normalLabel: String): String {
+    if (kotlin.math.abs(speed - 1.0f) < 0.01f) return normalLabel
     val text = String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
     return "${text}x"
 }

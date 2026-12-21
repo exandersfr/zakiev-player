@@ -1,5 +1,7 @@
 package fr.zakiev.player.model
 
+import androidx.annotation.StringRes
+import fr.zakiev.player.R
 import org.videolan.libvlc.MediaPlayer
 
 data class TrackOption(
@@ -12,13 +14,15 @@ data class TrackOption(
 enum class VideoScaleMode(
     val label: String,
     val subtitle: String,
+    @param:StringRes val labelRes: Int,
+    @param:StringRes val subtitleRes: Int,
 ) {
-    FIT("Adapter", "Image entière sans rognage"),
-    FILL("Remplir (Plein écran)", "Zoom proportionnel aux 4 bords sans déformer"),
-    STRETCH("Étirer", "Étire jusqu'aux bords (peut déformer)"),
-    RATIO_16_9("16:9", "Force le format 16:9"),
-    RATIO_4_3("4:3", "Force le format 4:3"),
-    ORIGINAL("Original", "Résolution native (1:1)");
+    FIT("Adapter", "Image entière sans rognage", R.string.scale_fit_label, R.string.scale_fit_sub),
+    FILL("Remplir (Plein écran)", "Zoom proportionnel aux 4 bords sans déformer", R.string.scale_fill_label, R.string.scale_fill_sub),
+    STRETCH("Étirer", "Étire jusqu'aux bords (peut déformer)", R.string.scale_stretch_label, R.string.scale_stretch_sub),
+    RATIO_16_9("16:9", "Force le format 16:9", R.string.scale_16_9_label, R.string.scale_16_9_sub),
+    RATIO_4_3("4:3", "Force le format 4:3", R.string.scale_4_3_label, R.string.scale_4_3_sub),
+    ORIGINAL("Original", "Résolution native (1:1)", R.string.scale_original_label, R.string.scale_original_sub);
 
     fun toVlcScaleType(): MediaPlayer.ScaleType = when (this) {
         FIT -> MediaPlayer.ScaleType.SURFACE_BEST_FIT

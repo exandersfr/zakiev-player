@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -72,6 +73,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.zakiev.player.BuildConfig
+import fr.zakiev.player.R
 import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.DurationFilterSteps
 import fr.zakiev.player.data.RemoteImageCache
@@ -96,6 +100,7 @@ import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.TimeFormatter
 
 /**
@@ -205,7 +210,7 @@ fun ProjectAttributionFooter(
             horizontalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = "Un projet ",
+                text = stringResource(R.string.footer_project_prefix),
                 color = ZakievColors.TextMuted,
                 fontSize = 12.sp,
             )
@@ -218,7 +223,7 @@ fun ProjectAttributionFooter(
                 modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
             )
             Text(
-                text = " • par ",
+                text = stringResource(R.string.footer_project_middle),
                 color = ZakievColors.TextMuted,
                 fontSize = 12.sp,
             )
@@ -234,7 +239,7 @@ fun ProjectAttributionFooter(
         if (onOpenAbout != null) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Zakiev Player v${BuildConfig.VERSION_NAME} • À propos & licences",
+                text = stringResource(R.string.footer_version_about, BuildConfig.VERSION_NAME),
                 color = ZakievColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -277,7 +282,7 @@ fun ServerConnectionDialog(
                 ZakievBrandBadge(isBridge = true, size = 28.dp)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = if (isTv) "Serveur PC" else "Zakiev Bridge (PC)",
+                    text = stringResource(if (isTv) R.string.bridge_title_tv else R.string.bridge_title_phone),
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -287,11 +292,7 @@ fun ServerConnectionDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = if (isTv) {
-                        "Lance l'application serveur sur le PC (même réseau local), sélectionne le PC ci-dessous puis saisis le code PIN affiché sur le PC."
-                    } else {
-                        "Lance Zakiev Bridge sur ton PC Windows (même Wi-Fi ou Tailscale), puis saisis le code PIN affiché dans sa fenêtre."
-                    },
+                    text = stringResource(if (isTv) R.string.bridge_desc_tv else R.string.bridge_desc_phone),
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.5.sp,
                 )
@@ -309,7 +310,7 @@ fun ServerConnectionDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(7.dp))
-                        Text("Télécharger Zakiev Bridge", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                        Text(stringResource(R.string.bridge_download_btn), color = ZakievColors.TextPrimary, fontSize = 12.sp)
                     }
                 }
 
@@ -334,7 +335,7 @@ fun ServerConnectionDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Recherche sur le réseau...", color = Color.White, fontSize = 12.sp)
+                        Text(stringResource(R.string.bridge_searching_network), color = Color.White, fontSize = 12.sp)
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.WifiFind,
@@ -344,7 +345,7 @@ fun ServerConnectionDialog(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isTv) "Rechercher mon PC sur le réseau" else "Rechercher mon PC en Wi-Fi",
+                            text = stringResource(if (isTv) R.string.bridge_search_tv else R.string.bridge_search_wifi),
                             color = Color.White,
                             fontSize = 12.sp,
                         )
@@ -354,11 +355,7 @@ fun ServerConnectionDialog(
                 if (discoveredServers.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (isTv) {
-                            "PC détectés (appuie sur OK pour pré-remplir l'IP) :"
-                        } else {
-                            "PC détectés (touche pour pré-remplir l'IP) :"
-                        },
+                        text = stringResource(if (isTv) R.string.bridge_detected_tv else R.string.bridge_detected_phone),
                         color = ZakievColors.TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -402,7 +399,7 @@ fun ServerConnectionDialog(
                             if (server.requiresPin) {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
-                                    contentDescription = "PIN requis",
+                                    contentDescription = stringResource(R.string.cd_pin_required),
                                     tint = ZakievColors.BridgeGreen,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -416,7 +413,7 @@ fun ServerConnectionDialog(
                 OutlinedTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it },
-                    label = { Text("Adresse IP locale (ou HTTPS)") },
+                    label = { Text(stringResource(R.string.bridge_ip_label)) },
                     placeholder = { Text("192.168.1.42:8765") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -435,11 +432,13 @@ fun ServerConnectionDialog(
                     onValueChange = { pinInput = it },
                     label = {
                         Text(
-                            when {
-                                config.hasPin -> "Code PIN (laisser vide si inchangé ou resaisir)"
-                                isTv -> "Code PIN (affiché sur le PC)"
-                                else -> "Code PIN (affiché dans Zakiev Bridge)"
-                            }
+                            stringResource(
+                                when {
+                                    config.hasPin -> R.string.bridge_pin_label_saved
+                                    isTv -> R.string.bridge_pin_label_tv
+                                    else -> R.string.bridge_pin_label_phone
+                                }
+                            )
                         )
                     },
                     singleLine = true,
@@ -452,7 +451,7 @@ fun ServerConnectionDialog(
                         IconButton(onClick = { showPin = !showPin }) {
                             Icon(
                                 imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Afficher / masquer",
+                                contentDescription = stringResource(R.string.cd_toggle_visibility),
                                 tint = ZakievColors.TextSecondary,
                             )
                         }
@@ -479,7 +478,7 @@ fun ServerConnectionDialog(
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onDisconnect) {
                         Text(
-                            text = if (isTv) "Déconnecter le serveur PC" else "Déconnecter Zakiev Bridge",
+                            text = stringResource(if (isTv) R.string.bridge_disconnect_tv else R.string.bridge_disconnect_phone),
                             color = Color(0xFFFF6B78),
                             fontSize = 12.sp,
                         )
@@ -503,7 +502,7 @@ fun ServerConnectionDialog(
                 if (isConnecting) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 } else {
-                    Text("Connecter")
+                    Text(stringResource(R.string.bridge_connect_btn))
                 }
             }
         },
@@ -518,7 +517,7 @@ fun ServerConnectionDialog(
                     interactionSource = dismissInteraction,
                 ),
             ) {
-                Text("Fermer", color = ZakievColors.TextSecondary)
+                Text(stringResource(R.string.action_close), color = ZakievColors.TextSecondary)
             }
         },
     )
@@ -533,6 +532,7 @@ fun DurationRangeSliderSection(
     modifier: Modifier = Modifier,
 ) {
     val isTv = LocalIsTv.current
+    val context = LocalContext.current
     val previewCfg = DurationFilterConfig(
         enabled = enabled,
         minStepIndex = minStepIndex,
@@ -554,7 +554,7 @@ fun DurationRangeSliderSection(
                 ),
             ) {
                 Text(
-                    text = "Min : ${previewCfg.minLabel}",
+                    text = stringResource(R.string.duration_min_label, previewCfg.minLabel(context)),
                     color = if (enabled) Color.White else ZakievColors.TextMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -572,7 +572,7 @@ fun DurationRangeSliderSection(
                 ),
             ) {
                 Text(
-                    text = "Max : ${previewCfg.maxLabel}",
+                    text = stringResource(R.string.duration_max_label, previewCfg.maxLabel(context)),
                     color = if (enabled) Color.White else ZakievColors.TextMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -631,7 +631,7 @@ fun DurationRangeSliderSection(
         }
 
         Text(
-            text = previewCfg.summaryText(),
+            text = previewCfg.summaryText(context),
             color = ZakievColors.TextSecondary,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
@@ -685,7 +685,7 @@ fun DurationFilterOnboardingDialog(
                 ZakievBrandBadge(isBridge = false, size = 30.dp)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Filtrer la durée des vidéos ?",
+                    text = stringResource(R.string.duration_onboarding_title),
                     color = Color.White,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -695,7 +695,7 @@ fun DurationFilterOnboardingDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Tu peux exclure automatiquement les vidéos trop courtes (TikTok, captures d'écran, clips WhatsApp…) ou trop longues dans l'onglet Téléphone :",
+                    text = stringResource(R.string.duration_onboarding_desc),
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -722,7 +722,7 @@ fun DurationFilterOnboardingDialog(
                 ) {
                     Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(7.dp))
-                    Text("Appliquer ce filtre", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.duration_onboarding_apply), fontWeight = FontWeight.SemiBold)
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -732,7 +732,7 @@ fun DurationFilterOnboardingDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Désactiver la fonctionnalité (tout afficher)",
+                        text = stringResource(R.string.duration_onboarding_disable),
                         color = ZakievColors.TextPrimary,
                         fontSize = 12.sp,
                     )
@@ -748,7 +748,7 @@ fun DurationFilterOnboardingDialog(
                         .border(1.dp, ZakievColors.Divider, RoundedCornerShape(10.dp)),
                 ) {
                     Text(
-                        text = "Rappel : tu pourras modifier ces durées ou activer/désactiver cette option à tout moment dans les Paramètres (⚙️).",
+                        text = stringResource(R.string.duration_onboarding_hint),
                         color = ZakievColors.TextSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
@@ -768,10 +768,11 @@ fun AppSettingsDialog(
     cachedTmdbCount: Int,
     durationFilter: DurationFilterConfig,
     manualZoomEnabled: Boolean,
+    preferredAudioLanguage: AudioLanguagePreference,
     totalLocalVideos: Int,
     hiddenByDurationCount: Int,
     onDismiss: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
+    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean, preferredAudioLanguage: AudioLanguagePreference) -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -783,16 +784,17 @@ fun AppSettingsDialog(
     var minStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.minStepIndex) }
     var maxStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.maxStepIndex) }
     var manualZoom by remember(manualZoomEnabled) { mutableStateOf(manualZoomEnabled) }
+    var selectedAudioLang by remember(preferredAudioLanguage) { mutableStateOf(preferredAudioLanguage) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ZakievColors.Surface,
-        title = { Text("Paramètres", color = Color.White) },
+        title = { Text(stringResource(R.string.settings_title), color = Color.White) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 // Duration filter section (min/max slider + disable toggle underneath)
                 Text(
-                    text = if (isTv) "Filtre de durée (vidéos locales / USB)" else "Filtre de durée (vidéos du téléphone)",
+                    text = stringResource(if (isTv) R.string.settings_duration_title_tv else R.string.settings_duration_title_phone),
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -800,7 +802,12 @@ fun AppSettingsDialog(
                 Spacer(Modifier.height(4.dp))
                 if (totalLocalVideos > 0 && filterEnabled && hiddenByDurationCount > 0) {
                     Text(
-                        text = "${totalLocalVideos - hiddenByDurationCount} / $totalLocalVideos affichées ($hiddenByDurationCount masquées)",
+                        text = stringResource(
+                            R.string.settings_duration_shown_hidden,
+                            totalLocalVideos - hiddenByDurationCount,
+                            totalLocalVideos,
+                            hiddenByDurationCount,
+                        ),
                         color = ZakievColors.Accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -832,13 +839,13 @@ fun AppSettingsDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (filterEnabled) "Filtre de durée activé" else "Filtre de durée désactivé",
+                            text = stringResource(if (filterEnabled) R.string.settings_duration_enabled else R.string.settings_duration_disabled),
                             color = Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (filterEnabled) "Désactiver pour afficher toutes les vidéos" else "Activer pour masquer les vidéos hors plage",
+                            text = stringResource(if (filterEnabled) R.string.settings_duration_enabled_sub else R.string.settings_duration_disabled_sub),
                             color = ZakievColors.TextSecondary,
                             fontSize = 11.sp,
                         )
@@ -859,7 +866,7 @@ fun AppSettingsDialog(
                     Spacer(Modifier.height(12.dp))
 
                     Text(
-                        text = "Lecteur vidéo (zoom au pincement)",
+                        text = stringResource(R.string.settings_player_zoom_section),
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -880,17 +887,13 @@ fun AppSettingsDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Zoom manuel",
+                                text = stringResource(R.string.player_manual_zoom),
                                 color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = if (manualZoom) {
-                                    "ON : pincer permet de zoomer librement (100% à 400%)."
-                                } else {
-                                    "OFF : pincer agrandit automatiquement sur les 4 bords (haut, bas, gauche, droite) sans bandes noires."
-                                },
+                                text = stringResource(if (manualZoom) R.string.settings_manual_zoom_on else R.string.settings_manual_zoom_off),
                                 color = ZakievColors.TextSecondary,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
@@ -913,17 +916,77 @@ fun AppSettingsDialog(
                 Spacer(Modifier.height(12.dp))
 
                 Text(
-                    text = "Métadonnées TMDB ($cachedTmdbCount fiches en cache)",
+                    text = stringResource(R.string.settings_audio_lang_section),
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = if (hasBuiltInTmdbKey) {
-                        "Clé TMDB officielle intégrée active. Laisse vide ou saisis ta propre clé personnelle (chiffrée dans Android Keystore)."
-                    } else {
-                        "Saisis ta clé API TMDB v3 personnelle (chiffrée dans Android Keystore)."
-                    },
+                    text = stringResource(R.string.settings_audio_lang_hint),
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                val audioLangOptions = listOf(
+                    AudioLanguagePreference.AUTO to R.string.audio_lang_auto,
+                    AudioLanguagePreference.FRENCH_VFF to R.string.audio_lang_fr_vff,
+                    AudioLanguagePreference.FRENCH_VFQ to R.string.audio_lang_fr_vfq,
+                    AudioLanguagePreference.ENGLISH to R.string.audio_lang_en,
+                    AudioLanguagePreference.FILE_DEFAULT to R.string.audio_lang_default,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    audioLangOptions.forEach { (pref, labelRes) ->
+                        val isSelected = selectedAudioLang == pref
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvClickable(
+                                    shape = RoundedCornerShape(10.dp),
+                                    focusedScale = 1.01f,
+                                    onClick = { selectedAudioLang = pref },
+                                )
+                                .background(
+                                    if (isSelected) ZakievColors.Accent.copy(alpha = 0.14f) else ZakievColors.SurfaceElevated
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSelected) ZakievColors.Accent else ZakievColors.Divider,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(labelRes),
+                                color = if (isSelected) Color.White else ZakievColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = ZakievColors.Accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_tmdb_section, cachedTmdbCount),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(if (hasBuiltInTmdbKey) R.string.settings_tmdb_builtin_hint else R.string.settings_tmdb_custom_hint),
                     color = ZakievColors.TextSecondary,
                     fontSize = 11.5.sp,
                 )
@@ -931,7 +994,7 @@ fun AppSettingsDialog(
                 OutlinedTextField(
                     value = keyInput,
                     onValueChange = { keyInput = it },
-                    label = { Text("Clé API TMDB personnelle (optionnelle)") },
+                    label = { Text(stringResource(R.string.settings_tmdb_key_label)) },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
@@ -942,7 +1005,7 @@ fun AppSettingsDialog(
                         IconButton(onClick = { showKey = !showKey }) {
                             Icon(
                                 imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Afficher / masquer",
+                                contentDescription = stringResource(R.string.cd_toggle_visibility),
                                 tint = ZakievColors.TextSecondary,
                             )
                         }
@@ -960,7 +1023,7 @@ fun AppSettingsDialog(
                     onClick = onClearTmdbCache,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Vider le cache TMDB", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                    Text(stringResource(R.string.settings_tmdb_clear_cache), color = ZakievColors.TextPrimary, fontSize = 12.sp)
                 }
 
                 if (!isTv) {
@@ -979,7 +1042,7 @@ fun AppSettingsDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("À propos & licences", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                        Text(stringResource(R.string.settings_about_licenses), color = ZakievColors.TextPrimary, fontSize = 12.sp)
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -987,7 +1050,7 @@ fun AppSettingsDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Text("Un projet ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.footer_project_prefix), color = ZakievColors.TextMuted, fontSize = 11.5.sp)
                         Text(
                             text = "Zakiev",
                             color = ZakievColors.TextPrimary,
@@ -996,7 +1059,7 @@ fun AppSettingsDialog(
                             textDecoration = TextDecoration.Underline,
                             modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
                         )
-                        Text(" • par ", color = ZakievColors.TextMuted, fontSize = 11.5.sp)
+                        Text(stringResource(R.string.footer_project_middle), color = ZakievColors.TextMuted, fontSize = 11.5.sp)
                         Text(
                             text = "Exanders.com",
                             color = ZakievColors.Accent,
@@ -1012,7 +1075,7 @@ fun AppSettingsDialog(
         confirmButton = {
             val saveInteraction = remember { MutableInteractionSource() }
             Button(
-                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx, manualZoom) },
+                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx, manualZoom, selectedAudioLang) },
                 interactionSource = saveInteraction,
                 colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
                 modifier = Modifier.tvFocusHighlight(
@@ -1021,7 +1084,7 @@ fun AppSettingsDialog(
                     interactionSource = saveInteraction,
                 ),
             ) {
-                Text("Enregistrer")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
@@ -1035,7 +1098,7 @@ fun AppSettingsDialog(
                     interactionSource = closeInteraction,
                 ),
             ) {
-                Text("Fermer", color = ZakievColors.TextSecondary)
+                Text(stringResource(R.string.action_close), color = ZakievColors.TextSecondary)
             }
         },
     )
@@ -1056,14 +1119,14 @@ fun AboutAndLicensesDialog(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text("Zakiev Player", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Version ${BuildConfig.VERSION_NAME}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                    Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME), color = ZakievColors.TextSecondary, fontSize = 12.sp)
                 }
             }
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Un projet ", color = ZakievColors.TextSecondary, fontSize = 13.sp)
+                    Text(stringResource(R.string.footer_project_prefix), color = ZakievColors.TextSecondary, fontSize = 13.sp)
                     Text(
                         text = "Zakiev",
                         color = ZakievColors.TextPrimary,
@@ -1072,7 +1135,7 @@ fun AboutAndLicensesDialog(
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr") },
                     )
-                    Text(" • par ", color = ZakievColors.TextSecondary, fontSize = 13.sp)
+                    Text(stringResource(R.string.footer_project_middle), color = ZakievColors.TextSecondary, fontSize = 13.sp)
                     Text(
                         text = "Exanders.com",
                         color = ZakievColors.Accent,
@@ -1085,7 +1148,7 @@ fun AboutAndLicensesDialog(
 
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Dépôt officiel : github.com/$officialGithubRepo",
+                    text = stringResource(R.string.about_official_repo, officialGithubRepo),
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.sp,
                     textDecoration = TextDecoration.Underline,
@@ -1098,7 +1161,7 @@ fun AboutAndLicensesDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Politique de confidentialité",
+                        text = stringResource(R.string.about_privacy_policy),
                         color = ZakievColors.Accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -1107,7 +1170,7 @@ fun AboutAndLicensesDialog(
                     )
                     Text("•", color = ZakievColors.TextMuted, fontSize = 12.sp)
                     Text(
-                        text = "Mentions légales",
+                        text = stringResource(R.string.about_legal_notice),
                         color = ZakievColors.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -1120,33 +1183,30 @@ fun AboutAndLicensesDialog(
                 HorizontalDivider(color = ZakievColors.Divider)
                 Spacer(Modifier.height(10.dp))
 
-                Text("Clause d'usage", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.about_usage_title), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "Zakiev Player est un lecteur vidéo local et réseau personnel (LAN). Il ne fournit, n'héberge et ne distribue aucun contenu audiovisuel.",
+                    text = stringResource(R.string.about_usage_body),
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("Attribution TMDB", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.about_tmdb_title), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.",
+                    text = stringResource(R.string.about_tmdb_body),
                     color = ZakievColors.TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("Licences open-source", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.about_licenses_title), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "• Zakiev Player & Zakiev Bridge — Licence MIT\n" +
-                        "• LibVLC (VideoLAN) — GNU LGPL v2.1 ou ultérieure (lié dynamiquement)\n" +
-                        "• AndroidX, Jetpack Compose & Material 3 — Apache License 2.0\n" +
-                        "• Kotlin & Kotlinx Coroutines — Apache License 2.0",
+                    text = stringResource(R.string.about_licenses_body),
                     color = ZakievColors.TextSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 17.sp,
@@ -1155,7 +1215,7 @@ fun AboutAndLicensesDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Fermer", color = ZakievColors.Accent)
+                Text(stringResource(R.string.action_close), color = ZakievColors.Accent)
             }
         },
     )
@@ -1223,7 +1283,10 @@ fun RemoteVideoDetailsModalSheet(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Hors ligne (${item.driveLabel ?: "disque externe"})",
+                            text = stringResource(
+                                R.string.details_offline_drive,
+                                item.driveLabel ?: stringResource(R.string.external_drive_fallback),
+                            ),
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -1278,12 +1341,17 @@ fun RemoteVideoDetailsModalSheet(
                 }
             }
 
+            val subtitlesCountLabel = if (item.subtitles.isNotEmpty()) {
+                stringResource(R.string.details_subtitles_count, item.subtitles.size)
+            } else {
+                null
+            }
             val subline = buildList {
                 metadata?.year?.let { add(it) }
                 add(item.folderName)
                 add(item.extension)
                 if (item.sizeBytes > 0L) add(TimeFormatter.formatFileSize(item.sizeBytes))
-                if (item.subtitles.isNotEmpty()) add("${item.subtitles.size} sous-titre(s)")
+                subtitlesCountLabel?.let { add(it) }
             }.joinToString(" • ")
             Text(
                 text = subline,
@@ -1325,13 +1393,13 @@ fun RemoteVideoDetailsModalSheet(
                 val isTvSheet = LocalIsTv.current
                 val playLabel = when {
                     ResumePolicy.shouldResume(watchPos, watchDur) ->
-                        "Reprendre à ${TimeFormatter.formatDuration(watchPos)}"
+                        stringResource(R.string.details_resume_at, TimeFormatter.formatDuration(watchPos))
                     ResumePolicy.isCompleted(watchPos, watchDur) ->
-                        "Regarder à nouveau"
+                        stringResource(R.string.details_watch_again)
                     isTvSheet ->
-                        "Lire maintenant"
+                        stringResource(R.string.details_play_now)
                     else ->
-                        "Lire depuis Zakiev Bridge"
+                        stringResource(R.string.details_play_from_bridge)
                 }
                 Button(
                     onClick = onPlay,
@@ -1362,7 +1430,10 @@ fun RemoteVideoDetailsModalSheet(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Fichier hors ligne : ${item.driveLabel ?: "le disque dur externe"} n'est actuellement pas branché sur le PC.",
+                            text = stringResource(
+                                R.string.details_offline_banner,
+                                item.driveLabel ?: stringResource(R.string.external_drive_the_fallback),
+                            ),
                             color = Color(0xFFFDE68A),
                             fontSize = 12.5.sp,
                         )
@@ -1372,7 +1443,7 @@ fun RemoteVideoDetailsModalSheet(
 
             if (!metadata?.overview.isNullOrBlank()) {
                 Spacer(Modifier.height(14.dp))
-                Text("Synopsis", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(stringResource(R.string.label_synopsis), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = metadata!!.overview,
@@ -1384,11 +1455,11 @@ fun RemoteVideoDetailsModalSheet(
 
             if (!metadata?.director.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
-                Text("Réalisation : ${metadata!!.director}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                Text(stringResource(R.string.label_director, metadata!!.director!!), color = ZakievColors.TextSecondary, fontSize = 12.sp)
             }
             if (!metadata?.cast.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text("Avec : ${metadata!!.cast.joinToString(", ")}", color = ZakievColors.TextSecondary, fontSize = 12.sp)
+                Text(stringResource(R.string.label_cast, metadata!!.cast.joinToString(", ")), color = ZakievColors.TextSecondary, fontSize = 12.sp)
             }
             Spacer(Modifier.height(14.dp))
         }

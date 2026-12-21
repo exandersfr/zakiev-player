@@ -134,6 +134,7 @@ class PlayerActivity : ComponentActivity() {
                     isInPipModeState,
                 ) {
                     if (!isTvDevice &&
+                        resources.configuration.smallestScreenWidthDp < 600 &&
                         !isInPipModeState &&
                         playerState.hasMedia &&
                         playerState.hasKnownVideoDimensions &&
@@ -189,7 +190,7 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onBack = {
                         suppressAutoPipOnce = true
-                        if (!isTvDevice) {
+                        if (!isTvDevice && resources.configuration.smallestScreenWidthDp < 600) {
                             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         }
                         finish()

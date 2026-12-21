@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import fr.zakiev.player.data.DurationFilterStore
 import fr.zakiev.player.data.FolderPlaylistResolver
-import fr.zakiev.player.data.GitHubUpdateChecker
 import fr.zakiev.player.data.LocalVideoScanner
 import fr.zakiev.player.data.PlaybackHistoryStore
 import fr.zakiev.player.data.PlayerPreferencesStore
@@ -38,9 +37,6 @@ class ZakievApp : Application() {
     lateinit var remoteServerClient: RemoteServerClient
         private set
 
-    lateinit var updateChecker: GitHubUpdateChecker
-        private set
-
     lateinit var videoScanner: LocalVideoScanner
         private set
 
@@ -62,7 +58,6 @@ class ZakievApp : Application() {
             cacheFile = File(filesDir, "tmdb_metadata_cache.dat"),
         )
         remoteServerClient = RemoteServerClient(applicationContext)
-        updateChecker = GitHubUpdateChecker()
         videoScanner = LocalVideoScanner(applicationContext)
         playlistResolver = FolderPlaylistResolver(videoScanner)
         playerController = ZakievPlayerController(

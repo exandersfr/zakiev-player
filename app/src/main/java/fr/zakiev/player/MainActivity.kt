@@ -41,7 +41,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isTvDevice = TvDeviceDetector.isTv(this)
-        if (!isTvDevice) {
+        val isLargeScreen = resources.configuration.smallestScreenWidthDp >= 600
+        if (!isTvDevice && !isLargeScreen) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         enableEdgeToEdge(
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     getCustomTmdbApiKey = { viewModel.getUserCustomTmdbKey() },
                     hasBuiltInTmdbKey = viewModel.hasBuiltInTmdbKey(),
                     officialGithubRepo = viewModel.getOfficialGithubRepo(),
-                    officialReleasesUrl = viewModel.getOfficialReleasesUrl(),
+                    bridgeDownloadUrl = viewModel.getBridgeDownloadUrl(),
                     hasStoragePermission = hasStoragePermission,
                     isPartialAccess = isPartialAccess,
                     onRequestPermission = {
@@ -173,8 +174,6 @@ class MainActivity : ComponentActivity() {
                         viewModel.saveDurationFilter(enabled, minIdx, maxIdx)
                     },
                     onClearTmdbCache = { viewModel.clearTmdbCache() },
-                    onCheckUpdate = { viewModel.checkForAppUpdate(silent = false) },
-                    onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
                     onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
                     onResumeActivePlayer = {
                         startActivity(

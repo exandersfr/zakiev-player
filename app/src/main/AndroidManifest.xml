@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Réseau (métadonnées TMDB, Zakiev Bridge LAN & vérification mises à jour GitHub) -->
+    <!-- Réseau (métadonnées TMDB & Zakiev Bridge LAN) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Stockage moderne Android 13+ / Android 14+ accès sélectif / Android <= 12 -->
@@ -18,18 +18,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Compatibilité hybride Téléphone + Android TV (tactile non obligatoire, Leanback optionnel) -->
+    <!-- Écran tactile non obligatoire (tablettes avec clavier / ChromeOS) -->
     <uses-feature
         android:name="android.hardware.touchscreen"
-        android:required="false" />
-    <uses-feature
-        android:name="android.software.leanback"
         android:required="false" />
 
     <application
         android:name=".ZakievApp"
         android:allowBackup="false"
-        android:banner="@drawable/tv_banner"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -37,7 +33,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Zakiev"
-        tools:targetApi="35">
+        tools:targetApi="36">
 
         <activity
             android:name=".MainActivity"
@@ -50,21 +46,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Entrée Android TV dédiée : nom "ZK Player" et même icône sur téléviseur uniquement -->
-        <activity-alias
-            android:name=".TvLauncherActivity"
-            android:banner="@drawable/tv_banner"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name_tv"
-            android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
 
         <!-- Lecteur principal interne : non exporté pour bloquer toute injection d'extras externes -->
         <activity

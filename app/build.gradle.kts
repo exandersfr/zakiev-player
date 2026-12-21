@@ -47,9 +47,9 @@ android {
     defaultConfig {
         applicationId = "fr.zakiev.player"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 9
-        versionName = "2.0.0"
+        targetSdk = 36
+        versionCode = 10
+        versionName = "2.1.0"
 
         buildConfigField("String", "TMDB_API_KEY", "\"${escapeBuildConfigString(tmdbApiKey)}\"")
         buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfigString(githubRepo)}\"")
@@ -78,6 +78,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -110,18 +113,9 @@ android {
             useLegacyPackaging = false
         }
     }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
-        }
-    }
 }
 
-// Fail closed: never allow an unsigned or debug-signed release APK build
+// Fail closed: never allow an unsigned or debug-signed release build
 tasks.configureEach {
     if (name.contains("Release", ignoreCase = true) &&
         (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package"))
@@ -130,7 +124,7 @@ tasks.configureEach {
             if (!hasReleaseSigning) {
                 throw GradleException(
                     "Release signing config is missing! Configure SIGNING_STORE_FILE/PASSWORD/KEY_ALIAS/KEY_PASSWORD " +
-                        "in environment variables or local.properties before building a release APK."
+                        "in environment variables or local.properties before building a release artifact."
                 )
             }
         }

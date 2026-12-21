@@ -4,8 +4,8 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.ZakievApp
-import fr.zakiev.player.data.AppUpdateInfo
 import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.RemoteLibraryResult
 import fr.zakiev.player.data.ResumePolicy
@@ -63,10 +63,6 @@ data class LibraryUiState(
     val selectedRemoteSeasonNumber: Int? = null,
     val isDiscoveringServers: Boolean = false,
     val discoveredServers: List<DiscoveredServer> = emptyList(),
-    // GitHub update check state (opens GitHub Releases, zero APK installer permission)
-    val updateInfo: AppUpdateInfo? = null,
-    val updateBannerDismissed: Boolean = false,
-    val isCheckingUpdate: Boolean = false,
     // Precomputed derived catalog fields (computed off the Main Thread in LibraryViewModel)
     val durationFilteredVideos: List<VideoItem> = emptyList(),
     val hiddenByDurationCount: Int = 0,
@@ -279,9 +275,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             refreshRemoteLibrary()
         } else if (isTvDevice) {
             discoverServers()
-        }
-        if (!isTvDevice) {
-            checkForAppUpdate(silent = true)
         }
     }
 
@@ -697,23 +690,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun getOfficialGithubRepo(): String = app.updateChecker.getOfficialRepo()
+    fun getOfficialGithubRepo(): String =
+        BuildConfig.GITHUB_REPO.trim().ifBlank { DEFAULT_OFFICIAL_REPO }
 
-    fun getOfficialReleasesUrl(): String = app.updateChecker.getReleasesPageUrl()
-
-    fun checkForAppUpdate(silent: Boolean = false) {
-        viewModelScope.launch {
-            _localState.update { it.copy(isCheckingUpdate = true) }
-            val info = app.updateChecker.checkForUpdate()
-            _localState.update {
-                it.copy(
-                    isCheckingUpdate = false,
-                    updateInfo = if (silent && !info.hasUpdate) it.updateInfo else info,
-                    updateBannerDismissed = if (info.hasUpdate) false else it.updateBannerDismissed,
-                )
-            }
-        }
-    }
+    fun getBridgeDownloadUrl(): String = ZAKIEV_PLAYER_WEB_URL
 
     fun saveDurationFilter(enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) {
         app.durationFilterStore.save(
@@ -741,7 +721,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         app.playerPreferencesStore.setManualZoomEnabled(enabled)
     }
 
-    fun dismissUpdateBanner() {
-        _localState.update { it.copy(updateBannerDismissed = true) }
+    companion object {
+        private const val DEFAULT_OFFICIAL_REPO = "exandersfr/zakiev-player"
+        private const val ZAKIEV_PLAYER_WEB_URL = "https://zakiev.fr/player/"
     }
 }

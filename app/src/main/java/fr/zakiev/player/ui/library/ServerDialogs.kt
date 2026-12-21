@@ -24,14 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UsbOff
 import androidx.compose.material.icons.rounded.Visibility
@@ -83,7 +81,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.zakiev.player.BuildConfig
-import fr.zakiev.player.data.AppUpdateInfo
 import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.DurationFilterSteps
 import fr.zakiev.player.data.RemoteImageCache
@@ -252,7 +249,7 @@ fun ProjectAttributionFooter(
 @Composable
 fun ServerConnectionDialog(
     config: ServerConnectionConfig,
-    releasesUrl: String,
+    bridgeDownloadUrl: String,
     isConnecting: Boolean,
     isDiscovering: Boolean,
     discoveredServers: List<DiscoveredServer>,
@@ -302,7 +299,7 @@ fun ServerConnectionDialog(
                 if (!isTv) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { onOpenUrl(releasesUrl) },
+                        onClick = { onOpenUrl(bridgeDownloadUrl) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(
@@ -312,7 +309,7 @@ fun ServerConnectionDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(7.dp))
-                        Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                        Text("Télécharger Zakiev Bridge", color = ZakievColors.TextPrimary, fontSize = 12.sp)
                     }
                 }
 
@@ -773,14 +770,9 @@ fun AppSettingsDialog(
     manualZoomEnabled: Boolean,
     totalLocalVideos: Int,
     hiddenByDurationCount: Int,
-    officialGithubRepo: String,
-    officialReleasesUrl: String,
-    updateInfo: AppUpdateInfo?,
-    isCheckingUpdate: Boolean,
     onDismiss: () -> Unit,
     onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
     onClearTmdbCache: () -> Unit,
-    onCheckUpdate: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -974,79 +966,6 @@ fun AppSettingsDialog(
                 if (!isTv) {
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = ZakievColors.Divider)
-                    Spacer(Modifier.height(12.dp))
-
-                    Text(
-                        text = "Mises à jour GitHub (v${BuildConfig.VERSION_NAME})",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Vérification sur $officialGithubRepo (aucun token) — ouvre GitHub dans ton navigateur pour télécharger les nouvelles versions.",
-                        color = ZakievColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onCheckUpdate,
-                        enabled = !isCheckingUpdate,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = null,
-                            tint = ZakievColors.Accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isCheckingUpdate) "Vérification..." else "Vérifier les mises à jour",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                        )
-                    }
-
-                    if (updateInfo != null) {
-                        Spacer(Modifier.height(6.dp))
-                        val statusText = when {
-                            updateInfo.hasUpdate -> "Nouvelle version ${updateInfo.latestVersion} disponible !"
-                            !updateInfo.error.isNullOrBlank() -> updateInfo.error
-                            else -> "Zakiev Player est à jour (v${updateInfo.currentVersion})."
-                        }
-                        Text(
-                            text = statusText,
-                            color = if (updateInfo.hasUpdate) Color(0xFF4ADE80) else ZakievColors.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                        if (updateInfo.hasUpdate) {
-                            Spacer(Modifier.height(6.dp))
-                            Button(
-                                onClick = { onOpenUrl(updateInfo.releasePageUrl) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Ouvrir GitHub (${updateInfo.latestVersion})")
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = { onOpenUrl(officialReleasesUrl) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Voir les versions sur GitHub", color = ZakievColors.TextSecondary, fontSize = 12.sp)
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = ZakievColors.Divider)
                     Spacer(Modifier.height(10.dp))
 
                     OutlinedButton(
@@ -1172,6 +1091,30 @@ fun AboutAndLicensesDialog(
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable { onOpenUrl("https://github.com/$officialGithubRepo") },
                 )
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Politique de confidentialité",
+                        color = ZakievColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr/player/privacy/") },
+                    )
+                    Text("•", color = ZakievColors.TextMuted, fontSize = 12.sp)
+                    Text(
+                        text = "Mentions légales",
+                        color = ZakievColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { onOpenUrl("https://zakiev.fr/player/legal/") },
+                    )
+                }
 
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = ZakievColors.Divider)

@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.UsbOff
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -91,7 +89,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.zakiev.player.data.AppUpdateInfo
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
@@ -140,7 +137,7 @@ fun LibraryScreen(
     getCustomTmdbApiKey: () -> String,
     hasBuiltInTmdbKey: Boolean,
     officialGithubRepo: String,
-    officialReleasesUrl: String,
+    bridgeDownloadUrl: String,
     hasStoragePermission: Boolean,
     isPartialAccess: Boolean,
     onRequestPermission: () -> Unit,
@@ -171,8 +168,6 @@ fun LibraryScreen(
     onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean) -> Unit,
     onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
-    onCheckUpdate: () -> Unit,
-    onDismissUpdateBanner: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onResumeActivePlayer: () -> Unit,
     onToggleMiniPlayPause: () -> Unit,
@@ -251,16 +246,6 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // GitHub Update Available Banner (phone only — hidden on family TV mode)
-            val update = uiState.updateInfo
-            if (!isTv && update != null && update.hasUpdate && !uiState.updateBannerDismissed) {
-                UpdateAvailableBanner(
-                    update = update,
-                    onOpenGitHub = { onOpenExternalUrl(update.releasePageUrl) },
-                    onDismiss = onDismissUpdateBanner,
-                )
-            }
-
             // Source selector bar: Téléphone | PC (Bridge) — long press PC tab opens Bridge config
             SourceSwitchRow(
                 activeSource = uiState.source,
@@ -277,7 +262,7 @@ fun LibraryScreen(
                 RemoteServerLibraryContent(
                     uiState = uiState,
                     remoteImageCache = remoteImageCache,
-                    releasesUrl = officialReleasesUrl,
+                    bridgeDownloadUrl = bridgeDownloadUrl,
                     onOpenServerSettings = { showServerDialog = true },
                     onRefreshServer = onRefresh,
                     onSetFilter = onSetRemoteFilter,
@@ -363,7 +348,7 @@ fun LibraryScreen(
     if (showServerDialog) {
         ServerConnectionDialog(
             config = uiState.serverConfig,
-            releasesUrl = officialReleasesUrl,
+            bridgeDownloadUrl = bridgeDownloadUrl,
             isConnecting = uiState.isLoadingServer,
             isDiscovering = uiState.isDiscoveringServers,
             discoveredServers = uiState.discoveredServers,
@@ -381,7 +366,7 @@ fun LibraryScreen(
         )
     }
 
-    // Settings Dialog (Duration Filter + TMDB + GitHub Update Check + About)
+    // Settings Dialog (Duration Filter + TMDB + About)
     if (showSettingsDialog) {
         val currentCustomTmdbKey = remember(showSettingsDialog) { getCustomTmdbApiKey() }
         AppSettingsDialog(
@@ -392,10 +377,6 @@ fun LibraryScreen(
             manualZoomEnabled = uiState.manualZoomEnabled,
             totalLocalVideos = uiState.videos.size,
             hiddenByDurationCount = uiState.hiddenByDurationCount,
-            officialGithubRepo = officialGithubRepo,
-            officialReleasesUrl = officialReleasesUrl,
-            updateInfo = uiState.updateInfo,
-            isCheckingUpdate = uiState.isCheckingUpdate,
             onDismiss = { showSettingsDialog = false },
             onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom ->
                 onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom)
@@ -405,7 +386,6 @@ fun LibraryScreen(
                 onClearTmdbCache()
                 showSettingsDialog = false
             },
-            onCheckUpdate = onCheckUpdate,
             onOpenAbout = {
                 showSettingsDialog = false
                 showAboutDialog = true
@@ -433,79 +413,6 @@ fun LibraryScreen(
             onOpenUrl = onOpenExternalUrl,
             onDismiss = { showAboutDialog = false },
         )
-    }
-}
-
-@Composable
-private fun UpdateAvailableBanner(
-    update: AppUpdateInfo,
-    onOpenGitHub: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val isTv = LocalIsTv.current
-    val horizontalPad = if (isTv) 32.dp else 16.dp
-    Surface(
-        color = Color(0x29FF3B1D),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontalPad, vertical = 4.dp)
-            .border(1.dp, Color(0x66FF3B1D), RoundedCornerShape(12.dp)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = null,
-                tint = ZakievColors.Accent,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Mise à jour ${update.latestVersion} disponible",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Row(
-                modifier = Modifier
-                    .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = onOpenGitHub)
-                    .background(ZakievColors.Accent)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "GitHub",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .tvClickable(shape = CircleShape, focusedScale = 1.1f, onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Fermer",
-                    tint = ZakievColors.TextSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
     }
 }
 
@@ -642,7 +549,7 @@ private fun SourceSwitchRow(
 private fun RemoteServerLibraryContent(
     uiState: LibraryUiState,
     remoteImageCache: RemoteImageCache,
-    releasesUrl: String,
+    bridgeDownloadUrl: String,
     onOpenServerSettings: () -> Unit,
     onRefreshServer: () -> Unit,
     onSetFilter: (RemoteFilter) -> Unit,
@@ -705,7 +612,7 @@ private fun RemoteServerLibraryContent(
                         subtitle = if (isTv) {
                             "Assure-toi que le PC Windows et la TV sont connectés sur le même réseau local (Wi-Fi ou câble Ethernet)."
                         } else {
-                            "Le logiciel compagnon gratuit s'appelle Zakiev Bridge (disponible sur GitHub Releases)."
+                            "Le logiciel compagnon gratuit s'appelle Zakiev Bridge (disponible sur zakiev.fr)."
                         },
                     )
                     Spacer(Modifier.height(10.dp))
@@ -758,7 +665,7 @@ private fun RemoteServerLibraryContent(
                     if (!isTv) {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { onOpenExternalUrl(releasesUrl) },
+                            onClick = { onOpenExternalUrl(bridgeDownloadUrl) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
@@ -768,7 +675,7 @@ private fun RemoteServerLibraryContent(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Télécharger Zakiev Bridge (GitHub)", color = ZakievColors.TextPrimary)
+                            Text("Télécharger Zakiev Bridge", color = ZakievColors.TextPrimary)
                         }
                     }
                 }

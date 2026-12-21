@@ -6,6 +6,7 @@ import fr.zakiev.player.ui.tv.PlayerRemoteKeyMapper
 import fr.zakiev.player.ui.tv.TvBranding
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Locale
 
 class TvRemoteKeyMapperTest {
 
@@ -126,21 +127,34 @@ class TvRemoteKeyMapperTest {
 
     @Test
     fun tvBranding_usesCleanZkPlayerOnTvAndPreservesPhoneBranding() {
-        assertEquals("ZK Player", TvBranding.appName(isTv = true))
-        assertEquals("Zakiev Player", TvBranding.appName(isTv = false))
+        val previousLocale = Locale.getDefault()
+        try {
+            assertEquals("ZK Player", TvBranding.appName(isTv = true))
+            assertEquals("Zakiev Player", TvBranding.appName(isTv = false))
 
-        assertEquals("Serveur PC", TvBranding.sanitizeServerName("Zakiev Bridge", isTv = true))
-        assertEquals("Serveur PC", TvBranding.sanitizeServerName("", isTv = true))
-        assertEquals("PC Salon", TvBranding.sanitizeServerName("PC Salon", isTv = true))
-        assertEquals("Zakiev Bridge", TvBranding.sanitizeServerName("Zakiev Bridge", isTv = false))
+            Locale.setDefault(Locale.FRENCH)
+            assertEquals("Serveur PC", TvBranding.sanitizeServerName("Zakiev Bridge", isTv = true))
+            assertEquals("Serveur PC", TvBranding.sanitizeServerName("", isTv = true))
+            assertEquals("PC Salon", TvBranding.sanitizeServerName("PC Salon", isTv = true))
+            assertEquals("Zakiev Bridge", TvBranding.sanitizeServerName("Zakiev Bridge", isTv = false))
+            assertEquals(
+                "Session Serveur PC expirée.",
+                TvBranding.sanitizeText("Session Zakiev Bridge expirée.", isTv = true),
+            )
+            assertEquals(
+                "Session Zakiev Bridge expirée.",
+                TvBranding.sanitizeText("Session Zakiev Bridge expirée.", isTv = false),
+            )
 
-        assertEquals(
-            "Session Serveur PC expirée.",
-            TvBranding.sanitizeText("Session Zakiev Bridge expirée.", isTv = true),
-        )
-        assertEquals(
-            "Session Zakiev Bridge expirée.",
-            TvBranding.sanitizeText("Session Zakiev Bridge expirée.", isTv = false),
-        )
+            Locale.setDefault(Locale.ENGLISH)
+            assertEquals("PC Server", TvBranding.sanitizeServerName("Zakiev Bridge", isTv = true))
+            assertEquals("PC Server", TvBranding.sanitizeServerName("", isTv = true))
+            assertEquals(
+                "PC Server session expired.",
+                TvBranding.sanitizeText("Zakiev Bridge session expired.", isTv = true),
+            )
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
     }
 }

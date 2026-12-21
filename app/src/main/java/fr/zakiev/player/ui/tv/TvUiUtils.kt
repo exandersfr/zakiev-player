@@ -67,7 +67,13 @@ object TvBranding {
     const val TV_APP_NAME = "ZK Player"
     const val PHONE_APP_NAME = "Zakiev Player"
     val TV_SERVER_NAME: String
-        get() = if (Locale.getDefault().language.equals("fr", ignoreCase = true)) "Serveur PC" else "PC Server"
+        get() = when (Locale.getDefault().language.lowercase(Locale.ROOT)) {
+            "fr" -> "Serveur PC"
+            "es", "pt" -> "Servidor PC"
+            "de" -> "PC-Server"
+            "it" -> "Server PC"
+            else -> "PC Server"
+        }
 
     private val zakievBridgeRegex = Regex("Zakiev\\s+Bridge", RegexOption.IGNORE_CASE)
     private val zakievPlayerRegex = Regex("Zakiev\\s+Player", RegexOption.IGNORE_CASE)

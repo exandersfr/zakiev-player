@@ -405,6 +405,102 @@
     .pill-btn.primary { background: var(--accent); border-color: var(--accent); }
     .pill-btn.primary:hover { background: #e83216; }
 
+    /* Smart floating overlays: Skip Intro & Discreet Next Episode */
+    .smart-overlay-pill {
+      position: absolute;
+      bottom: 94px;
+      z-index: 26;
+      display: none;
+      align-items: center;
+      gap: 4px;
+      background: rgba(14, 16, 22, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      padding: 4px 5px 4px 4px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    }
+    .smart-overlay-pill.show { display: inline-flex; }
+    .smart-overlay-pill.left { left: 22px; }
+    .smart-overlay-pill.right { right: 22px; border-color: rgba(255, 59, 29, 0.55); }
+    .smart-overlay-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 14px 8px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.12);
+      transition: background 0.14s;
+    }
+    .smart-overlay-main:hover { background: rgba(255, 255, 255, 0.22); }
+    .smart-overlay-pill.right .smart-overlay-main {
+      background: var(--accent);
+    }
+    .smart-overlay-pill.right .smart-overlay-main:hover {
+      background: #e83216;
+    }
+    .smart-overlay-dismiss {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 13px;
+      transition: background 0.14s, color 0.14s;
+    }
+    .smart-overlay-dismiss:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+
+    /* Subtitle sync delay bar */
+    .sub-delay-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      padding: 6px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .sub-delay-btn {
+      padding: 6px 8px 7px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #fff;
+    }
+    .sub-delay-btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .sub-delay-val {
+      flex: 1;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #fff;
+      padding: 6px 4px 7px;
+      border-radius: 7px;
+    }
+    .sub-delay-val.nonzero { color: #ff7a63; background: rgba(255, 59, 29, 0.16); }
+    .sub-delay-val:hover { background: rgba(255, 255, 255, 0.12); }
+
+    .toggle-badge {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--muted);
+    }
+    .toggle-badge.on { background: var(--accent); color: #fff; }
+
     /* Right-side slide-in drawer (Episodes / Infos TMDB / Paramètres) — NEVER stops playback */
     .drawer {
       position: absolute;
@@ -597,6 +693,16 @@
       <div style="display:flex;justify-content:center;gap:8px;margin-top:4px;">
         <button class="pill-btn primary" id="btnErrorClose" data-i18n="btnBackLibrary">Retour à la bibliothèque</button>
       </div>
+    </div>
+
+    <div class="smart-overlay-pill left" id="skipIntroWrap">
+      <button class="smart-overlay-main" id="btnSkipIntro" data-i18n="skipIntro">Passer le générique</button>
+      <button class="smart-overlay-dismiss" id="btnDismissIntro" data-i18n-title="dismissTitle" title="Masquer">✕</button>
+    </div>
+
+    <div class="smart-overlay-pill right" id="upNextWrap">
+      <button class="smart-overlay-main" id="btnUpNext" data-i18n="upNextEpisode">Épisode suivant</button>
+      <button class="smart-overlay-dismiss" id="btnDismissUpNext" data-i18n-title="dismissTitle" title="Masquer">✕</button>
     </div>
 
     <div class="next-ep-toast" id="nextEpToast">

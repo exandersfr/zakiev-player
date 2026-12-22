@@ -364,6 +364,43 @@
       outline: none;
     }
     .search-input:focus { border-color: var(--accent); }
+    .sort-select {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7.5px 11px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      color-scheme: dark;
+    }
+    .sort-select:hover { border-color: #3c4252; }
+    .sort-select:focus { border-color: var(--accent); }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    .switch-row-text { flex: 1; min-width: 0; }
+    .switch-row-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .switch-row-hint { font-size: 11.5px; color: var(--dim); margin-top: 2px; }
+    .switch-input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
     .chip {
       display: inline-flex;
       align-items: center;
@@ -1113,6 +1150,12 @@
       <button class="chip" data-filter="online" data-i18n="filterOnline">En ligne</button>
       <button class="chip" data-filter="offline" data-i18n="filterOffline">Hors ligne</button>
       <button class="chip" data-filter="notmdb" data-i18n="filterNoTmdb">Sans TMDB</button>
+      <select class="sort-select" id="sortSelect" data-i18n-title="sortTitle" title="Trier par">
+        <option value="title" data-i18n="sortTitleAz">Titre A–Z</option>
+        <option value="recent" data-i18n="sortRecent">Récents</option>
+        <option value="rating" data-i18n="sortRating">Note TMDB</option>
+        <option value="year" data-i18n="sortYear">Année</option>
+      </select>
     </section>
 
     <main class="catalog-root" id="catalogList"></main>
@@ -1152,16 +1195,55 @@
         <div class="field-hint" data-i18n="cfgPinHint">Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.</div>
       </div>
       <div class="field">
+        <label for="cfgUiLang" data-i18n="cfgUiLangLabel">Langue de l'interface</label>
+        <select id="cfgUiLang">
+          <option value="auto" data-i18n="uiLangAuto">Auto (langue de Windows)</option>
+          <option value="fr">Français</option>
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="pt">Português</option>
+          <option value="de">Deutsch</option>
+          <option value="it">Italiano</option>
+        </select>
+        <div class="field-hint" data-i18n="cfgUiLangHint">S'applique immédiatement à Zakiev Bridge, au lecteur PC et aux fiches TMDB.</div>
+      </div>
+      <div class="field">
         <label for="cfgAudioLang" data-i18n="cfgAudioLangLabel">Langue audio préférée (lecteur PC)</label>
         <select id="cfgAudioLang">
           <option value="auto" data-i18n="audioLangAuto">Auto (langue de Windows)</option>
           <option value="fr_vff" data-i18n="audioLangFrVff">Français (VFF prioritaire)</option>
           <option value="fr_vfq" data-i18n="audioLangFrVfq">Français (VFQ prioritaire)</option>
           <option value="en" data-i18n="audioLangEn">Anglais (EN)</option>
+          <option value="es" data-i18n="audioLangEs">Espagnol (ES)</option>
+          <option value="pt" data-i18n="audioLangPt">Portugais (PT)</option>
+          <option value="de" data-i18n="audioLangDe">Allemand (DE)</option>
+          <option value="it" data-i18n="audioLangIt">Italien (IT)</option>
+          <option value="ja" data-i18n="audioLangJa">Japonais (VOST / JA)</option>
           <option value="default" data-i18n="audioLangDefault">Défaut du fichier</option>
         </select>
         <div class="field-hint" data-i18n="cfgAudioLangHint">Sélectionne automatiquement la piste préférée sur les vidéos multi-audio, sans écraser tes choix manuels.</div>
       </div>
+      <label class="switch-row" for="cfgAutoPlayNext">
+        <div class="switch-row-text">
+          <div class="switch-row-title" data-i18n="cfgAutoPlayNextLabel">Lecture auto de l'épisode suivant (séries)</div>
+          <div class="switch-row-hint" data-i18n="cfgAutoPlayNextHint">Enchaîne automatiquement les épisodes d'une série (jamais les films).</div>
+        </div>
+        <input class="switch-input" id="cfgAutoPlayNext" type="checkbox" checked />
+      </label>
+      <label class="switch-row" for="cfgMinimizeToTray">
+        <div class="switch-row-text">
+          <div class="switch-row-title" data-i18n="cfgMinimizeToTrayLabel">Réduire dans la barre des tâches à la fermeture</div>
+          <div class="switch-row-hint" data-i18n="cfgMinimizeToTrayHint">Garde le serveur LAN actif en arrière-plan (clic droit sur l'icône pour quitter).</div>
+        </div>
+        <input class="switch-input" id="cfgMinimizeToTray" type="checkbox" checked />
+      </label>
+      <label class="switch-row" for="cfgLaunchAtStartup">
+        <div class="switch-row-text">
+          <div class="switch-row-title" data-i18n="cfgLaunchAtStartupLabel">Lancer avec Windows</div>
+          <div class="switch-row-hint" data-i18n="cfgLaunchAtStartupHint">Démarre silencieusement dans la barre des tâches à l'ouverture de session.</div>
+        </div>
+        <input class="switch-input" id="cfgLaunchAtStartup" type="checkbox" />
+      </label>
       <div class="field">
         <label for="cfgTmdb" data-i18n="cfgTmdbLabel">Clé API TMDB personnelle (optionnelle)</label>
         <input id="cfgTmdb" type="password" data-i18n-placeholder="cfgTmdbPlaceholder" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />

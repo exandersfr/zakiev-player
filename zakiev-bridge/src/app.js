@@ -50,6 +50,11 @@
       filterOnline: "En ligne",
       filterOffline: "Hors ligne",
       filterNoTmdb: "Sans TMDB",
+      sortTitle: "Trier par",
+      sortTitleAz: "Titre A–Z",
+      sortRecent: "Récents",
+      sortRating: "Note TMDB",
+      sortYear: "Année",
       footerPrefix: "Un projet",
       footerMid: "• par",
       footerAbout: "Zakiev Bridge • À propos & mentions légales",
@@ -60,13 +65,27 @@
       cfgPinLabel: "Nouveau code PIN (laisser vide pour conserver l'actuel)",
       cfgPinPlaceholder: "Minimum 4 caractères",
       cfgPinHint: "Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.",
+      cfgUiLangLabel: "Langue de l'interface",
+      cfgUiLangHint: "S'applique immédiatement à Zakiev Bridge, au lecteur PC et aux fiches TMDB.",
+      uiLangAuto: "Auto (langue de Windows)",
       cfgAudioLangLabel: "Langue audio préférée (lecteur PC)",
       cfgAudioLangHint: "Sélectionne automatiquement la piste préférée sur les vidéos multi-audio, sans écraser tes choix manuels.",
       audioLangAuto: "Auto (langue de Windows)",
       audioLangFrVff: "Français (VFF prioritaire)",
       audioLangFrVfq: "Français (VFQ prioritaire)",
       audioLangEn: "Anglais (EN)",
+      audioLangEs: "Espagnol (ES)",
+      audioLangPt: "Portugais (PT)",
+      audioLangDe: "Allemand (DE)",
+      audioLangIt: "Italien (IT)",
+      audioLangJa: "Japonais (VOST / JA)",
       audioLangDefault: "Défaut du fichier",
+      cfgAutoPlayNextLabel: "Lecture auto de l'épisode suivant (séries)",
+      cfgAutoPlayNextHint: "Enchaîne automatiquement les épisodes d'une série (jamais les films).",
+      cfgMinimizeToTrayLabel: "Réduire dans la barre des tâches à la fermeture",
+      cfgMinimizeToTrayHint: "Garde le serveur LAN actif en arrière-plan (clic droit sur l'icône pour quitter).",
+      cfgLaunchAtStartupLabel: "Lancer avec Windows",
+      cfgLaunchAtStartupHint: "Démarre silencieusement dans la barre des tâches à l'ouverture de session.",
       cfgTmdbLabel: "Clé API TMDB personnelle (optionnelle)",
       cfgTmdbPlaceholder: "Laisser vide pour utiliser la clé officielle intégrée",
       cfgTmdbHintDefault: "Chiffrée au repos via Windows DPAPI.",
@@ -154,6 +173,8 @@
       btnFromStart: "Depuis le début",
       btnFixTmdb: "Corriger la fiche TMDB",
       btnRemoveCatalog: "Retirer du catalogue",
+      btnMarkWatched: "Marquer vu",
+      btnResetProgress: "Réinitialiser la progression",
     },
     en: {
       brandSub: "Windows PC bridge for Zakiev Player (zero copy)",
@@ -191,6 +212,11 @@
       filterOnline: "Online",
       filterOffline: "Offline",
       filterNoTmdb: "No TMDB",
+      sortTitle: "Sort by",
+      sortTitleAz: "Title A–Z",
+      sortRecent: "Recent",
+      sortRating: "TMDB Rating",
+      sortYear: "Year",
       footerPrefix: "A project by",
       footerMid: "• via",
       footerAbout: "Zakiev Bridge • About & legal notices",
@@ -201,13 +227,27 @@
       cfgPinLabel: "New PIN code (leave empty to keep current)",
       cfgPinPlaceholder: "At least 4 characters",
       cfgPinHint: "Stored hashed (Argon2id) and encrypted locally via Windows DPAPI.",
+      cfgUiLangLabel: "Interface language",
+      cfgUiLangHint: "Applies immediately to Zakiev Bridge, the PC player, and TMDB metadata.",
+      uiLangAuto: "Auto (Windows language)",
       cfgAudioLangLabel: "Preferred audio language (PC player)",
       cfgAudioLangHint: "Automatically selects your preferred track on multi-audio videos without overriding manual choices.",
       audioLangAuto: "Auto (Windows language)",
       audioLangFrVff: "French (VFF priority)",
       audioLangFrVfq: "French (VFQ priority)",
       audioLangEn: "English (EN)",
+      audioLangEs: "Spanish (ES)",
+      audioLangPt: "Portuguese (PT)",
+      audioLangDe: "German (DE)",
+      audioLangIt: "Italian (IT)",
+      audioLangJa: "Japanese (JA)",
       audioLangDefault: "File default",
+      cfgAutoPlayNextLabel: "Auto-play next episode (series)",
+      cfgAutoPlayNextHint: "Automatically chains series episodes (never movies).",
+      cfgMinimizeToTrayLabel: "Minimize to System Tray on close",
+      cfgMinimizeToTrayHint: "Keeps the LAN server running in the background (right-click tray icon to quit).",
+      cfgLaunchAtStartupLabel: "Launch with Windows",
+      cfgLaunchAtStartupHint: "Starts silently in the System Tray when you sign in.",
       cfgTmdbLabel: "Personal TMDB API key (optional)",
       cfgTmdbPlaceholder: "Leave empty to use built-in official key",
       cfgTmdbHintDefault: "Encrypted at rest via Windows DPAPI.",
@@ -295,6 +335,8 @@
       btnFromStart: "From start",
       btnFixTmdb: "Fix TMDB match",
       btnRemoveCatalog: "Remove from library",
+      btnMarkWatched: "Mark as watched",
+      btnResetProgress: "Reset progress",
     },
     es: {
       brandSub: "Pasarela PC Windows para Zakiev Player (sin copias)",
@@ -332,6 +374,11 @@
       filterOnline: "En línea",
       filterOffline: "Sin conexión",
       filterNoTmdb: "Sin TMDB",
+      sortTitle: "Ordenar por",
+      sortTitleAz: "Título A–Z",
+      sortRecent: "Recientes",
+      sortRating: "Nota TMDB",
+      sortYear: "Año",
       footerPrefix: "Un proyecto",
       footerMid: "• por",
       footerAbout: "Zakiev Bridge • Acerca de y avisos legales",
@@ -342,13 +389,27 @@
       cfgPinLabel: "Nuevo código PIN (dejar vacío para mantener el actual)",
       cfgPinPlaceholder: "Mínimo 4 caracteres",
       cfgPinHint: "Guardado con hash (Argon2id) y cifrado localmente mediante Windows DPAPI.",
+      cfgUiLangLabel: "Idioma de la interfaz",
+      cfgUiLangHint: "Se aplica al instante a Zakiev Bridge, al reproductor PC y a las fichas TMDB.",
+      uiLangAuto: "Auto (idioma de Windows)",
       cfgAudioLangLabel: "Idioma de audio preferido (reproductor PC)",
       cfgAudioLangHint: "Selecciona automáticamente la pista preferida en vídeos multiaudio sin sobrescribir tus elecciones manuales.",
       audioLangAuto: "Auto (idioma de Windows)",
       audioLangFrVff: "Francés (prioridad VFF)",
       audioLangFrVfq: "Francés (prioridad VFQ)",
       audioLangEn: "Inglés (EN)",
+      audioLangEs: "Español (ES)",
+      audioLangPt: "Portugués (PT)",
+      audioLangDe: "Alemán (DE)",
+      audioLangIt: "Italiano (IT)",
+      audioLangJa: "Japonés (JA)",
       audioLangDefault: "Predeterminado del archivo",
+      cfgAutoPlayNextLabel: "Reproducción automática del siguiente episodio (series)",
+      cfgAutoPlayNextHint: "Encadena automáticamente los episodios de una serie (nunca películas).",
+      cfgMinimizeToTrayLabel: "Minimizar a la bandeja del sistema al cerrar",
+      cfgMinimizeToTrayHint: "Mantiene el servidor LAN activo en segundo plano (clic derecho en el icono para salir).",
+      cfgLaunchAtStartupLabel: "Iniciar con Windows",
+      cfgLaunchAtStartupHint: "Se inicia en silencio en la bandeja del sistema al iniciar sesión.",
       cfgTmdbLabel: "Clave API TMDB personal (opcional)",
       cfgTmdbPlaceholder: "Dejar vacío para usar la clave oficial integrada",
       cfgTmdbHintDefault: "Cifrada en reposo mediante Windows DPAPI.",
@@ -436,6 +497,8 @@
       btnFromStart: "Desde el principio",
       btnFixTmdb: "Corregir ficha TMDB",
       btnRemoveCatalog: "Quitar del catálogo",
+      btnMarkWatched: "Marcar como visto",
+      btnResetProgress: "Restablecer progreso",
     },
     pt: {
       brandSub: "Ponte PC Windows para o Zakiev Player (zero cópia)",
@@ -473,6 +536,11 @@
       filterOnline: "Online",
       filterOffline: "Offline",
       filterNoTmdb: "Sem TMDB",
+      sortTitle: "Ordenar por",
+      sortTitleAz: "Título A–Z",
+      sortRecent: "Recentes",
+      sortRating: "Nota TMDB",
+      sortYear: "Ano",
       footerPrefix: "Um projeto",
       footerMid: "• por",
       footerAbout: "Zakiev Bridge • Sobre e avisos legais",
@@ -483,13 +551,27 @@
       cfgPinLabel: "Novo código PIN (deixe vazio para manter o atual)",
       cfgPinPlaceholder: "Mínimo 4 caracteres",
       cfgPinHint: "Armazenado com hash (Argon2id) e criptografado localmente via Windows DPAPI.",
+      cfgUiLangLabel: "Idioma da interface",
+      cfgUiLangHint: "Aplica-se imediatamente ao Zakiev Bridge, ao player PC e às fichas TMDB.",
+      uiLangAuto: "Auto (idioma do Windows)",
       cfgAudioLangLabel: "Idioma de áudio preferido (player PC)",
       cfgAudioLangHint: "Seleciona automaticamente a faixa preferida em vídeos multiáudio sem sobrescrever escolhas manuais.",
       audioLangAuto: "Auto (idioma do Windows)",
       audioLangFrVff: "Francês (prioridade VFF)",
       audioLangFrVfq: "Francês (prioridade VFQ)",
       audioLangEn: "Inglês (EN)",
+      audioLangEs: "Espanhol (ES)",
+      audioLangPt: "Português (PT)",
+      audioLangDe: "Alemão (DE)",
+      audioLangIt: "Italiano (IT)",
+      audioLangJa: "Japonês (JA)",
       audioLangDefault: "Padrão do arquivo",
+      cfgAutoPlayNextLabel: "Reprodução automática do próximo episódio (séries)",
+      cfgAutoPlayNextHint: "Encadeia automaticamente os episódios de uma série (nunca filmes).",
+      cfgMinimizeToTrayLabel: "Minimizar para a bandeja do sistema ao fechar",
+      cfgMinimizeToTrayHint: "Mantém o servidor LAN ativo em segundo plano (clique com o botão direito no ícone para sair).",
+      cfgLaunchAtStartupLabel: "Iniciar com o Windows",
+      cfgLaunchAtStartupHint: "Inicia silenciosamente na bandeja do sistema ao fazer login.",
       cfgTmdbLabel: "Chave API TMDB pessoal (opcional)",
       cfgTmdbPlaceholder: "Deixe vazio para usar a chave oficial integrada",
       cfgTmdbHintDefault: "Criptografada em repouso via Windows DPAPI.",
@@ -577,6 +659,8 @@
       btnFromStart: "Do início",
       btnFixTmdb: "Corrigir ficha TMDB",
       btnRemoveCatalog: "Remover do catálogo",
+      btnMarkWatched: "Marcar como assistido",
+      btnResetProgress: "Redefinir progresso",
     },
     de: {
       brandSub: "Windows-PC-Bridge für Zakiev Player (ohne Kopieren)",
@@ -614,6 +698,11 @@
       filterOnline: "Online",
       filterOffline: "Offline",
       filterNoTmdb: "Ohne TMDB",
+      sortTitle: "Sortieren nach",
+      sortTitleAz: "Titel A–Z",
+      sortRecent: "Neueste",
+      sortRating: "TMDB-Wertung",
+      sortYear: "Jahr",
       footerPrefix: "Projekt",
       footerMid: "• von",
       footerAbout: "Zakiev Bridge • Über & rechtliche Hinweise",
@@ -624,13 +713,27 @@
       cfgPinLabel: "Neuer PIN-Code (leer lassen, um aktuellen zu behalten)",
       cfgPinPlaceholder: "Mindestens 4 Zeichen",
       cfgPinHint: "Gehasht (Argon2id) und lokal per Windows DPAPI verschlüsselt.",
+      cfgUiLangLabel: "Sprache der Oberfläche",
+      cfgUiLangHint: "Gilt sofort für Zakiev Bridge, den PC-Player und TMDB-Einträge.",
+      uiLangAuto: "Auto (Windows-Sprache)",
       cfgAudioLangLabel: "Bevorzugte Audiosprache (PC-Player)",
       cfgAudioLangHint: "Wählt bei mehrsprachigen Videos automatisch die bevorzugte Spur, ohne manuelle Änderungen zu überschreiben.",
       audioLangAuto: "Auto (Windows-Sprache)",
       audioLangFrVff: "Französisch (VFF bevorzugt)",
       audioLangFrVfq: "Französisch (VFQ bevorzugt)",
       audioLangEn: "Englisch (EN)",
+      audioLangEs: "Spanisch (ES)",
+      audioLangPt: "Portugiesisch (PT)",
+      audioLangDe: "Deutsch (DE)",
+      audioLangIt: "Italienisch (IT)",
+      audioLangJa: "Japanisch (JA)",
       audioLangDefault: "Dateistandard",
+      cfgAutoPlayNextLabel: "Nächste Episode automatisch abspielen (Serien)",
+      cfgAutoPlayNextHint: "Spielt Serienepisoden automatisch nacheinander ab (niemals Filme).",
+      cfgMinimizeToTrayLabel: "Beim Schließen in den Infobereich minimieren",
+      cfgMinimizeToTrayHint: "Hält den LAN-Server im Hintergrund aktiv (Rechtsklick auf das Symbol zum Beenden).",
+      cfgLaunchAtStartupLabel: "Mit Windows starten",
+      cfgLaunchAtStartupHint: "Startet bei der Anmeldung lautlos im Infobereich.",
       cfgTmdbLabel: "Persönlicher TMDB-API-Schlüssel (optional)",
       cfgTmdbPlaceholder: "Leer lassen für integrierten offiziellen Schlüssel",
       cfgTmdbHintDefault: "Im Ruhezustand per Windows DPAPI verschlüsselt.",
@@ -718,6 +821,8 @@
       btnFromStart: "Von Anfang an",
       btnFixTmdb: "TMDB korrigieren",
       btnRemoveCatalog: "Aus Bibliothek entfernen",
+      btnMarkWatched: "Als gesehen markieren",
+      btnResetProgress: "Fortschritt zurücksetzen",
     },
     it: {
       brandSub: "Bridge PC Windows per Zakiev Player (zero copie)",
@@ -755,6 +860,11 @@
       filterOnline: "Online",
       filterOffline: "Offline",
       filterNoTmdb: "Senza TMDB",
+      sortTitle: "Ordina per",
+      sortTitleAz: "Titolo A–Z",
+      sortRecent: "Recenti",
+      sortRating: "Voto TMDB",
+      sortYear: "Anno",
       footerPrefix: "Un progetto",
       footerMid: "• di",
       footerAbout: "Zakiev Bridge • Info e note legali",
@@ -765,13 +875,27 @@
       cfgPinLabel: "Nuovo codice PIN (lascia vuoto per mantenere l'attuale)",
       cfgPinPlaceholder: "Minimo 4 caratteri",
       cfgPinHint: "Archiviato con hash (Argon2id) e crittografato localmente via Windows DPAPI.",
+      cfgUiLangLabel: "Lingua dell'interfaccia",
+      cfgUiLangHint: "Si applica subito a Zakiev Bridge, al lettore PC e alle schede TMDB.",
+      uiLangAuto: "Auto (lingua di Windows)",
       cfgAudioLangLabel: "Lingua audio preferita (lettore PC)",
       cfgAudioLangHint: "Seleziona automaticamente la traccia preferita nei video multi-audio senza sovrascrivere le scelte manuali.",
       audioLangAuto: "Auto (lingua di Windows)",
       audioLangFrVff: "Francese (priorità VFF)",
       audioLangFrVfq: "Francese (priorità VFQ)",
       audioLangEn: "Inglese (EN)",
+      audioLangEs: "Spagnolo (ES)",
+      audioLangPt: "Portoghese (PT)",
+      audioLangDe: "Tedesco (DE)",
+      audioLangIt: "Italiano (IT)",
+      audioLangJa: "Giapponese (JA)",
       audioLangDefault: "Predefinito del file",
+      cfgAutoPlayNextLabel: "Riproduzione automatica episodio successivo (serie)",
+      cfgAutoPlayNextHint: "Avvia automaticamente l'episodio successivo nelle serie (mai nei film).",
+      cfgMinimizeToTrayLabel: "Riduci nell'area di notifica alla chiusura",
+      cfgMinimizeToTrayHint: "Mantiene attivo il server LAN in background (clic destro sull'icona per uscire).",
+      cfgLaunchAtStartupLabel: "Avvia con Windows",
+      cfgLaunchAtStartupHint: "Si avvia silenziosamente nell'area di notifica all'accesso.",
       cfgTmdbLabel: "Chiave API TMDB personale (opzionale)",
       cfgTmdbPlaceholder: "Lascia vuoto per usare la chiave ufficiale integrata",
       cfgTmdbHintDefault: "Crittografata a riposo via Windows DPAPI.",
@@ -859,6 +983,8 @@
       btnFromStart: "Dall'inizio",
       btnFixTmdb: "Correggi scheda TMDB",
       btnRemoveCatalog: "Rimuovi dalla libreria",
+      btnMarkWatched: "Segna come visto",
+      btnResetProgress: "Azzera avanzamento",
     },
   };
 
@@ -889,6 +1015,13 @@
     });
   }
 
+  const VALID_SORTS = new Set(["title", "recent", "rating", "year"]);
+  let savedSort = "title";
+  try {
+    const s = localStorage.getItem("zakiev_sort_by");
+    if (s && VALID_SORTS.has(s)) savedSort = s;
+  } catch (_) {}
+
   const state = {
     serverName: "Zakiev Bridge",
     version: "2.2.1",
@@ -898,10 +1031,15 @@
     pinRevealed: false,
     hasBuiltInTmdb: false,
     hasCustomTmdb: false,
+    uiLanguage: "auto",
     preferredAudioLang: "auto",
+    autoPlayNextEpisode: true,
+    minimizeToTray: true,
+    launchAtStartup: false,
     officialRepo: "exandersfr/zakiev-player",
     items: [],
     filter: "all",
+    sortBy: savedSort,
     search: "",
     // Navigation drill-down:
     // { mode: "root" }
@@ -1040,11 +1178,14 @@
           overview: item.tmdb?.overview || "",
           posterUrl: item.tmdb?.posterUrl || null,
           backdropUrl: item.tmdb?.backdropUrl || null,
+          latestAddedAt: Number(item.addedAt || 0),
           seasonsMap: new Map(),
           episodes: [],
         };
         seriesMap.set(key, group);
       }
+      const itemAdded = Number(item.addedAt || 0);
+      if (itemAdded > group.latestAddedAt) group.latestAddedAt = itemAdded;
       // Prefer richer TMDB info if this episode has it
       if (item.tmdb) {
         if (!group.posterUrl && item.tmdb.posterUrl) group.posterUrl = item.tmdb.posterUrl;
@@ -1103,6 +1244,19 @@
     allEntries.sort((a, b) => {
       const ta = a.type === "series" ? a.title : (a.item.tmdb?.title || a.item.title);
       const tb = b.type === "series" ? b.title : (b.item.tmdb?.title || b.item.title);
+      if (state.sortBy === "recent") {
+        const ra = a.type === "series" ? (a.latestAddedAt || 0) : Number(a.item.addedAt || 0);
+        const rb = b.type === "series" ? (b.latestAddedAt || 0) : Number(b.item.addedAt || 0);
+        if (rb !== ra) return rb - ra;
+      } else if (state.sortBy === "rating") {
+        const ra = Number(a.type === "series" ? (a.rating || 0) : (a.item.tmdb?.rating || 0));
+        const rb = Number(b.type === "series" ? (b.rating || 0) : (b.item.tmdb?.rating || 0));
+        if (rb !== ra) return rb - ra;
+      } else if (state.sortBy === "year") {
+        const ya = parseInt(a.type === "series" ? (a.year || "0") : (a.item.tmdb?.year || "0"), 10) || 0;
+        const yb = parseInt(b.type === "series" ? (b.year || "0") : (b.item.tmdb?.year || "0"), 10) || 0;
+        if (yb !== ya) return yb - ya;
+      }
       return titleCollator.compare(ta, tb);
     });
 
@@ -1317,6 +1471,15 @@
     return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
   }
 
+  function isItemWatched(item) {
+    const p = item?.progress;
+    return Boolean(p && p.positionMs > 0 && p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94);
+  }
+
+  function hasItemProgress(item) {
+    return Number(item?.progress?.positionMs || 0) > 0;
+  }
+
   function getResumeInfo(item) {
     const p = item?.progress;
     if (!p || !p.positionMs || p.positionMs <= 5000) {
@@ -1480,6 +1643,12 @@
       const epPlayBtn = item.isAvailable
         ? `<button class="btn btn-play btn-sm" data-action="play" data-id="${escapeHtml(item.id)}">${escapeHtml(resumeInfo.shortLabel)}</button>`
         : `<button class="btn btn-sm" disabled>${escapeHtml(t("statOffline"))}</button>`;
+      const epWatchBtn = !isItemWatched(item)
+        ? `<button class="btn btn-sm" data-action="mark-watched" data-id="${escapeHtml(item.id)}" title="${escapeHtml(t("btnMarkWatched"))}">✓</button>`
+        : "";
+      const epResetBtn = hasItemProgress(item)
+        ? `<button class="btn btn-sm" data-action="reset-progress" data-id="${escapeHtml(item.id)}" title="${escapeHtml(t("btnResetProgress"))}">↺</button>`
+        : "";
 
       return `
         <article class="episode-card ${item.isAvailable ? "" : "offline"}" data-open-episode="${escapeHtml(item.id)}" data-series-key="${escapeHtml(series.seriesKey)}" data-season-num="${seasonNumber}">
@@ -1498,6 +1667,8 @@
             <div class="episode-meta">${escapeHtml(metaParts.join(" • "))}</div>
             <div class="episode-actions">
               ${epPlayBtn}
+              ${epWatchBtn}
+              ${epResetBtn}
               <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">TMDB</button>
               <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemove"))}</button>
             </div>
@@ -1596,6 +1767,12 @@
               ${item.isAvailable && getResumeInfo(item).isResume
                 ? `<button class="btn btn-sm" data-action="play-restart" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFromStart"))}</button>`
                 : ""}
+              ${!isItemWatched(item)
+                ? `<button class="btn btn-sm" data-action="mark-watched" data-id="${escapeHtml(item.id)}">✓ ${escapeHtml(t("btnMarkWatched"))}</button>`
+                : ""}
+              ${hasItemProgress(item)
+                ? `<button class="btn btn-sm" data-action="reset-progress" data-id="${escapeHtml(item.id)}">↺ ${escapeHtml(t("btnResetProgress"))}</button>`
+                : ""}
               <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
               <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemoveCatalog"))}</button>
             </div>
@@ -1617,14 +1794,17 @@
     if (!updates || typeof updates !== "object") return;
     const rootEl = document.getElementById("catalogList");
     let detailOrSeriesAffected = false;
-    for (const [id, progress] of Object.entries(updates)) {
+    for (const [id, rawProgress] of Object.entries(updates)) {
+      const progress = rawProgress && (Number(rawProgress.positionMs || 0) > 0 || Number(rawProgress.durationMs || 0) > 0)
+        ? rawProgress
+        : null;
       const item = itemById.get(id);
       if (item) {
         item.progress = progress;
       }
       if (state.nav.mode === "detail" && state.nav.itemId === id) {
         detailOrSeriesAffected = true;
-      } else if (state.nav.mode === "series") {
+      } else if (state.nav.mode === "series" || state.nav.mode === "season") {
         detailOrSeriesAffected = true;
       }
       if (rootEl) {
@@ -1795,6 +1975,20 @@
     });
   });
 
+  const sortSelectEl = document.getElementById("sortSelect");
+  if (sortSelectEl) {
+    sortSelectEl.value = state.sortBy;
+    sortSelectEl.addEventListener("change", (e) => {
+      const next = e.target.value;
+      if (VALID_SORTS.has(next)) {
+        state.sortBy = next;
+        try { localStorage.setItem("zakiev_sort_by", next); } catch (_) {}
+        rebuildCatalogCache();
+        renderCatalog();
+      }
+    });
+  }
+
   document.getElementById("catalogList").addEventListener("click", (e) => {
     const actionBtn = e.target.closest("button[data-action]");
     if (actionBtn) {
@@ -1806,6 +2000,12 @@
       } else if (action === "play-restart") {
         const id = actionBtn.dataset.id;
         if (id) postIpc("play_item", { id, startFromBeginning: true });
+      } else if (action === "mark-watched") {
+        const id = actionBtn.dataset.id;
+        if (id) postIpc("mark_watched", { id });
+      } else if (action === "reset-progress") {
+        const id = actionBtn.dataset.id;
+        if (id) postIpc("reset_progress", { id });
       } else if (action === "remove") {
         const id = actionBtn.dataset.id;
         if (id) postIpc("remove_item", { id });
@@ -1891,7 +2091,11 @@
   document.getElementById("btnSettings").addEventListener("click", () => {
     document.getElementById("cfgServerName").value = state.serverName || "Zakiev Bridge";
     document.getElementById("cfgPin").value = "";
+    document.getElementById("cfgUiLang").value = state.uiLanguage || "auto";
     document.getElementById("cfgAudioLang").value = state.preferredAudioLang || "auto";
+    document.getElementById("cfgAutoPlayNext").checked = Boolean(state.autoPlayNextEpisode);
+    document.getElementById("cfgMinimizeToTray").checked = Boolean(state.minimizeToTray);
+    document.getElementById("cfgLaunchAtStartup").checked = Boolean(state.launchAtStartup);
     document.getElementById("cfgTmdb").value = "";
     document.getElementById("cfgTmdbHint").textContent = state.hasCustomTmdb
       ? t("cfgTmdbHintCustom")
@@ -1905,8 +2109,21 @@
     const serverName = document.getElementById("cfgServerName").value.trim();
     const newPin = document.getElementById("cfgPin").value.trim();
     const newTmdb = document.getElementById("cfgTmdb").value.trim();
+    const uiLanguage = document.getElementById("cfgUiLang").value || "auto";
     const preferredAudioLang = document.getElementById("cfgAudioLang").value || "auto";
-    postIpc("save_settings", { serverName, newPin, newTmdb, preferredAudioLang });
+    const autoPlayNextEpisode = document.getElementById("cfgAutoPlayNext").checked;
+    const minimizeToTray = document.getElementById("cfgMinimizeToTray").checked;
+    const launchAtStartup = document.getElementById("cfgLaunchAtStartup").checked;
+    postIpc("save_settings", {
+      serverName,
+      newPin,
+      newTmdb,
+      uiLanguage,
+      preferredAudioLang,
+      autoPlayNextEpisode,
+      minimizeToTray,
+      launchAtStartup,
+    });
     settingsModal.classList.remove("open");
   });
 
@@ -2004,6 +2221,7 @@
             currentLang = evt.lang;
             titleCollator = new Intl.Collator(currentLang, { sensitivity: "base", numeric: true });
             applyStaticI18n();
+            renderUpdateBanner();
           }
         }
         state.serverName = evt.serverName ?? state.serverName;
@@ -2013,7 +2231,11 @@
         state.pin = evt.pin ?? "";
         state.hasBuiltInTmdb = Boolean(evt.hasBuiltInTmdb);
         state.hasCustomTmdb = Boolean(evt.hasCustomTmdb);
+        state.uiLanguage = evt.uiLanguage || "auto";
         state.preferredAudioLang = evt.preferredAudioLang || "auto";
+        state.autoPlayNextEpisode = evt.autoPlayNextEpisode !== false;
+        state.minimizeToTray = evt.minimizeToTray !== false;
+        state.launchAtStartup = Boolean(evt.launchAtStartup);
         state.officialRepo = evt.officialRepo || state.officialRepo;
         state.items = Array.isArray(evt.items) ? evt.items : [];
         rebuildCatalogCache();

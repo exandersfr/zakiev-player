@@ -75,6 +75,16 @@
       hudMuted: "Muet",
       hudSubsHidden: "Sous-titres masqués",
       hudSubsShown: "Sous-titres affichés",
+      skipIntro: "Passer le générique",
+      upNextEpisode: "Épisode suivant",
+      subDelaySec: "Synchronisation sous-titres",
+      subDelayReset: "Réinitialiser à 0 ms",
+      hudSubDelay: "Décalage ST : {val}",
+      autoPlayNextSec: "Lecture auto épisode suivant",
+      autoPlayNextOn: "Activée",
+      autoPlayNextOff: "Désactivée",
+      hudSkipIntro: "Générique passé",
+      dismissTitle: "Masquer",
     },
     en: {
       errorTitle: "Playback error",
@@ -137,6 +147,16 @@
       hudMuted: "Muted",
       hudSubsHidden: "Subtitles hidden",
       hudSubsShown: "Subtitles shown",
+      skipIntro: "Skip intro",
+      upNextEpisode: "Next episode",
+      subDelaySec: "Subtitle sync",
+      subDelayReset: "Reset to 0 ms",
+      hudSubDelay: "Sub delay: {val}",
+      autoPlayNextSec: "Auto-play next episode",
+      autoPlayNextOn: "On",
+      autoPlayNextOff: "Off",
+      hudSkipIntro: "Intro skipped",
+      dismissTitle: "Dismiss",
     },
     es: {
       errorTitle: "Error de reproducción",
@@ -199,6 +219,16 @@
       hudMuted: "Silenciado",
       hudSubsHidden: "Subtítulos ocultos",
       hudSubsShown: "Subtítulos visibles",
+      skipIntro: "Saltar intro",
+      upNextEpisode: "Siguiente episodio",
+      subDelaySec: "Sincronización de subtítulos",
+      subDelayReset: "Restablecer a 0 ms",
+      hudSubDelay: "Retraso ST: {val}",
+      autoPlayNextSec: "Reproducción automática (series)",
+      autoPlayNextOn: "Activada",
+      autoPlayNextOff: "Desactivada",
+      hudSkipIntro: "Intro omitida",
+      dismissTitle: "Ocultar",
     },
     pt: {
       errorTitle: "Erro de reprodução",
@@ -261,6 +291,16 @@
       hudMuted: "Mudo",
       hudSubsHidden: "Legendas ocultas",
       hudSubsShown: "Legendas exibidas",
+      skipIntro: "Pular abertura",
+      upNextEpisode: "Próximo episódio",
+      subDelaySec: "Sincronização de legendas",
+      subDelayReset: "Redefinir para 0 ms",
+      hudSubDelay: "Atraso leg.: {val}",
+      autoPlayNextSec: "Reprodução automática (séries)",
+      autoPlayNextOn: "Ativada",
+      autoPlayNextOff: "Desativada",
+      hudSkipIntro: "Abertura pulada",
+      dismissTitle: "Ocultar",
     },
     de: {
       errorTitle: "Wiedergabefehler",
@@ -323,6 +363,16 @@
       hudMuted: "Stumm",
       hudSubsHidden: "Untertitel ausgeblendet",
       hudSubsShown: "Untertitel eingeblendet",
+      skipIntro: "Intro überspringen",
+      upNextEpisode: "Nächste Episode",
+      subDelaySec: "Untertitel-Sync",
+      subDelayReset: "Auf 0 ms zurücksetzen",
+      hudSubDelay: "UT-Versatz: {val}",
+      autoPlayNextSec: "Auto-Wiedergabe nächste Episode",
+      autoPlayNextOn: "An",
+      autoPlayNextOff: "Aus",
+      hudSkipIntro: "Intro übersprungen",
+      dismissTitle: "Ausblenden",
     },
     it: {
       errorTitle: "Errore di riproduzione",
@@ -385,6 +435,16 @@
       hudMuted: "Muto",
       hudSubsHidden: "Sottotitoli nascosti",
       hudSubsShown: "Sottotitoli mostrati",
+      skipIntro: "Salta intro",
+      upNextEpisode: "Prossimo episodio",
+      subDelaySec: "Sincronizzazione sottotitoli",
+      subDelayReset: "Ripristina a 0 ms",
+      hudSubDelay: "Ritardo ST: {val}",
+      autoPlayNextSec: "Riproduzione automatica episodio",
+      autoPlayNextOn: "Attiva",
+      autoPlayNextOff: "Disattiva",
+      hudSkipIntro: "Intro saltata",
+      dismissTitle: "Nascondi",
     },
   };
 
@@ -482,12 +542,17 @@
       speed: 1,
       aspectMode: "fit",
       subVisible: true,
+      subDelaySecs: 0,
+      markers: { intro: null, outro: null },
       audioTracks: [],
       subtitleTracks: [],
       activeAudioId: null,
       activeSubId: null,
       error: null,
     },
+    autoPlayNextEpisode: true,
+    introDismissed: false,
+    upNextDismissed: false,
     fullscreen: false,
     drawerMode: null, // null | "episodes" | "info" | "settings" | "subtitles"
     selectedSeason: null,
@@ -550,7 +615,64 @@
     return { prev, next, index: idx };
   }
 
+  function formatSubDelay(secs) {
+    const ms = Math.round((Number(secs) || 0) * 1000);
+    if (ms === 0) return "0 ms";
+    const sign = ms > 0 ? "+" : "";
+    if (Math.abs(ms) >= 1000 && Math.abs(ms) % 100 === 0) {
+      return `${sign}${(ms / 1000).toFixed(1)} s`;
+    }
+    return `${sign}${ms} ms`;
+  }
+
+  function updateSmartOverlays() {
+    const s = pState.mpv;
+    const pos = s.positionSecs || 0;
+    const dur = s.durationSecs || 0;
+
+    // 1. Skip Intro pill (MKV/MP4 chapter markers)
+    const intro = s.markers?.intro || null;
+    const showIntro = Boolean(
+      !pState.introDismissed &&
+      !s.eof &&
+      !s.error &&
+      intro &&
+      Number.isFinite(intro.startSecs) &&
+      Number.isFinite(intro.endSecs) &&
+      pos >= intro.startSecs &&
+      pos < intro.endSecs - 0.5
+    );
+    $("skipIntroWrap").classList.toggle("show", showIntro);
+
+    // 2. Discreet Next Episode pill (series only, Outro chapter or last 30s fallback, never cuts early)
+    const isSeries = Boolean(pState.media?.isSeries);
+    const { next } = findPlaylistNeighbors();
+    const outro = s.markers?.outro || null;
+    const inOutro = Boolean(
+      outro &&
+      Number.isFinite(outro.startSecs) &&
+      Number.isFinite(outro.endSecs) &&
+      pos >= outro.startSecs &&
+      pos <= outro.endSecs
+    );
+    const inFallback = Boolean(!outro && dur >= 120 && pos >= dur - 30 && pos < dur - 0.5);
+    const showUpNext = Boolean(
+      isSeries &&
+      next &&
+      !pState.upNextDismissed &&
+      !s.eof &&
+      !s.error &&
+      !pState.nextCountdownTimer &&
+      (inOutro || inFallback)
+    );
+    if (showUpNext && next) {
+      $("btnUpNext").textContent = `▶ ${tr("upNextEpisode")}${next.code ? ` (${next.code})` : ""}`;
+    }
+    $("upNextWrap").classList.toggle("show", showUpNext);
+  }
+
   function startNextEpisodeCountdown() {
+    if (!pState.media?.isSeries || !pState.autoPlayNextEpisode) return;
     const { next } = findPlaylistNeighbors();
     if (!next) return;
     cancelNextCountdown();
@@ -642,6 +764,8 @@
     if (s.paused) {
       showControls(false);
     }
+
+    updateSmartOverlays();
 
     if (pState.drawerMode === "settings" || pState.drawerMode === "subtitles") {
       renderDrawer();
@@ -786,7 +910,17 @@
         }),
       ].join("");
 
+      const delaySecs = Number(s.subDelaySecs || 0);
+      const delayNonZero = Math.abs(delaySecs) > 0.005;
       body.innerHTML = `
+        <div class="sec-label">${escapeHtml(tr("subDelaySec"))}</div>
+        <div class="sub-delay-box">
+          <button class="sub-delay-btn" data-sub-delay="-0.5">-0.5s</button>
+          <button class="sub-delay-btn" data-sub-delay="-0.1">-0.1s</button>
+          <button class="sub-delay-val ${delayNonZero ? "nonzero" : ""}" data-sub-delay-reset="1" title="${escapeHtml(tr("subDelayReset"))}">${escapeHtml(formatSubDelay(delaySecs))}</button>
+          <button class="sub-delay-btn" data-sub-delay="0.1">+0.1s</button>
+          <button class="sub-delay-btn" data-sub-delay="0.5">+0.5s</button>
+        </div>
         <div class="choice-list">${itemsHtml}</div>
         <button class="pill-btn" data-action="pick-sub" style="margin-top:6px;">${escapeHtml(tr("btnLoadSubFile"))}</button>
       `;
@@ -833,6 +967,7 @@
       }).join("");
 
       const subCount = subs.length;
+      const autoNextOn = Boolean(pState.autoPlayNextEpisode);
       body.innerHTML = `
         <div class="sec-label">${escapeHtml(tr("audioTrackSec"))}</div>
         <div class="choice-list">${audioHtml}</div>
@@ -845,6 +980,10 @@
         <div class="chip-grid">${speedHtml}</div>
         <div class="sec-label">${escapeHtml(tr("aspectSec"))}</div>
         <div class="chip-grid">${aspectHtml}</div>
+        <button class="choice-btn" data-toggle-auto-next="1" style="margin-top:4px;">
+          <span>${escapeHtml(tr("autoPlayNextSec"))}</span>
+          <span class="toggle-badge ${autoNextOn ? "on" : ""}">${escapeHtml(autoNextOn ? tr("autoPlayNextOn") : tr("autoPlayNextOff"))}</span>
+        </button>
         <div class="sec-label">${escapeHtml(tr("shortcutsSec"))}</div>
         <div style="font-size:11.5px;color:var(--muted);line-height:1.55;">
           ${tr("shortcutsHtml")}
@@ -994,6 +1133,27 @@
     if (next) ipc("switch_item", { id: next.id });
   });
   $("btnCancelNext").addEventListener("click", cancelNextCountdown);
+  $("btnSkipIntro").addEventListener("click", () => {
+    pState.introDismissed = true;
+    $("skipIntroWrap").classList.remove("show");
+    ipc("skip_intro");
+    showHud(tr("hudSkipIntro"));
+  });
+  $("btnDismissIntro").addEventListener("click", () => {
+    pState.introDismissed = true;
+    $("skipIntroWrap").classList.remove("show");
+  });
+  $("btnUpNext").addEventListener("click", () => {
+    const { next } = findPlaylistNeighbors();
+    pState.upNextDismissed = true;
+    $("upNextWrap").classList.remove("show");
+    cancelNextCountdown();
+    if (next) ipc("switch_item", { id: next.id });
+  });
+  $("btnDismissUpNext").addEventListener("click", () => {
+    pState.upNextDismissed = true;
+    $("upNextWrap").classList.remove("show");
+  });
 
   $("btnMute").addEventListener("click", () => { ipc("toggle_mute"); showControls(true); });
   $("volSlider").addEventListener("input", (e) => {
@@ -1039,6 +1199,31 @@
     }
     if (btn.dataset.action === "pick-sub") {
       ipc("pick_external_subtitle");
+      return;
+    }
+    if (btn.dataset.subDelay != null) {
+      const deltaSecs = Number(btn.dataset.subDelay);
+      if (Number.isFinite(deltaSecs)) {
+        const nextDelay = (Number(pState.mpv.subDelaySecs) || 0) + deltaSecs;
+        pState.mpv.subDelaySecs = nextDelay;
+        ipc("adjust_sub_delay", { deltaSecs });
+        showHud(tr("hudSubDelay", { val: formatSubDelay(nextDelay) }));
+        renderDrawer();
+      }
+      return;
+    }
+    if (btn.dataset.subDelayReset) {
+      pState.mpv.subDelaySecs = 0;
+      ipc("reset_sub_delay");
+      showHud(tr("hudSubDelay", { val: formatSubDelay(0) }));
+      renderDrawer();
+      return;
+    }
+    if (btn.dataset.toggleAutoNext) {
+      const nextVal = !pState.autoPlayNextEpisode;
+      pState.autoPlayNextEpisode = nextVal;
+      ipc("set_auto_play_next", { enabled: nextVal });
+      renderDrawer();
       return;
     }
     if (btn.dataset.openSubDrawer) {
@@ -1158,17 +1343,30 @@
       if (msg.lang !== currentLang) {
         currentLang = msg.lang;
         applyStaticI18n();
+        updateSmartOverlays();
         if (pState.drawerMode) renderDrawer();
       }
     }
     switch (msg.type) {
+      case "lang":
+        break;
+      case "auto_play_next":
+        pState.autoPlayNextEpisode = Boolean(msg.enabled);
+        if (pState.drawerMode === "settings") renderDrawer();
+        break;
       case "media":
         cancelNextCountdown();
         pState.media = msg.media || null;
+        pState.autoPlayNextEpisode = msg.media?.autoPlayNextEpisode !== false;
+        pState.introDismissed = false;
+        pState.upNextDismissed = false;
         pState.selectedSeason = null;
         pState.mpv.error = null;
         pState.mpv.eof = false;
+        pState.mpv.subDelaySecs = 0;
+        pState.mpv.markers = { intro: null, outro: null };
         updateHeaderAndPlaylistButtons();
+        updateSmartOverlays();
         if (pState.drawerMode) renderDrawer();
         showControls(true);
         break;
@@ -1183,6 +1381,7 @@
         updatePlaybackChrome();
         break;
       case "eof":
+        updateSmartOverlays();
         startNextEpisodeCountdown();
         break;
       case "error":
@@ -1193,7 +1392,13 @@
         cancelNextCountdown();
         closeDrawer();
         pState.media = null;
+        pState.introDismissed = false;
+        pState.upNextDismissed = false;
         pState.mpv.error = null;
+        pState.mpv.subDelaySecs = 0;
+        pState.mpv.markers = { intro: null, outro: null };
+        $("skipIntroWrap").classList.remove("show");
+        $("upNextWrap").classList.remove("show");
         $("errorBanner").classList.remove("show");
         break;
     }

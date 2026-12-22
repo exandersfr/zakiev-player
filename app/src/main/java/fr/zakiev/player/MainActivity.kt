@@ -1,6 +1,7 @@
 package fr.zakiev.player
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -26,9 +27,14 @@ import fr.zakiev.player.ui.library.LibraryViewModel
 import fr.zakiev.player.ui.theme.ZakievTheme
 import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AppLanguageManager
 import fr.zakiev.player.util.NetBounds
 
 class MainActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguageManager.wrapContext(newBase))
+    }
 
     private val viewModel: LibraryViewModel by viewModels()
     private var hasStoragePermission by mutableStateOf(false)

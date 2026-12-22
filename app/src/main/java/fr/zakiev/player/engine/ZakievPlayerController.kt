@@ -38,6 +38,7 @@ import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.service.PlaybackService
 import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AppLanguageManager
 import fr.zakiev.player.util.AudioTrackCandidate
 import fr.zakiev.player.util.AudioTrackSelector
 import fr.zakiev.player.util.UriMetaResolver
@@ -1520,7 +1521,11 @@ class ZakievPlayerController(
                     isDefault = desc.id == player.audioTrack,
                 )
             }
-            val chosen = AudioTrackSelector.selectPreferredTrackId(candidates, pref)
+            val chosen = AudioTrackSelector.selectPreferredTrackId(
+                tracks = candidates,
+                preference = pref,
+                systemLanguage = AppLanguageManager.effectiveLanguageCode(appContext),
+            )
             if (chosen != null && chosen != player.audioTrack) {
                 runCatching { player.audioTrack = chosen }
             }
@@ -1561,7 +1566,11 @@ class ZakievPlayerController(
                     isDefault = desc.id == activeAudio,
                 )
             }
-            val chosen = AudioTrackSelector.selectPreferredTrackId(candidates, pref)
+            val chosen = AudioTrackSelector.selectPreferredTrackId(
+                tracks = candidates,
+                preference = pref,
+                systemLanguage = AppLanguageManager.effectiveLanguageCode(appContext),
+            )
             hasAppliedPreferredAudio = true
             if (chosen != null && chosen != activeAudio) {
                 runCatching {

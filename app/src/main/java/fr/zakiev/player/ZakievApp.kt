@@ -2,6 +2,7 @@ package fr.zakiev.player
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import fr.zakiev.player.data.DurationFilterStore
 import fr.zakiev.player.data.FolderPlaylistResolver
 import fr.zakiev.player.data.LocalVideoScanner
@@ -12,9 +13,14 @@ import fr.zakiev.player.data.RemoteServerClient
 import fr.zakiev.player.data.TmdbMetadataRepository
 import fr.zakiev.player.data.VideoThumbnailCache
 import fr.zakiev.player.engine.ZakievPlayerController
+import fr.zakiev.player.util.AppLanguageManager
 import java.io.File
 
 class ZakievApp : Application() {
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLanguageManager.wrapContext(base))
+    }
 
     lateinit var historyStore: PlaybackHistoryStore
         private set

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.LruCache
 import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.model.MediaMetadata
+import fr.zakiev.player.util.AppLanguageManager
 import fr.zakiev.player.util.MediaTitleParser
 import fr.zakiev.player.util.NetBounds
 import fr.zakiev.player.util.ParsedMediaQuery
@@ -201,6 +202,7 @@ class TmdbMetadataRepository(
     context: Context,
     private val cacheFile: File,
 ) {
+    private val appContext = context.applicationContext
     private val secretPrefs = SecurePrefs(context, PREFS_NAME)
     private val ioExceptionHandler = CoroutineExceptionHandler { _, _ -> }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ioExceptionHandler)
@@ -454,14 +456,7 @@ class TmdbMetadataRepository(
     }
 
     private fun tmdbLanguage(): String =
-        when (java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)) {
-            "fr" -> "fr-FR"
-            "es" -> "es-ES"
-            "pt" -> "pt-BR"
-            "de" -> "de-DE"
-            "it" -> "it-IT"
-            else -> "en-US"
-        }
+        AppLanguageManager.effectiveTmdbLanguage(appContext)
 
     private fun fetchMovieMetadata(
         encodedKey: String,

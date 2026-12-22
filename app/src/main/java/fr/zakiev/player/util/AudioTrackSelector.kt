@@ -8,6 +8,11 @@ enum class AudioLanguagePreference(val code: String) {
     FRENCH_VFF("fr_vff"),
     FRENCH_VFQ("fr_vfq"),
     ENGLISH("en"),
+    SPANISH("es"),
+    PORTUGUESE("pt"),
+    GERMAN("de"),
+    ITALIAN("it"),
+    JAPANESE("ja"),
     FILE_DEFAULT("default");
 
     companion object {
@@ -26,7 +31,8 @@ data class AudioTrackCandidate(
 )
 
 /**
- * Pure, deterministic, sub-millisecond audio track selector supporting VFF vs VFQ priority.
+ * Pure, deterministic, sub-millisecond audio track selector supporting 6 UI languages,
+ * Japanese/VO, and VFF vs VFQ priority.
  */
 object AudioTrackSelector {
 
@@ -58,71 +64,65 @@ object AudioTrackSelector {
     )
 
     private val frenchLangCodes = setOf(
-        "fr",
-        "fre",
-        "fra",
-        "fr-fr",
-        "fr_fr",
-        "fr-ca",
-        "fr_ca",
-        "fr-be",
-        "fr_be",
-        "fr-ch",
-        "fr_ch",
+        "fr", "fre", "fra", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "fr-be", "fr_be", "fr-ch", "fr_ch",
     )
 
     private val frenchTextTokens = setOf(
-        "fr",
-        "fre",
-        "fra",
-        "french",
-        "francais",
-        "francaise",
-        "vf",
-        "vff",
-        "vfq",
-        "vfi",
-        "vf2",
-        "truefrench",
-        "subfrench",
-        "fr-fr",
-        "fr_fr",
-        "fr-ca",
-        "fr_ca",
-        "quebec",
-        "quebecois",
-        "quebecoise",
-        "france",
-        "parisian",
-        "metropolitain",
-        "metropolitaine",
+        "fr", "fre", "fra", "french", "francais", "francaise", "vf", "vff", "vfq", "vfi", "vf2",
+        "truefrench", "subfrench", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "quebec", "quebecois",
+        "quebecoise", "france", "parisian", "metropolitain", "metropolitaine",
     )
 
     private val englishLangCodes = setOf(
-        "en",
-        "eng",
-        "en-us",
-        "en_us",
-        "en-gb",
-        "en_gb",
-        "en-au",
-        "en_au",
-        "en-ca",
-        "en_ca",
+        "en", "eng", "en-us", "en_us", "en-gb", "en_gb", "en-au", "en_au", "en-ca", "en_ca",
     )
 
     private val englishTextTokens = setOf(
-        "en",
-        "eng",
-        "english",
-        "anglais",
-        "anglaise",
-        "en-us",
-        "en_us",
-        "en-gb",
-        "en_gb",
-        "vo",
-        "voa",
+        "eng", "english", "anglais", "anglaise", "en-us", "en_us", "en-gb", "en_gb", "voa",
+    )
+
+    private val spanishLangCodes = setOf(
+        "es", "spa", "es-es", "es_es", "es-la", "es_la", "es-mx", "es_mx", "es-419", "es_419",
+    )
+
+    private val spanishTextTokens = setOf(
+        "spa", "spanish", "espanol", "espagnol", "espagnole", "castellano", "castilian",
+        "latino", "es-es", "es_es", "es-la", "es_la", "es-mx", "es_mx", "es-419", "es_419",
+    )
+
+    private val portugueseLangCodes = setOf(
+        "pt", "por", "pt-br", "pt_br", "pt-pt", "pt_pt",
+    )
+
+    private val portugueseTextTokens = setOf(
+        "por", "portuguese", "portugues", "portugais", "portugaise", "brasileiro", "brasil",
+        "brazilian", "pt-br", "pt_br", "pt-pt", "pt_pt",
+    )
+
+    private val germanLangCodes = setOf(
+        "de", "deu", "ger", "de-de", "de_de", "de-at", "de_at", "de-ch", "de_ch",
+    )
+
+    private val germanTextTokens = setOf(
+        "deu", "ger", "german", "deutsch", "allemand", "allemande", "aleman", "alemao", "tedesco",
+        "de-de", "de_de", "de-at", "de_at", "de-ch", "de_ch",
+    )
+
+    private val italianLangCodes = setOf(
+        "it", "ita", "it-it", "it_it", "it-ch", "it_ch",
+    )
+
+    private val italianTextTokens = setOf(
+        "ita", "italian", "italiano", "italien", "italienne", "italienisch", "it-it", "it_it",
+    )
+
+    private val japaneseLangCodes = setOf(
+        "ja", "jpn", "jp", "ja-jp", "ja_jp",
+    )
+
+    private val japaneseTextTokens = setOf(
+        "jpn", "japanese", "japonais", "japonaise", "japones", "japanisch", "giapponese",
+        "nihongo", "ja-jp", "ja_jp",
     )
 
     private val commentaryPhrases = listOf(
@@ -134,6 +134,9 @@ object AudioTrackSelector {
         "descriptive",
         "director",
         "realisateur",
+        "kommentar",
+        "comentarios",
+        "commento",
     )
 
     fun resolveEffectivePreference(
@@ -141,10 +144,15 @@ object AudioTrackSelector {
         systemLanguage: String = Locale.getDefault().language,
     ): AudioLanguagePreference = when (preference) {
         AudioLanguagePreference.AUTO -> {
-            if (systemLanguage.lowercase(Locale.ROOT).startsWith("fr")) {
-                AudioLanguagePreference.FRENCH_VFF
-            } else {
-                AudioLanguagePreference.ENGLISH
+            val base = systemLanguage.trim().lowercase(Locale.ROOT).substringBefore('-').substringBefore('_')
+            when (base) {
+                "fr" -> AudioLanguagePreference.FRENCH_VFF
+                "es" -> AudioLanguagePreference.SPANISH
+                "pt" -> AudioLanguagePreference.PORTUGUESE
+                "de" -> AudioLanguagePreference.GERMAN
+                "it" -> AudioLanguagePreference.ITALIAN
+                "ja" -> AudioLanguagePreference.JAPANESE
+                else -> AudioLanguagePreference.ENGLISH
             }
         }
         else -> preference
@@ -200,7 +208,32 @@ object AudioTrackSelector {
             isVfi ||
             hasAnyToken(tokens, frenchTextTokens)
 
-        val isEnglish = (normLang in englishLangCodes || hasAnyToken(tokens, englishTextTokens)) &&
+        val isSpanish = (normLang in spanishLangCodes ||
+            hasBracketedCode(normName, "es") ||
+            hasAnyToken(tokens, spanishTextTokens)) && !isFrench
+
+        val isPortuguese = (normLang in portugueseLangCodes ||
+            hasBracketedCode(normName, "pt") ||
+            hasAnyToken(tokens, portugueseTextTokens)) && !isFrench
+
+        val isGerman = (normLang in germanLangCodes ||
+            hasBracketedCode(normName, "de") ||
+            hasAnyToken(tokens, germanTextTokens)) && !isFrench && !isSpanish && !isPortuguese
+
+        val isItalian = (normLang in italianLangCodes ||
+            hasBracketedCode(normName, "it") ||
+            hasAnyToken(tokens, italianTextTokens)) && !isFrench
+
+        val isJapanese = (normLang in japaneseLangCodes ||
+            hasBracketedCode(normName, "ja") ||
+            hasBracketedCode(normName, "jp") ||
+            hasAnyToken(tokens, japaneseTextTokens)) && !isFrench
+
+        val isEnglish = (normLang in englishLangCodes ||
+            hasBracketedCode(normName, "en") ||
+            hasAnyToken(tokens, englishTextTokens) ||
+            ("en" in tokens && !isFrench && !isSpanish && !isGerman) ||
+            ("vo" in tokens && !isJapanese && !isFrench && !isSpanish && !isGerman && !isItalian && !isPortuguese)) &&
             !isFrench
 
         val baseScore = when (effectivePreference) {
@@ -219,6 +252,11 @@ object AudioTrackSelector {
                 else -> 0
             }
             AudioLanguagePreference.ENGLISH -> if (isEnglish) 100 else 0
+            AudioLanguagePreference.SPANISH -> if (isSpanish) 100 else 0
+            AudioLanguagePreference.PORTUGUESE -> if (isPortuguese) 100 else 0
+            AudioLanguagePreference.GERMAN -> if (isGerman) 100 else 0
+            AudioLanguagePreference.ITALIAN -> if (isItalian) 100 else 0
+            AudioLanguagePreference.JAPANESE -> if (isJapanese) 100 else 0
             AudioLanguagePreference.AUTO,
             AudioLanguagePreference.FILE_DEFAULT -> 0
         }
@@ -232,6 +270,9 @@ object AudioTrackSelector {
 
         return (baseScore - penalty + defaultBonus).coerceAtLeast(1)
     }
+
+    private fun hasBracketedCode(normName: String, code: String): Boolean =
+        normName.contains("[$code]") || normName.contains("($code)")
 
     private fun hasAnyToken(tokens: Set<String>, targets: Set<String>): Boolean =
         targets.any { it in tokens }
@@ -256,7 +297,6 @@ object AudioTrackSelector {
             if (cur.isNotEmpty()) {
                 val tok = cur.toString()
                 out.add(tok)
-                // Also split hyphen/underscore tokens into parts (e.g. "fr-ca" -> "fr-ca", "fr", "ca")
                 if ('-' in tok || '_' in tok) {
                     tok.split('-', '_').forEach { part ->
                         if (part.isNotEmpty()) out.add(part)

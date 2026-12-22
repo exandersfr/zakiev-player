@@ -43,11 +43,16 @@ import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.ui.theme.ZakievTheme
 import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AppLanguageManager
 import fr.zakiev.player.util.TimeFormatter
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.roundToInt
 
 class PlayerActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguageManager.wrapContext(newBase))
+    }
 
     private val app: ZakievApp
         get() = application as ZakievApp

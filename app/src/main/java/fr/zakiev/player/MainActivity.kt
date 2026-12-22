@@ -152,6 +152,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoveRecord = { viewModel.removeFromHistory(it) },
+                    onMarkLocalWatched = { viewModel.markLocalVideoWatched(it) },
+                    onResetLocalProgress = { viewModel.removeFromHistory(it.mediaKey) },
+                    onMarkRemoteWatched = { viewModel.markRemoteItemWatched(it) },
+                    onResetRemoteProgress = { viewModel.resetRemoteItemProgress(it) },
+                    onSetLibrarySortOrder = { viewModel.saveLibrarySortOrder(it) },
                     onSelectFolder = { viewModel.selectFolder(it) },
                     onSelectTab = { viewModel.setTab(it) },
                     onSetLocalFilter = { viewModel.setLocalFilter(it) },
@@ -173,11 +178,16 @@ class MainActivity : ComponentActivity() {
                         viewModel.connectToServer(url, pin, onSuccess)
                     },
                     onDisconnectServer = { viewModel.disconnectServer() },
-                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang ->
+                    onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang, appLang, autoPlayNext ->
                         viewModel.saveDurationFilter(filterEnabled, minIdx, maxIdx)
                         viewModel.saveManualZoomEnabled(manualZoom)
                         viewModel.savePreferredAudioLanguage(preferredAudioLang)
+                        viewModel.saveAutoPlayNextEpisode(autoPlayNext)
                         viewModel.saveUserCustomTmdbKey(key)
+                        val langChanged = viewModel.saveAppLanguage(appLang)
+                        if (langChanged && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            recreate()
+                        }
                     },
                     onSaveDurationFilter = { enabled, minIdx, maxIdx ->
                         viewModel.saveDurationFilter(enabled, minIdx, maxIdx)
@@ -201,6 +211,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refreshAppLanguageFromSystem()
         refreshPermissionState()
         if (hasStoragePermission) {
             viewModel.refreshLibraryIfStale()

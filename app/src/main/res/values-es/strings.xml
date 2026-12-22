@@ -316,5 +316,25 @@
     <string name="audio_lang_fr_vff">Francés (prioridad VFF)</string>
     <string name="audio_lang_fr_vfq">Francés (prioridad VFQ)</string>
     <string name="audio_lang_en">Inglés (EN)</string>
+    <string name="audio_lang_es">Español (ES)</string>
+    <string name="audio_lang_pt">Portugués (PT)</string>
+    <string name="audio_lang_de">Alemán (DE)</string>
+    <string name="audio_lang_it">Italiano (IT)</string>
+    <string name="audio_lang_ja">Japonés / VO (JA)</string>
     <string name="audio_lang_default">Predeterminado del archivo</string>
+
+    <!-- Interface language, playback, sorting & watch controls -->
+    <string name="settings_ui_lang_section">Idioma de la interfaz</string>
+    <string name="settings_ui_lang_hint">Elige el idioma de los menús y fichas de TMDB.</string>
+    <string name="ui_lang_auto">Auto (Sistema)</string>
+    <string name="settings_playback_section">Reproducción</string>
+    <string name="settings_auto_next_title">Siguiente episodio automático</string>
+    <string name="settings_auto_next_sub">Encadena automáticamente los episodios de series (nunca películas).</string>
+    <string name="sort_title">Título A–Z</string>
+    <string name="sort_recent">Recientes</string>
+    <string name="sort_rating">Nota TMDB</string>
+    <string name="sort_year">Año</string>
+    <string name="cd_sort_library">Ordenar biblioteca</string>
+    <string name="action_mark_watched">Marcar como visto</string>
+    <string name="action_reset_progress">Restablecer progreso</string>
 </resources>

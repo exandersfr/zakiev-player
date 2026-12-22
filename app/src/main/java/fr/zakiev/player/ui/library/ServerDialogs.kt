@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UsbOff
@@ -89,6 +91,7 @@ import fr.zakiev.player.data.DurationFilterConfig
 import fr.zakiev.player.data.DurationFilterSteps
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
+import fr.zakiev.player.data.WatchStatus
 import kotlin.math.roundToInt
 import fr.zakiev.player.model.DiscoveredServer
 import fr.zakiev.player.model.PlaybackRecord
@@ -100,6 +103,7 @@ import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.AppLanguage
 import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.TimeFormatter
 
@@ -761,6 +765,7 @@ fun DurationFilterOnboardingDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppSettingsDialog(
     customTmdbKey: String,
@@ -769,10 +774,21 @@ fun AppSettingsDialog(
     durationFilter: DurationFilterConfig,
     manualZoomEnabled: Boolean,
     preferredAudioLanguage: AudioLanguagePreference,
+    appLanguage: AppLanguage,
+    autoPlayNextEpisode: Boolean,
     totalLocalVideos: Int,
     hiddenByDurationCount: Int,
     onDismiss: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean, preferredAudioLanguage: AudioLanguagePreference) -> Unit,
+    onSaveSettings: (
+        tmdbKey: String,
+        filterEnabled: Boolean,
+        minStepIndex: Int,
+        maxStepIndex: Int,
+        manualZoom: Boolean,
+        preferredAudioLanguage: AudioLanguagePreference,
+        appLanguage: AppLanguage,
+        autoPlayNextEpisode: Boolean,
+    ) -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -785,6 +801,8 @@ fun AppSettingsDialog(
     var maxStepIdx by remember(durationFilter) { mutableStateOf(durationFilter.maxStepIndex) }
     var manualZoom by remember(manualZoomEnabled) { mutableStateOf(manualZoomEnabled) }
     var selectedAudioLang by remember(preferredAudioLanguage) { mutableStateOf(preferredAudioLanguage) }
+    var selectedAppLang by remember(appLanguage) { mutableStateOf(appLanguage) }
+    var autoNext by remember(autoPlayNextEpisode) { mutableStateOf(autoPlayNextEpisode) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -792,6 +810,71 @@ fun AppSettingsDialog(
         title = { Text(stringResource(R.string.settings_title), color = Color.White) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                // Interface language selector (6 languages + Auto)
+                Text(
+                    text = stringResource(R.string.settings_ui_lang_section),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.settings_ui_lang_hint),
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        val isSelected = selectedAppLang == lang
+                        val label = if (lang == AppLanguage.AUTO) {
+                            stringResource(R.string.ui_lang_auto)
+                        } else {
+                            lang.nativeLabel
+                        }
+                        Row(
+                            modifier = Modifier
+                                .tvClickable(
+                                    shape = RoundedCornerShape(10.dp),
+                                    focusedScale = 1.03f,
+                                    onClick = { selectedAppLang = lang },
+                                )
+                                .background(
+                                    if (isSelected) ZakievColors.Accent.copy(alpha = 0.18f) else ZakievColors.SurfaceElevated
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSelected) ZakievColors.Accent else ZakievColors.Divider,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.White else ZakievColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            if (isSelected) {
+                                Spacer(Modifier.width(5.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = ZakievColors.Accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
                 // Duration filter section (min/max slider + disable toggle underneath)
                 Text(
                     text = stringResource(if (isTv) R.string.settings_duration_title_tv else R.string.settings_duration_title_phone),
@@ -860,18 +943,58 @@ fun AppSettingsDialog(
                     )
                 }
 
-                if (!isTv) {
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = ZakievColors.Divider)
-                    Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
 
-                    Text(
-                        text = stringResource(R.string.settings_player_zoom_section),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                // Playback section: auto-play next episode + (non-TV) manual pinch zoom
+                Text(
+                    text = stringResource(R.string.settings_playback_section),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvClickable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.01f,
+                            onClick = { autoNext = !autoNext },
+                        )
+                        .background(ZakievColors.SurfaceElevated)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_next_title),
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_next_sub),
+                            color = ZakievColors.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = autoNext,
+                        onCheckedChange = { autoNext = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ZakievColors.Accent,
+                        ),
                     )
-                    Spacer(Modifier.height(6.dp))
+                }
+
+                if (!isTv) {
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -932,43 +1055,50 @@ fun AppSettingsDialog(
                     AudioLanguagePreference.FRENCH_VFF to R.string.audio_lang_fr_vff,
                     AudioLanguagePreference.FRENCH_VFQ to R.string.audio_lang_fr_vfq,
                     AudioLanguagePreference.ENGLISH to R.string.audio_lang_en,
+                    AudioLanguagePreference.SPANISH to R.string.audio_lang_es,
+                    AudioLanguagePreference.PORTUGUESE to R.string.audio_lang_pt,
+                    AudioLanguagePreference.GERMAN to R.string.audio_lang_de,
+                    AudioLanguagePreference.ITALIAN to R.string.audio_lang_it,
+                    AudioLanguagePreference.JAPANESE to R.string.audio_lang_ja,
                     AudioLanguagePreference.FILE_DEFAULT to R.string.audio_lang_default,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     audioLangOptions.forEach { (pref, labelRes) ->
                         val isSelected = selectedAudioLang == pref
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .tvClickable(
                                     shape = RoundedCornerShape(10.dp),
-                                    focusedScale = 1.01f,
+                                    focusedScale = 1.02f,
                                     onClick = { selectedAudioLang = pref },
                                 )
                                 .background(
-                                    if (isSelected) ZakievColors.Accent.copy(alpha = 0.14f) else ZakievColors.SurfaceElevated
+                                    if (isSelected) ZakievColors.Accent.copy(alpha = 0.18f) else ZakievColors.SurfaceElevated
                                 )
                                 .border(
                                     1.dp,
                                     if (isSelected) ZakievColors.Accent else ZakievColors.Divider,
                                     RoundedCornerShape(10.dp),
                                 )
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = stringResource(labelRes),
                                 color = if (isSelected) Color.White else ZakievColors.TextSecondary,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
                             )
                             if (isSelected) {
+                                Spacer(Modifier.width(5.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
                                     tint = ZakievColors.Accent,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
@@ -1075,7 +1205,18 @@ fun AppSettingsDialog(
         confirmButton = {
             val saveInteraction = remember { MutableInteractionSource() }
             Button(
-                onClick = { onSaveSettings(keyInput, filterEnabled, minStepIdx, maxStepIdx, manualZoom, selectedAudioLang) },
+                onClick = {
+                    onSaveSettings(
+                        keyInput,
+                        filterEnabled,
+                        minStepIdx,
+                        maxStepIdx,
+                        manualZoom,
+                        selectedAudioLang,
+                        selectedAppLang,
+                        autoNext,
+                    )
+                },
                 interactionSource = saveInteraction,
                 colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
                 modifier = Modifier.tvFocusHighlight(
@@ -1229,6 +1370,8 @@ fun RemoteVideoDetailsModalSheet(
     remoteImageCache: RemoteImageCache,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
+    onMarkWatched: () -> Unit,
+    onResetProgress: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val metadata = item.tmdb
@@ -1384,12 +1527,13 @@ fun RemoteVideoDetailsModalSheet(
 
             Spacer(Modifier.height(14.dp))
 
+            val (watchPos, watchDur) = if (localRecord != null && localRecord.durationMs > 0L) {
+                localRecord.positionMs to localRecord.durationMs
+            } else {
+                item.progressPositionMs to item.progressDurationMs
+            }
+
             if (item.isAvailable) {
-                val (watchPos, watchDur) = if (localRecord != null && localRecord.durationMs > 0L) {
-                    localRecord.positionMs to localRecord.durationMs
-                } else {
-                    item.progressPositionMs to item.progressDurationMs
-                }
                 val isTvSheet = LocalIsTv.current
                 val playLabel = when {
                     ResumePolicy.shouldResume(watchPos, watchDur) ->
@@ -1437,6 +1581,58 @@ fun RemoteVideoDetailsModalSheet(
                             color = Color(0xFFFDE68A),
                             fontSize = 12.5.sp,
                         )
+                    }
+                }
+            }
+
+            val watchStatus = ResumePolicy.watchStatus(watchPos, watchDur)
+            val showMarkWatched = watchStatus != WatchStatus.COMPLETED
+            val showResetProgress = watchPos > 0L || localRecord != null
+            if (showMarkWatched || showResetProgress) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showMarkWatched) {
+                        OutlinedButton(
+                            onClick = onMarkWatched,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF22C55E),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_mark_watched),
+                                color = ZakievColors.TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (showResetProgress) {
+                        OutlinedButton(
+                            onClick = onResetProgress,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                tint = ZakievColors.TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_reset_progress),
+                                color = ZakievColors.TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

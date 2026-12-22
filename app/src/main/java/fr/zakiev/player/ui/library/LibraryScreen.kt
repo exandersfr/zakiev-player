@@ -36,10 +36,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
@@ -57,6 +61,8 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -91,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.zakiev.player.R
+import fr.zakiev.player.data.LibrarySortOrder
 import fr.zakiev.player.data.RemoteImageCache
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.data.VideoThumbnailCache
@@ -110,6 +117,7 @@ import fr.zakiev.player.ui.tv.TvBranding
 import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.AppLanguage
 import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.TimeFormatter
 import kotlinx.coroutines.flow.StateFlow
@@ -151,6 +159,11 @@ fun LibraryScreen(
     onOpenRemoteVideo: (RemoteMediaItem) -> Unit,
     onOpenRecord: (PlaybackRecord) -> Unit,
     onRemoveRecord: (String) -> Unit,
+    onMarkLocalWatched: (VideoItem) -> Unit,
+    onResetLocalProgress: (VideoItem) -> Unit,
+    onMarkRemoteWatched: (RemoteMediaItem) -> Unit,
+    onResetRemoteProgress: (RemoteMediaItem) -> Unit,
+    onSetLibrarySortOrder: (LibrarySortOrder) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onSelectTab: (LibraryTab) -> Unit,
     onSetLocalFilter: (LocalFilter) -> Unit,
@@ -168,7 +181,16 @@ fun LibraryScreen(
     onDiscoverServers: () -> Unit,
     onConnectServer: (url: String, pin: String, onSuccess: () -> Unit) -> Unit,
     onDisconnectServer: () -> Unit,
-    onSaveSettings: (tmdbKey: String, filterEnabled: Boolean, minStepIndex: Int, maxStepIndex: Int, manualZoom: Boolean, preferredAudioLanguage: AudioLanguagePreference) -> Unit,
+    onSaveSettings: (
+        tmdbKey: String,
+        filterEnabled: Boolean,
+        minStepIndex: Int,
+        maxStepIndex: Int,
+        manualZoom: Boolean,
+        preferredAudioLanguage: AudioLanguagePreference,
+        appLanguage: AppLanguage,
+        autoPlayNextEpisode: Boolean,
+    ) -> Unit,
     onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
@@ -270,6 +292,8 @@ fun LibraryScreen(
                     onRefreshServer = onRefresh,
                     onSetFilter = onSetRemoteFilter,
                     onSelectFolder = onSelectRemoteFolder,
+                    onSetSortOrder = onSetLibrarySortOrder,
+                    onRemoveContinueItem = { onRemoveRecord(it.mediaKey) },
                     onOpenSeries = onOpenRemoteSeries,
                     onOpenSeason = onOpenRemoteSeason,
                     onCloseSeries = onCloseRemoteSeries,
@@ -298,6 +322,7 @@ fun LibraryScreen(
                     onSelectTab = onSelectTab,
                     onSelectFolder = onSelectFolder,
                     onSetLocalFilter = onSetLocalFilter,
+                    onSetSortOrder = onSetLibrarySortOrder,
                     onOpenSeries = onOpenLocalSeries,
                     onOpenSeason = onOpenLocalSeason,
                     onCloseSeries = onCloseLocalSeries,
@@ -330,20 +355,25 @@ fun LibraryScreen(
                 onOpenVideo(video)
             },
             onRefreshTmdb = { onPrefetchVideoMeta(video, true) },
+            onMarkWatched = { onMarkLocalWatched(video) },
+            onResetProgress = { onResetLocalProgress(video) },
         )
     }
 
     // Remote PC Video TMDB + Offline sheet
     inspectedRemoteItem?.let { remoteItem ->
+        val freshItem = uiState.remoteItems.firstOrNull { it.id == remoteItem.id } ?: remoteItem
         RemoteVideoDetailsModalSheet(
-            item = remoteItem,
-            localRecord = uiState.historyMap[remoteItem.mediaKey],
+            item = freshItem,
+            localRecord = uiState.historyMap[freshItem.mediaKey],
             remoteImageCache = remoteImageCache,
             onDismiss = { inspectedRemoteItem = null },
             onPlay = {
                 inspectedRemoteItem = null
-                onOpenRemoteVideo(remoteItem)
+                onOpenRemoteVideo(freshItem)
             },
+            onMarkWatched = { onMarkRemoteWatched(freshItem) },
+            onResetProgress = { onResetRemoteProgress(freshItem) },
         )
     }
 
@@ -379,11 +409,13 @@ fun LibraryScreen(
             durationFilter = uiState.durationFilter,
             manualZoomEnabled = uiState.manualZoomEnabled,
             preferredAudioLanguage = uiState.preferredAudioLanguage,
+            appLanguage = uiState.appLanguage,
+            autoPlayNextEpisode = uiState.autoPlayNextEpisode,
             totalLocalVideos = uiState.videos.size,
             hiddenByDurationCount = uiState.hiddenByDurationCount,
             onDismiss = { showSettingsDialog = false },
-            onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang ->
-                onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang)
+            onSaveSettings = { key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang, appLang, autoPlayNext ->
+                onSaveSettings(key, filterEnabled, minIdx, maxIdx, manualZoom, preferredAudioLang, appLang, autoPlayNext)
                 showSettingsDialog = false
             },
             onClearTmdbCache = {
@@ -561,6 +593,8 @@ private fun RemoteServerLibraryContent(
     onRefreshServer: () -> Unit,
     onSetFilter: (RemoteFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onSetSortOrder: (LibrarySortOrder) -> Unit,
+    onRemoveContinueItem: (RemoteMediaItem) -> Unit,
     onOpenSeries: (String) -> Unit,
     onOpenSeason: (Int?) -> Unit,
     onCloseSeries: () -> Unit,
@@ -793,6 +827,12 @@ private fun RemoteServerLibraryContent(
                     label = { Text(stringResource(R.string.filter_series)) },
                 )
             }
+            item("rf_sort") {
+                LibrarySortChip(
+                    currentSort = uiState.librarySortOrder,
+                    onSelectSort = onSetSortOrder,
+                )
+            }
             item("rf_online") {
                 TvFilterChip(
                     selected = uiState.remoteFilter == RemoteFilter.ONLINE,
@@ -900,6 +940,7 @@ private fun RemoteServerLibraryContent(
                                 historyMap = uiState.historyMap,
                                 remoteImageCache = remoteImageCache,
                                 onOpenItem = onClickItem,
+                                onRemoveItem = onRemoveContinueItem,
                             )
                         }
                     }
@@ -1155,6 +1196,7 @@ private fun LocalLibraryContent(
     onSelectTab: (LibraryTab) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onSetLocalFilter: (LocalFilter) -> Unit,
+    onSetSortOrder: (LibrarySortOrder) -> Unit,
     onOpenSeries: (String) -> Unit,
     onOpenSeason: (Int?) -> Unit,
     onCloseSeries: () -> Unit,
@@ -1219,11 +1261,13 @@ private fun LocalLibraryContent(
         TabAndFolderHeader(
             activeTab = uiState.activeTab,
             localFilter = uiState.localFilter,
+            librarySortOrder = uiState.librarySortOrder,
             folders = uiState.visibleFolders,
             selectedFolderPath = uiState.selectedFolderPath,
             totalEntries = uiState.allGroupedLocalEntries.size,
             onSelectTab = onSelectTab,
             onSetLocalFilter = onSetLocalFilter,
+            onSetSortOrder = onSetSortOrder,
             onSelectFolder = onSelectFolder,
         )
 
@@ -1692,6 +1736,7 @@ private fun RemoteContinueWatchingSection(
     historyMap: Map<String, PlaybackRecord>,
     remoteImageCache: RemoteImageCache,
     onOpenItem: (RemoteMediaItem) -> Unit,
+    onRemoveItem: (RemoteMediaItem) -> Unit,
 ) {
     val isTv = LocalIsTv.current
     Column(modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)) {
@@ -1715,6 +1760,7 @@ private fun RemoteContinueWatchingSection(
                             shape = RoundedCornerShape(12.dp),
                             focusedScale = if (isTv) 1.05f else 1.02f,
                             onClick = { onOpenItem(item) },
+                            onLongClick = { onRemoveItem(item) },
                         )
                         .background(ZakievColors.Surface),
                 ) {
@@ -1734,6 +1780,25 @@ private fun RemoteContinueWatchingSection(
                                 .fillMaxSize()
                                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
                         )
+                        if (!isTv) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x99000000))
+                                    .clickable(onClick = { onRemoveItem(item) }),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cd_remove),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                         val pillText = if (dur > 0L) {
                             stringResource(R.string.lib_remaining_time, TimeFormatter.formatDuration(remaining))
                         } else {
@@ -2453,11 +2518,13 @@ private fun LibraryTopBar(
 private fun TabAndFolderHeader(
     activeTab: LibraryTab,
     localFilter: LocalFilter,
+    librarySortOrder: LibrarySortOrder,
     folders: List<VideoFolder>,
     selectedFolderPath: String?,
     totalEntries: Int,
     onSelectTab: (LibraryTab) -> Unit,
     onSetLocalFilter: (LocalFilter) -> Unit,
+    onSetSortOrder: (LibrarySortOrder) -> Unit,
     onSelectFolder: (String?) -> Unit,
 ) {
     val isTv = LocalIsTv.current
@@ -2497,6 +2564,14 @@ private fun TabAndFolderHeader(
                 label = { Text(stringResource(R.string.filter_series)) },
             )
         }
+        if (activeTab == LibraryTab.VIDEOS) {
+            item(key = "tab_sort") {
+                LibrarySortChip(
+                    currentSort = librarySortOrder,
+                    onSelectSort = onSetSortOrder,
+                )
+            }
+        }
         item(key = "tab_folders") {
             TvFilterChip(
                 selected = activeTab == LibraryTab.FOLDERS,
@@ -2517,6 +2592,70 @@ private fun TabAndFolderHeader(
                 onClick = { onSelectFolder(folder.path) },
                 label = { Text("${folder.name} (${folder.videoCount})") },
             )
+        }
+    }
+}
+
+@Composable
+private fun LibrarySortChip(
+    currentSort: LibrarySortOrder,
+    onSelectSort: (LibrarySortOrder) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val sortLabelRes: (LibrarySortOrder) -> Int = { order ->
+        when (order) {
+            LibrarySortOrder.TITLE -> R.string.sort_title
+            LibrarySortOrder.RECENT -> R.string.sort_recent
+            LibrarySortOrder.RATING -> R.string.sort_rating
+            LibrarySortOrder.YEAR -> R.string.sort_year
+        }
+    }
+
+    Box {
+        TvFilterChip(
+            selected = currentSort != LibrarySortOrder.TITLE,
+            onClick = { expanded = true },
+            label = { Text(stringResource(sortLabelRes(currentSort))) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                    contentDescription = stringResource(R.string.cd_sort_library),
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = ZakievColors.SurfaceElevated,
+        ) {
+            LibrarySortOrder.entries.forEach { order ->
+                val isSelected = order == currentSort
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(sortLabelRes(order)),
+                            color = if (isSelected) ZakievColors.Accent else ZakievColors.TextPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 13.sp,
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = ZakievColors.Accent,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelectSort(order)
+                    },
+                )
+            }
         }
     }
 }
@@ -2797,6 +2936,8 @@ private fun VideoDetailsModalSheet(
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onRefreshTmdb: () -> Unit,
+    onMarkWatched: () -> Unit,
+    onResetProgress: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -2939,6 +3080,60 @@ private fun VideoDetailsModalSheet(
                 }
                 OutlinedButton(onClick = onRefreshTmdb) {
                     Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.cd_refresh_tmdb), tint = ZakievColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            val watchPos = record?.positionMs ?: 0L
+            val watchDur = record?.durationMs?.takeIf { it > 0L } ?: video.durationMs
+            val watchStatus = ResumePolicy.watchStatus(watchPos, watchDur)
+            val showMarkWatched = watchStatus != WatchStatus.COMPLETED
+            val showResetProgress = record != null && watchPos > 0L
+            if (showMarkWatched || showResetProgress) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showMarkWatched) {
+                        OutlinedButton(
+                            onClick = onMarkWatched,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF22C55E),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_mark_watched),
+                                color = ZakievColors.TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (showResetProgress) {
+                        OutlinedButton(
+                            onClick = onResetProgress,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                tint = ZakievColors.TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_reset_progress),
+                                color = ZakievColors.TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
 

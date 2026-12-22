@@ -1,33 +1,49 @@
 package fr.zakiev.player.player
 
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
@@ -43,27 +59,37 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.zakiev.player.R
-import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlayerUiState
+import fr.zakiev.player.model.SleepTimerOption
 import fr.zakiev.player.model.TrackOption
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.ui.theme.ZakievColors
 import fr.zakiev.player.ui.tv.LocalIsTv
+import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.TimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class PlayerSheetType {
@@ -72,19 +98,20 @@ enum class PlayerSheetType {
     SUBTITLES,
     SPEED,
     SCALE,
+    SLEEP_TIMER,
 }
 
 private val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+private val ActiveValueAccent = Color(0xFFFF4D63)
+private val DrawerSurfaceColor = Color(0xF214151B)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerBottomSheetHost(
     activeSheet: PlayerSheetType?,
     state: PlayerUiState,
-    currentMetadata: MediaMetadata?,
     onDismiss: () -> Unit,
     onOpenSheet: (PlayerSheetType) -> Unit,
-    onOpenMediaInfoPanel: () -> Unit,
     onSelectAudio: (Int) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
     onPickExternalSubtitle: () -> Unit,
@@ -94,10 +121,100 @@ fun PlayerBottomSheetHost(
     onSelectScaleMode: (VideoScaleMode) -> Unit,
     onToggleManualZoom: (Boolean) -> Unit,
     onResetManualZoom: () -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
+    onSelectSleepTimer: (SleepTimerOption) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
 ) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
+
+    // Preserve last rendered sheet during landscape exit slide animation
+    var renderedSheet by remember { mutableStateOf(activeSheet ?: PlayerSheetType.SETTINGS) }
+    LaunchedEffect(activeSheet) {
+        if (activeSheet != null) {
+            renderedSheet = activeSheet
+        }
+    }
+
+    if (isLandscape) {
+        BackHandler(enabled = activeSheet != null) {
+            if (activeSheet != null && activeSheet != PlayerSheetType.SETTINGS) {
+                onOpenSheet(PlayerSheetType.SETTINGS)
+            } else {
+                onDismiss()
+            }
+        }
+
+        val drawerWidthDp = minOf(322f, configuration.screenWidthDp * 0.44f).coerceAtLeast(268f).dp
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = activeSheet != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x52000000))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = activeSheet != null,
+                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .safeDrawingPadding()
+                    .padding(end = 10.dp, top = 8.dp, bottom = 8.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(drawerWidthDp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DrawerSurfaceColor)
+                        .border(1.dp, ZakievColors.Divider.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                        .pointerInput(Unit) {
+                            detectTapGestures { /* Consume taps inside drawer without stealing D-Pad focus */ }
+                        }
+                        .padding(bottom = 10.dp),
+                ) {
+                    PlayerSheetContentRouter(
+                        sheet = renderedSheet,
+                        state = state,
+                        onDismiss = onDismiss,
+                        onOpenSheet = onOpenSheet,
+                        onSelectAudio = onSelectAudio,
+                        onSelectSubtitle = onSelectSubtitle,
+                        onPickExternalSubtitle = onPickExternalSubtitle,
+                        onAdjustSubtitleDelay = onAdjustSubtitleDelay,
+                        onResetSubtitleDelay = onResetSubtitleDelay,
+                        onSelectSpeed = onSelectSpeed,
+                        onSelectScaleMode = onSelectScaleMode,
+                        onToggleManualZoom = onToggleManualZoom,
+                        onResetManualZoom = onResetManualZoom,
+                        onToggleAutoPlayNext = onToggleAutoPlayNext,
+                        onSelectSleepTimer = onSelectSleepTimer,
+                        onToggleAutoPip = onToggleAutoPip,
+                        onEnterPip = onEnterPip,
+                        onEnterBackgroundAudio = onEnterBackgroundAudio,
+                    )
+                }
+            }
+        }
+        return
+    }
+
     if (activeSheet == null) return
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -105,210 +222,279 @@ fun PlayerBottomSheetHost(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ZakievColors.Surface,
+        containerColor = Color(0xFF14151B),
         contentColor = ZakievColors.TextPrimary,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = null,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(top = 14.dp, bottom = 16.dp),
+                .padding(top = 4.dp, bottom = 14.dp),
         ) {
-            when (activeSheet) {
-                PlayerSheetType.SETTINGS -> SettingsMenuContent(
-                    state = state,
-                    currentMetadata = currentMetadata,
-                    onOpenSheet = onOpenSheet,
-                    onOpenInfo = {
-                        onDismiss()
-                        onOpenMediaInfoPanel()
-                    },
-                    onToggleManualZoom = onToggleManualZoom,
-                    onToggleAutoPip = onToggleAutoPip,
-                    onEnterPip = {
-                        onDismiss()
-                        onEnterPip()
-                    },
-                    onEnterBackgroundAudio = {
-                        onDismiss()
-                        onEnterBackgroundAudio()
-                    },
-                )
-
-                PlayerSheetType.AUDIO -> TrackListContent(
-                    title = stringResource(R.string.sheet_audio_tracks),
-                    emptyMessage = stringResource(R.string.sheet_no_extra_audio),
-                    tracks = state.audioTracks,
-                    onSelect = {
-                        onSelectAudio(it)
-                        onDismiss()
-                    },
-                )
-
-                PlayerSheetType.SUBTITLES -> SubtitlesSheetContent(
-                    tracks = state.subtitleTracks,
-                    subtitleDelayMs = state.subtitleDelayMs,
-                    onSelect = {
-                        onSelectSubtitle(it)
-                        onDismiss()
-                    },
-                    onPickExternal = {
-                        onDismiss()
-                        onPickExternalSubtitle()
-                    },
-                    onAdjustDelay = onAdjustSubtitleDelay,
-                    onResetDelay = onResetSubtitleDelay,
-                )
-
-                PlayerSheetType.SPEED -> SpeedSheetContent(
-                    currentSpeed = state.playbackSpeed,
-                    onSelect = {
-                        onSelectSpeed(it)
-                        onDismiss()
-                    },
-                )
-
-                PlayerSheetType.SCALE -> ScaleModeSheetContent(
-                    currentMode = state.scaleMode,
-                    manualZoomEnabled = state.manualZoomEnabled,
-                    manualZoomFactor = state.manualZoomFactor,
-                    onToggleManualZoom = onToggleManualZoom,
-                    onResetManualZoom = {
-                        onResetManualZoom()
-                        onDismiss()
-                    },
-                    onSelect = {
-                        onSelectScaleMode(it)
-                        onDismiss()
-                    },
-                )
-            }
+            PlayerSheetContentRouter(
+                sheet = activeSheet,
+                state = state,
+                onDismiss = onDismiss,
+                onOpenSheet = onOpenSheet,
+                onSelectAudio = onSelectAudio,
+                onSelectSubtitle = onSelectSubtitle,
+                onPickExternalSubtitle = onPickExternalSubtitle,
+                onAdjustSubtitleDelay = onAdjustSubtitleDelay,
+                onResetSubtitleDelay = onResetSubtitleDelay,
+                onSelectSpeed = onSelectSpeed,
+                onSelectScaleMode = onSelectScaleMode,
+                onToggleManualZoom = onToggleManualZoom,
+                onResetManualZoom = onResetManualZoom,
+                onToggleAutoPlayNext = onToggleAutoPlayNext,
+                onSelectSleepTimer = onSelectSleepTimer,
+                onToggleAutoPip = onToggleAutoPip,
+                onEnterPip = onEnterPip,
+                onEnterBackgroundAudio = onEnterBackgroundAudio,
+            )
         }
+    }
+}
+
+@Composable
+private fun PlayerSheetContentRouter(
+    sheet: PlayerSheetType,
+    state: PlayerUiState,
+    onDismiss: () -> Unit,
+    onOpenSheet: (PlayerSheetType) -> Unit,
+    onSelectAudio: (Int) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
+    onPickExternalSubtitle: () -> Unit,
+    onAdjustSubtitleDelay: (Long) -> Unit,
+    onResetSubtitleDelay: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectScaleMode: (VideoScaleMode) -> Unit,
+    onToggleManualZoom: (Boolean) -> Unit,
+    onResetManualZoom: () -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
+    onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onToggleAutoPip: (Boolean) -> Unit,
+    onEnterPip: () -> Unit,
+    onEnterBackgroundAudio: () -> Unit,
+) {
+    val goBackToSettings = { onOpenSheet(PlayerSheetType.SETTINGS) }
+
+    when (sheet) {
+        PlayerSheetType.SETTINGS -> SettingsMenuContent(
+            state = state,
+            onOpenSheet = onOpenSheet,
+            onToggleAutoPlayNext = onToggleAutoPlayNext,
+            onToggleAutoPip = onToggleAutoPip,
+            onEnterPip = {
+                onDismiss()
+                onEnterPip()
+            },
+            onEnterBackgroundAudio = {
+                onDismiss()
+                onEnterBackgroundAudio()
+            },
+            onClose = onDismiss,
+        )
+
+        PlayerSheetType.AUDIO -> TrackListContent(
+            title = stringResource(R.string.sheet_audio_tracks),
+            emptyMessage = stringResource(R.string.sheet_no_extra_audio),
+            tracks = state.audioTracks,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onSelect = {
+                onSelectAudio(it)
+                onDismiss()
+            },
+        )
+
+        PlayerSheetType.SUBTITLES -> SubtitlesSheetContent(
+            tracks = state.subtitleTracks,
+            subtitleDelayMs = state.subtitleDelayMs,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onSelect = {
+                onSelectSubtitle(it)
+                onDismiss()
+            },
+            onPickExternal = {
+                onDismiss()
+                onPickExternalSubtitle()
+            },
+            onAdjustDelay = onAdjustSubtitleDelay,
+            onResetDelay = onResetSubtitleDelay,
+        )
+
+        PlayerSheetType.SPEED -> SpeedSheetContent(
+            currentSpeed = state.playbackSpeed,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onSelect = {
+                onSelectSpeed(it)
+                onDismiss()
+            },
+        )
+
+        PlayerSheetType.SCALE -> ScaleModeSheetContent(
+            currentMode = state.scaleMode,
+            manualZoomEnabled = state.manualZoomEnabled,
+            manualZoomFactor = state.manualZoomFactor,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onToggleManualZoom = onToggleManualZoom,
+            onResetManualZoom = {
+                onResetManualZoom()
+                onDismiss()
+            },
+            onSelect = {
+                onSelectScaleMode(it)
+                onDismiss()
+            },
+        )
+
+        PlayerSheetType.SLEEP_TIMER -> SleepTimerSheetContent(
+            currentOption = state.sleepTimerOption,
+            remainingMs = state.sleepTimerRemainingMs,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onSelect = {
+                onSelectSleepTimer(it)
+                onDismiss()
+            },
+        )
     }
 }
 
 @Composable
 private fun SettingsMenuContent(
     state: PlayerUiState,
-    currentMetadata: MediaMetadata?,
     onOpenSheet: (PlayerSheetType) -> Unit,
-    onOpenInfo: () -> Unit,
-    onToggleManualZoom: (Boolean) -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
+    onClose: () -> Unit,
 ) {
     val isTv = LocalIsTv.current
-    val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name ?: stringResource(R.string.sheet_default)
-    val activeSubName = state.subtitleTracks.firstOrNull { it.isSelected }?.name ?: stringResource(R.string.track_disabled)
-    val infoValue = currentMetadata?.let { meta ->
-        listOfNotNull(meta.formattedRating?.let { "★ $it" }, meta.year).joinToString(" • ").ifBlank { stringResource(R.string.sheet_view_details) }
-    } ?: stringResource(R.string.action_search)
+    val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name
+        ?: stringResource(R.string.sheet_default)
+
+    val subActive = state.activeSubtitleTrackId != -1
+    val rawSubName = state.subtitleTracks.firstOrNull { it.isSelected }?.name
+        ?: stringResource(R.string.track_disabled)
+    val subValue = if (state.subtitleDelayMs != 0L) {
+        val sign = if (state.subtitleDelayMs > 0L) "+" else ""
+        "$rawSubName ($sign${state.subtitleDelayMs}ms)"
+    } else {
+        rawSubName
+    }
+
+    val isCustomSpeed = abs(state.playbackSpeed - 1.0f) >= 0.01f
+    val isCustomScale = state.manualZoomFactor > 1.01f || state.scaleMode != VideoScaleMode.FIT
     val formatValue = if (state.manualZoomFactor > 1.01f) {
         stringResource(R.string.sheet_manual_zoom_percent, (state.manualZoomFactor * 100f).roundToInt())
     } else {
         stringResource(state.scaleMode.labelRes)
     }
 
-    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        SheetHeader(title = stringResource(R.string.settings_title))
-        SettingsMenuRow(
-            icon = Icons.Rounded.Info,
-            label = stringResource(R.string.sheet_tmdb_info),
-            value = infoValue,
-            onClick = onOpenInfo,
-        )
-        SettingsMenuRow(
+    val sleepValue = formatSleepTimerCompactValue(state.sleepTimerOption, state.sleepTimerRemainingMs)
+
+    SheetHeader(
+        title = stringResource(R.string.settings_title),
+        onBack = null,
+        onClose = onClose,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+    ) {
+        CompactSettingsRow(
             icon = Icons.Rounded.Audiotrack,
             label = stringResource(R.string.sheet_audio_track),
             value = activeAudioName,
+            highlightValue = false,
             onClick = { onOpenSheet(PlayerSheetType.AUDIO) },
         )
-        SettingsMenuRow(
+        CompactSettingsRow(
             icon = Icons.Rounded.ClosedCaption,
             label = stringResource(R.string.player_subtitles),
-            value = activeSubName,
+            value = subValue,
+            highlightValue = subActive || state.subtitleDelayMs != 0L,
             onClick = { onOpenSheet(PlayerSheetType.SUBTITLES) },
         )
-        SettingsMenuRow(
+        CompactSettingsRow(
             icon = Icons.Rounded.Speed,
             label = stringResource(R.string.sheet_playback_speed),
             value = formatSpeedLabel(state.playbackSpeed),
+            highlightValue = isCustomSpeed,
             onClick = { onOpenSheet(PlayerSheetType.SPEED) },
         )
-        SettingsMenuRow(
+        CompactSettingsRow(
             icon = Icons.Rounded.AspectRatio,
-            label = stringResource(R.string.player_scale_mode),
+            label = stringResource(R.string.sheet_format_and_zoom),
             value = formatValue,
+            highlightValue = isCustomScale,
             onClick = { onOpenSheet(PlayerSheetType.SCALE) },
         )
+        CompactSettingsRow(
+            icon = Icons.Rounded.Bedtime,
+            label = stringResource(R.string.sheet_sleep_timer),
+            value = sleepValue,
+            highlightValue = state.sleepTimerOption.isActive,
+            onClick = { onOpenSheet(PlayerSheetType.SLEEP_TIMER) },
+        )
+        CompactSwitchRow(
+            icon = Icons.Rounded.SkipNext,
+            label = stringResource(R.string.sheet_auto_next_episode),
+            checked = state.autoPlayNextEpisode,
+            onCheckedChange = onToggleAutoPlayNext,
+        )
+
         if (!isTv) {
-            ManualZoomToggleRow(
-                enabled = state.manualZoomEnabled,
-                onToggle = onToggleManualZoom,
-            )
-            HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
-            SettingsMenuRow(
-                icon = Icons.Rounded.PictureInPictureAlt,
-                label = stringResource(R.string.sheet_pip_mode),
-                value = stringResource(R.string.sheet_floating_window),
-                onClick = onEnterPip,
-            )
-            SettingsMenuRow(
-                icon = Icons.Rounded.Headphones,
-                label = stringResource(R.string.sheet_bg_audio),
-                value = stringResource(R.string.sheet_bg_audio_sub),
-                onClick = onEnterBackgroundAudio,
+            HorizontalDivider(
+                color = ZakievColors.Divider.copy(alpha = 0.75f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tvClickable(
-                        shape = RoundedCornerShape(10.dp),
-                        focusedScale = 1.0f,
-                        onClick = { onToggleAutoPip(!state.autoPipEnabled) },
-                    )
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = null,
-                    tint = ZakievColors.TextSecondary,
-                    modifier = Modifier.size(22.dp),
+                QuickActionTile(
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    label = stringResource(R.string.sheet_pip_short),
+                    onClick = onEnterPip,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.sheet_auto_pip_title),
-                        color = ZakievColors.TextPrimary,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = stringResource(if (state.autoPipEnabled) R.string.sheet_auto_pip_on else R.string.sheet_auto_pip_off),
-                        color = ZakievColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(
-                    checked = state.autoPipEnabled,
-                    onCheckedChange = onToggleAutoPip,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ZakievColors.Accent,
-                    ),
+                QuickActionTile(
+                    icon = Icons.Rounded.Headphones,
+                    label = stringResource(R.string.sheet_bg_audio_short),
+                    onClick = onEnterBackgroundAudio,
+                    modifier = Modifier.weight(1f),
                 )
             }
+            Spacer(Modifier.height(2.dp))
+            CompactSwitchRow(
+                icon = Icons.Rounded.PictureInPictureAlt,
+                label = stringResource(R.string.sheet_auto_pip_compact),
+                checked = state.autoPipEnabled,
+                onCheckedChange = onToggleAutoPip,
+            )
         }
     }
 }
 
 @Composable
-private fun SettingsMenuRow(
+private fun CompactSettingsRow(
     icon: ImageVector,
     label: String,
     value: String,
+    highlightValue: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
@@ -319,27 +505,123 @@ private fun SettingsMenuRow(
                 focusedScale = 1.0f,
                 onClick = onClick,
             )
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = ZakievColors.TextSecondary,
-            modifier = Modifier.size(22.dp),
+            tint = if (highlightValue) ActiveValueAccent else ZakievColors.TextSecondary,
+            modifier = Modifier.size(19.dp),
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(11.dp))
         Text(
             text = label,
             color = ZakievColors.TextPrimary,
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = value,
-            color = ZakievColors.TextSecondary,
-            style = MaterialTheme.typography.bodySmall,
+            color = if (highlightValue) ActiveValueAccent else ZakievColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (highlightValue) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(2.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = ZakievColors.TextMuted,
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+@Composable
+private fun CompactSwitchRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.0f,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked) ActiveValueAccent else ZakievColors.TextSecondary,
+            modifier = Modifier.size(19.dp),
+        )
+        Spacer(Modifier.width(11.dp))
+        Text(
+            text = label,
+            color = ZakievColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.82f),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = ZakievColors.Accent,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .tvClickable(
+                shape = RoundedCornerShape(10.dp),
+                focusedScale = 1.02f,
+                onClick = onClick,
+            )
+            .background(ZakievColors.SurfaceElevated)
+            .border(1.dp, ZakievColors.Divider.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ZakievColors.TextPrimary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = ZakievColors.TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -351,20 +633,27 @@ private fun TrackListContent(
     title: String,
     emptyMessage: String,
     tracks: List<TrackOption>,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    SheetHeader(title = title)
-    if (tracks.isEmpty()) {
-        Text(
-            text = emptyMessage,
-            color = ZakievColors.TextSecondary,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-        )
-    } else {
-        val externalBadge = stringResource(R.string.badge_external)
-        LazyColumn(modifier = Modifier.fillMaxWidth()) {
-            items(tracks, key = { it.id }) { track ->
+    SheetHeader(title = title, onBack = onBack, onClose = onClose)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+    ) {
+        if (tracks.isEmpty()) {
+            Text(
+                text = emptyMessage,
+                color = ZakievColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        } else {
+            val externalBadge = stringResource(R.string.badge_external)
+            tracks.forEach { track ->
                 SelectableOptionRow(
                     label = track.name,
                     badge = if (track.isExternal) externalBadge else null,
@@ -380,20 +669,27 @@ private fun TrackListContent(
 private fun SubtitlesSheetContent(
     tracks: List<TrackOption>,
     subtitleDelayMs: Long,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onSelect: (Int) -> Unit,
     onPickExternal: () -> Unit,
     onAdjustDelay: (Long) -> Unit,
     onResetDelay: () -> Unit,
 ) {
-    SheetHeader(title = stringResource(R.string.player_subtitles))
+    SheetHeader(
+        title = stringResource(R.string.player_subtitles),
+        onBack = onBack,
+        onClose = onClose,
+    )
     val externalBadge = stringResource(R.string.badge_external)
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height((tracks.size.coerceIn(1, 5) * 48).dp),
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
     ) {
-        items(tracks, key = { it.id }) { track ->
+        tracks.forEach { track ->
             SelectableOptionRow(
                 label = track.name,
                 badge = if (track.isExternal) externalBadge else null,
@@ -401,64 +697,75 @@ private fun SubtitlesSheetContent(
                 onClick = { onSelect(track.id) },
             )
         }
-    }
 
-    Spacer(Modifier.height(10.dp))
-    Button(
-        onClick = onPickExternal,
-        colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.FolderOpen,
-            contentDescription = null,
-            tint = ZakievColors.Accent,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.sheet_load_sub_file), color = ZakievColors.TextPrimary)
-    }
-
-    Spacer(Modifier.height(12.dp))
-    HorizontalDivider(color = ZakievColors.Divider)
-    Spacer(Modifier.height(10.dp))
-
-    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.sheet_sub_sync),
-                color = ZakievColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            val delayText = when {
-                subtitleDelayMs == 0L -> "0 ms"
-                subtitleDelayMs > 0L -> "+$subtitleDelayMs ms"
-                else -> "$subtitleDelayMs ms"
-            }
-            Text(
-                text = delayText,
-                color = if (subtitleDelayMs == 0L) ZakievColors.TextPrimary else ZakievColors.Accent,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-            )
-        }
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Button(
+            onClick = onPickExternal,
+            colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
         ) {
-            DelayChip("-500ms", Modifier.weight(1f)) { onAdjustDelay(-500L) }
-            DelayChip("-100ms", Modifier.weight(1f)) { onAdjustDelay(-100L) }
-            DelayChip("0", Modifier.weight(0.8f), onClick = onResetDelay)
-            DelayChip("+100ms", Modifier.weight(1f)) { onAdjustDelay(100L) }
-            DelayChip("+500ms", Modifier.weight(1f)) { onAdjustDelay(500L) }
+            Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = ZakievColors.Accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = stringResource(R.string.sheet_load_sub_file),
+                color = ZakievColors.TextPrimary,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(
+            color = ZakievColors.Divider.copy(alpha = 0.75f),
+            modifier = Modifier.padding(horizontal = 14.dp),
+        )
+        Spacer(Modifier.height(9.dp))
+
+        Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.sheet_sub_sync),
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 12.sp,
+                )
+                val delayText = when {
+                    subtitleDelayMs == 0L -> "0 ms"
+                    subtitleDelayMs > 0L -> "+$subtitleDelayMs ms"
+                    else -> "$subtitleDelayMs ms"
+                }
+                Text(
+                    text = delayText,
+                    color = if (subtitleDelayMs == 0L) ZakievColors.TextPrimary else ActiveValueAccent,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
+                )
+            }
+            Spacer(Modifier.height(7.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                DelayChip("-500", Modifier.weight(1f)) { onAdjustDelay(-500L) }
+                DelayChip("-100", Modifier.weight(1f)) { onAdjustDelay(-100L) }
+                DelayChip("0", Modifier.weight(0.75f), onClick = onResetDelay)
+                DelayChip("+100", Modifier.weight(1f)) { onAdjustDelay(100L) }
+                DelayChip("+500", Modifier.weight(1f)) { onAdjustDelay(500L) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -473,15 +780,15 @@ private fun DelayChip(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .height(34.dp)
+            .height(32.dp)
             .tvFocusHighlight(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(9.dp),
                 borderWidth = 2.dp,
                 focusedScale = 1.05f,
                 interactionSource = interactionSource,
             ),
-        contentPadding = PaddingValues(horizontal = 4.dp),
-        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 3.dp),
+        shape = RoundedCornerShape(9.dp),
     ) {
         Text(label, color = ZakievColors.TextPrimary, fontSize = 11.sp, maxLines = 1)
     }
@@ -490,18 +797,63 @@ private fun DelayChip(
 @Composable
 private fun SpeedSheetContent(
     currentSpeed: Float,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onSelect: (Float) -> Unit,
 ) {
-    SheetHeader(title = stringResource(R.string.sheet_playback_speed))
-    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        SPEED_OPTIONS.forEach { speed ->
-            val isSelected = kotlin.math.abs(currentSpeed - speed) < 0.01f
-            SelectableOptionRow(
-                label = formatSpeedLabel(speed),
-                badge = null,
-                selected = isSelected,
-                onClick = { onSelect(speed) },
-            )
+    SheetHeader(
+        title = stringResource(R.string.sheet_playback_speed),
+        onBack = onBack,
+        onClose = onClose,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SPEED_OPTIONS.chunked(4).forEach { rowSpeeds ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowSpeeds.forEach { speed ->
+                    val isSelected = abs(currentSpeed - speed) < 0.01f
+                    val pillText = if (abs(speed - 1.0f) < 0.01f) {
+                        "1x"
+                    } else {
+                        val t = String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+                        "${t}x"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvClickable(
+                                shape = RoundedCornerShape(10.dp),
+                                focusedScale = 1.04f,
+                                onClick = { onSelect(speed) },
+                            )
+                            .background(
+                                if (isSelected) ZakievColors.Accent else ZakievColors.SurfaceElevated
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) ZakievColors.Accent else ZakievColors.Divider,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = pillText,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -519,31 +871,35 @@ private fun ManualZoomToggleRow(
                 focusedScale = 1.0f,
                 onClick = { onToggle(!enabled) },
             )
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = Icons.Rounded.ZoomIn,
             contentDescription = null,
-            tint = if (enabled) ZakievColors.Accent else ZakievColors.TextSecondary,
-            modifier = Modifier.size(22.dp),
+            tint = if (enabled) ActiveValueAccent else ZakievColors.TextSecondary,
+            modifier = Modifier.size(19.dp),
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(R.string.sheet_manual_zoom_pinch),
                 color = ZakievColors.TextPrimary,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
             )
             Text(
                 text = stringResource(if (enabled) R.string.sheet_manual_zoom_on else R.string.sheet_manual_zoom_off),
                 color = ZakievColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
             )
         }
+        Spacer(Modifier.width(6.dp))
         Switch(
             checked = enabled,
             onCheckedChange = onToggle,
+            modifier = Modifier.scale(0.82f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = ZakievColors.Accent,
@@ -557,14 +913,25 @@ private fun ScaleModeSheetContent(
     currentMode: VideoScaleMode,
     manualZoomEnabled: Boolean,
     manualZoomFactor: Float,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onToggleManualZoom: (Boolean) -> Unit,
     onResetManualZoom: () -> Unit,
     onSelect: (VideoScaleMode) -> Unit,
 ) {
     val isTv = LocalIsTv.current
     val isManualZoomActive = manualZoomFactor > 1.01f
-    SheetHeader(title = stringResource(R.string.player_scale_mode))
-    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+    SheetHeader(
+        title = stringResource(R.string.sheet_format_and_zoom),
+        onBack = onBack,
+        onClose = onClose,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+    ) {
         if (!isTv) {
             ManualZoomToggleRow(
                 enabled = manualZoomEnabled,
@@ -575,25 +942,30 @@ private fun ScaleModeSheetContent(
                 Button(
                     onClick = onResetManualZoom,
                     colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 14.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Replay,
                         contentDescription = null,
                         tint = ZakievColors.Accent,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         text = stringResource(R.string.sheet_reset_zoom, (manualZoomFactor * 100f).roundToInt()),
                         color = ZakievColors.TextPrimary,
+                        fontSize = 12.5.sp,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
             }
-            HorizontalDivider(color = ZakievColors.Divider, modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(
+                color = ZakievColors.Divider.copy(alpha = 0.75f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
         }
         VideoScaleMode.entries.forEach { mode ->
             SelectableOptionRow(
@@ -608,13 +980,101 @@ private fun ScaleModeSheetContent(
 }
 
 @Composable
-private fun SheetHeader(title: String) {
-    Text(
-        text = title,
-        color = ZakievColors.TextPrimary,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+private fun SleepTimerSheetContent(
+    currentOption: SleepTimerOption,
+    remainingMs: Long?,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
+    onSelect: (SleepTimerOption) -> Unit,
+) {
+    SheetHeader(
+        title = stringResource(R.string.sheet_sleep_timer),
+        onBack = onBack,
+        onClose = onClose,
     )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+    ) {
+        SleepTimerOption.entries.forEach { option ->
+            val selected = currentOption == option
+            val label = when (option) {
+                SleepTimerOption.OFF -> stringResource(R.string.sheet_sleep_off)
+                SleepTimerOption.END_OF_VIDEO -> stringResource(R.string.sheet_sleep_end_of_video)
+                else -> stringResource(R.string.sheet_sleep_minutes, option.minutes ?: 0)
+            }
+            val badge = if (selected && remainingMs != null && remainingMs > 0L) {
+                TimeFormatter.formatDuration(remainingMs)
+            } else {
+                null
+            }
+            SelectableOptionRow(
+                label = label,
+                badge = badge,
+                selected = selected,
+                onClick = { onSelect(option) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetHeader(
+    title: String,
+    onBack: (() -> Unit)?,
+    onClose: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (onBack != null) 4.dp else 14.dp,
+                    end = 6.dp,
+                    top = 6.dp,
+                    bottom = 4.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                TvIconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = ZakievColors.TextPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
+            }
+            Text(
+                text = title,
+                color = ZakievColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TvIconButton(
+                onClick = onClose,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = ZakievColors.TextSecondary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        HorizontalDivider(color = ZakievColors.Divider.copy(alpha = 0.65f))
+    }
 }
 
 @Composable
@@ -633,15 +1093,15 @@ private fun SelectableOptionRow(
                 focusedScale = 1.0f,
                 onClick = onClick,
             )
-            .padding(horizontal = 20.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                color = if (selected) ZakievColors.Accent else ZakievColors.TextPrimary,
+                color = if (selected) ActiveValueAccent else ZakievColors.TextPrimary,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -649,7 +1109,7 @@ private fun SelectableOptionRow(
                 Text(
                     text = subtitle,
                     color = ZakievColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -659,8 +1119,9 @@ private fun SelectableOptionRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = badge,
-                color = ZakievColors.TextSecondary,
+                color = if (selected) ActiveValueAccent else ZakievColors.TextSecondary,
                 fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(ZakievColors.SurfaceElevated)
@@ -668,14 +1129,25 @@ private fun SelectableOptionRow(
             )
         }
         if (selected) {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = ZakievColors.Accent,
-                modifier = Modifier.size(20.dp),
+                tint = ActiveValueAccent,
+                modifier = Modifier.size(18.dp),
             )
         }
+    }
+}
+
+@Composable
+fun formatSleepTimerCompactValue(option: SleepTimerOption, remainingMs: Long?): String = when (option) {
+    SleepTimerOption.OFF -> stringResource(R.string.sheet_sleep_off)
+    SleepTimerOption.END_OF_VIDEO -> stringResource(R.string.sheet_sleep_end_short)
+    else -> if (remainingMs != null && remainingMs > 0L) {
+        TimeFormatter.formatDuration(remainingMs)
+    } else {
+        stringResource(R.string.sheet_sleep_minutes, option.minutes ?: 0)
     }
 }
 
@@ -685,7 +1157,7 @@ fun formatSpeedLabel(speed: Float): String {
 }
 
 fun formatSpeedLabel(speed: Float, normalLabel: String): String {
-    if (kotlin.math.abs(speed - 1.0f) < 0.01f) return normalLabel
+    if (abs(speed - 1.0f) < 0.01f) return normalLabel
     val text = String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
     return "${text}x"
 }

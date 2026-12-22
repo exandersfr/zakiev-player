@@ -140,6 +140,21 @@
     <string name="sheet_manual_zoom_off">OFF: faça pinça para preencher as 4 bordas</string>
     <string name="sheet_reset_zoom">Redefinir zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normal (1x)</string>
+    <string name="sheet_format_and_zoom">Formato e zoom</string>
+    <string name="sheet_sleep_timer">Temporizador</string>
+    <string name="sheet_sleep_off">Desativado</string>
+    <string name="sheet_sleep_minutes">%1$d min</string>
+    <string name="sheet_sleep_end_of_video">Fim do vídeo</string>
+    <string name="sheet_sleep_end_short">Fim</string>
+    <string name="sheet_auto_next_episode">Próximo episódio auto</string>
+    <string name="sheet_pip_short">PiP</string>
+    <string name="sheet_bg_audio_short">Segundo plano</string>
+    <string name="sheet_auto_pip_compact">PiP auto</string>
+    <string name="player_skip_intro">Pular intro</string>
+    <string name="player_next_episode_btn">Próximo episódio</string>
+    <string name="banner_sleep_timer_off">Temporizador desativado</string>
+    <string name="banner_sleep_timer_minutes">Temporizador: %1$d min</string>
+    <string name="banner_sleep_timer_end">Pausará no fim do vídeo</string>
 
     <!-- Player side panels -->
     <string name="panel_tmdb_info">Info TMDB</string>

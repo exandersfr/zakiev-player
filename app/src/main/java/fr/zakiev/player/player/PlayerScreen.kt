@@ -31,7 +31,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Forward10
@@ -87,6 +89,7 @@ import fr.zakiev.player.engine.PlaybackProgress
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.PlayerUiState
+import fr.zakiev.player.model.SleepTimerOption
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.ui.components.SmartMediaImage
 import fr.zakiev.player.ui.theme.ZakievColors
@@ -162,6 +165,9 @@ fun PlayerScreen(
     onManualPinchUpdate: (Float) -> Unit,
     onManualPinchEnd: (Float) -> Unit,
     onResetManualZoom: () -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
+    onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onSkipIntro: () -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
@@ -252,15 +258,15 @@ fun PlayerScreen(
         }
     }
 
-    // Up-next 5s autoplay countdown when episode ends
-    LaunchedEffect(state.isEnded, state.hasNextInPlaylist, upNextCancelled, isInPipMode) {
-        if (state.isEnded && state.hasNextInPlaylist && !upNextCancelled && !isInPipMode) {
+    // Up-next 5s autoplay countdown when series episode ends (respects toggle & sleep timer)
+    LaunchedEffect(state.isEnded, state.canAutoPlayNext, upNextCancelled, isInPipMode) {
+        if (state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isInPipMode) {
             upNextSecondsLeft = 5
             while (upNextSecondsLeft > 0) {
                 delay(1000L)
                 upNextSecondsLeft -= 1
             }
-            if (!upNextCancelled && latestState.isEnded && latestState.hasNextInPlaylist) {
+            if (!upNextCancelled && latestState.isEnded && latestState.canAutoPlayNext) {
                 onNextEpisode()
             }
         }
@@ -679,6 +685,7 @@ fun PlayerScreen(
                     pokeAutoHide()
                 },
                 onOpenSettings = { activeSheet = PlayerSheetType.SETTINGS },
+                onOpenSleepTimer = { activeSheet = PlayerSheetType.SLEEP_TIMER },
                 onOpenSpeed = { activeSheet = PlayerSheetType.SPEED },
                 onOpenScale = { activeSheet = PlayerSheetType.SCALE },
                 onToggleOrientation = {
@@ -762,9 +769,25 @@ fun PlayerScreen(
             }
         }
 
-        // 11. Up-Next countdown card at episode end
+        // 10b. Smart Chapter Overlay ("Skip intro" + discreet "Next episode" button before end)
+        PlayerSmartMarkersOverlay(
+            state = state,
+            progressFlow = progressFlow,
+            controlsVisible = controlsVisible,
+            isInPipMode = isInPipMode,
+            hasModalOpen = activeSheet != null || sidePanel != PlayerSidePanelType.NONE,
+            upNextCancelled = upNextCancelled,
+            onSkipIntro = onSkipIntro,
+            onNextEpisode = onNextEpisode,
+            onDismissUpNext = { upNextCancelled = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .safeDrawingPadding(),
+        )
+
+        // 11. Up-Next countdown card at episode end (series only + auto-play enabled)
         AnimatedVisibility(
-            visible = state.isEnded && state.hasNextInPlaylist && !upNextCancelled && !isInPipMode && sidePanel == PlayerSidePanelType.NONE,
+            visible = state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isInPipMode && sidePanel == PlayerSidePanelType.NONE,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -906,20 +929,15 @@ fun PlayerScreen(
             }
         }
 
-        // 14. Settings / Tracks / Subtitles / Speed / Format Bottom Sheets
+        // 14. Settings / Tracks / Subtitles / Speed / Format / Sleep Timer (Compact Drawer in landscape, Sheet in portrait)
         PlayerBottomSheetHost(
             activeSheet = activeSheet,
             state = state,
-            currentMetadata = currentMetadata,
             onDismiss = {
                 activeSheet = null
                 pokeAutoHide()
             },
             onOpenSheet = { activeSheet = it },
-            onOpenMediaInfoPanel = {
-                controlsVisible = false
-                sidePanel = PlayerSidePanelType.INFO
-            },
             onSelectAudio = onSelectAudioTrack,
             onSelectSubtitle = onSelectSubtitleTrack,
             onPickExternalSubtitle = onPickExternalSubtitle,
@@ -929,6 +947,8 @@ fun PlayerScreen(
             onSelectScaleMode = onSelectScaleMode,
             onToggleManualZoom = onToggleManualZoom,
             onResetManualZoom = onResetManualZoom,
+            onToggleAutoPlayNext = onToggleAutoPlayNext,
+            onSelectSleepTimer = onSelectSleepTimer,
             onToggleAutoPip = onToggleAutoPip,
             onEnterPip = onEnterPip,
             onEnterBackgroundAudio = onEnterBackgroundAudio,
@@ -960,6 +980,7 @@ private fun PlayerControlsOverlay(
     onScrubEnd: (Long) -> Unit,
     onToggleSubtitlesQuick: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
     onOpenSpeed: () -> Unit,
     onOpenScale: () -> Unit,
     onToggleOrientation: () -> Unit,
@@ -1013,6 +1034,37 @@ private fun PlayerControlsOverlay(
                     )
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             )
+
+            // Active Sleep Timer compact pill in top bar
+            if (state.sleepTimerOption.isActive) {
+                Row(
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .tvClickable(
+                            shape = RoundedCornerShape(14.dp),
+                            focusedScale = 1.05f,
+                            onClick = onOpenSleepTimer,
+                        )
+                        .background(Color(0xCC1B141A))
+                        .border(1.dp, Color(0x99FF4D63), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = stringResource(R.string.sheet_sleep_timer),
+                        tint = Color(0xFFFF4D63),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = formatSleepTimerCompactValue(state.sleepTimerOption, state.sleepTimerRemainingMs),
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
 
             // Crisp plein écran outline CC icon with active red underline
             val subActive = state.activeSubtitleTrackId != -1
@@ -1545,6 +1597,143 @@ private fun ScrubPreviewCard(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+    }
+}
+
+/**
+ * Isolated progress observer for smart chapter pills ("Skip intro" and discreet "Next episode"
+ * during outro chapter or last ~30s) so TimeChanged ticks never recompose PlayerScreen.
+ */
+@Composable
+private fun PlayerSmartMarkersOverlay(
+    state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
+    controlsVisible: Boolean,
+    isInPipMode: Boolean,
+    hasModalOpen: Boolean,
+    upNextCancelled: Boolean,
+    onSkipIntro: () -> Unit,
+    onNextEpisode: () -> Unit,
+    onDismissUpNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val intro = state.playbackMarkers.introWindow
+    val promptStart = state.nextEpisodePromptStartMs
+    if ((intro == null && promptStart == null) || isInPipMode || hasModalOpen || state.errorMessage != null || state.isEnded) {
+        return
+    }
+
+    var introDismissed by remember(state.mediaKey) { mutableStateOf(false) }
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val positionMs = progress.positionMs
+
+    val showSkipIntro = intro != null &&
+        !introDismissed &&
+        positionMs in intro.startMs until intro.endMs
+
+    val showNextEpisodePrompt = !showSkipIntro &&
+        state.isSeriesPlaylist &&
+        state.hasNextInPlaylist &&
+        !upNextCancelled &&
+        promptStart != null &&
+        positionMs >= promptStart
+
+    val bottomPadding = if (controlsVisible) 114.dp else 26.dp
+
+    Box(modifier = modifier.padding(end = 18.dp, bottom = bottomPadding)) {
+        AnimatedVisibility(
+            visible = showSkipIntro,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Surface(
+                color = Color(0xE014151B),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(12.dp))
+                    .tvClickable(
+                        shape = RoundedCornerShape(12.dp),
+                        focusedScale = 1.05f,
+                        onClick = {
+                            introDismissed = true
+                            onSkipIntro()
+                        },
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = stringResource(R.string.player_skip_intro),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showNextEpisodePrompt,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Surface(
+                color = Color(0xE614151B),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.border(1.dp, Color(0xCCFF3B1D), RoundedCornerShape(12.dp)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .tvClickable(
+                                shape = RoundedCornerShape(8.dp),
+                                focusedScale = 1.04f,
+                                onClick = onNextEpisode,
+                            )
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = null,
+                            tint = Color(0xFFFF4D63),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.player_next_episode_btn),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    TvIconButton(
+                        onClick = onDismissUpNext,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_cancel),
+                            tint = ZakievColors.TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

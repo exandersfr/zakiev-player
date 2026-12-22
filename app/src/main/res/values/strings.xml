@@ -140,6 +140,21 @@
     <string name="sheet_manual_zoom_off">OFF: pinch to auto-fill all 4 edges</string>
     <string name="sheet_reset_zoom">Reset zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normal (1x)</string>
+    <string name="sheet_format_and_zoom">Format &amp; Zoom</string>
+    <string name="sheet_sleep_timer">Sleep timer</string>
+    <string name="sheet_sleep_off">Off</string>
+    <string name="sheet_sleep_minutes">%1$d min</string>
+    <string name="sheet_sleep_end_of_video">End of video</string>
+    <string name="sheet_sleep_end_short">End</string>
+    <string name="sheet_auto_next_episode">Auto-play next episode</string>
+    <string name="sheet_pip_short">PiP</string>
+    <string name="sheet_bg_audio_short">Background</string>
+    <string name="sheet_auto_pip_compact">Auto PiP</string>
+    <string name="player_skip_intro">Skip intro</string>
+    <string name="player_next_episode_btn">Next episode</string>
+    <string name="banner_sleep_timer_off">Sleep timer off</string>
+    <string name="banner_sleep_timer_minutes">Sleep timer: %1$d min</string>
+    <string name="banner_sleep_timer_end">Will pause at end of video</string>
 
     <!-- Player side panels -->
     <string name="panel_tmdb_info">TMDB info</string>

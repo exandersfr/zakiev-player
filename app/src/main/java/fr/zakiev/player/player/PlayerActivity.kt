@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.zakiev.player.R
 import fr.zakiev.player.ZakievApp
 import fr.zakiev.player.model.PlayerUiState
+import fr.zakiev.player.model.SleepTimerOption
 import fr.zakiev.player.ui.theme.ZakievTheme
 import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvDeviceDetector
@@ -233,6 +234,17 @@ class PlayerActivity : ComponentActivity() {
                     onManualPinchUpdate = { controller.updateManualPinchZoom(it) },
                     onManualPinchEnd = { controller.endManualPinchZoom(it) },
                     onResetManualZoom = { controller.resetManualZoom() },
+                    onToggleAutoPlayNext = { controller.setAutoPlayNextEpisode(it) },
+                    onSelectSleepTimer = { option ->
+                        controller.setSleepTimer(option)
+                        val msg = when (option) {
+                            SleepTimerOption.OFF -> getString(R.string.banner_sleep_timer_off)
+                            SleepTimerOption.END_OF_VIDEO -> getString(R.string.banner_sleep_timer_end)
+                            else -> getString(R.string.banner_sleep_timer_minutes, option.minutes ?: 0)
+                        }
+                        controller.showBanner(msg)
+                    },
+                    onSkipIntro = { controller.skipIntro() },
                     onToggleAutoPip = { enabled ->
                         controller.setAutoPipEnabled(enabled)
                         updatePipParamsIfSupported(controller.state.value.copy(autoPipEnabled = enabled))

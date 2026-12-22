@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,9 +12,54 @@ pub enum Lang {
 }
 
 static SYSTEM_LANG: OnceLock<Lang> = OnceLock::new();
+/// 0 = Auto (system), 1 = Fr, 2 = En, 3 = Es, 4 = Pt, 5 = De, 6 = It
+static OVERRIDE_LANG: AtomicU8 = AtomicU8::new(0);
+
+pub fn normalize_ui_language(raw: &str) -> &'static str {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let prefix = trimmed.split(['_', '-']).next().unwrap_or("");
+    match prefix {
+        "fr" => "fr",
+        "en" => "en",
+        "es" => "es",
+        "pt" => "pt",
+        "de" => "de",
+        "it" => "it",
+        _ => "auto",
+    }
+}
+
+fn code_to_override_u8(raw: &str) -> u8 {
+    match normalize_ui_language(raw) {
+        "fr" => 1,
+        "en" => 2,
+        "es" => 3,
+        "pt" => 4,
+        "de" => 5,
+        "it" => 6,
+        _ => 0,
+    }
+}
+
+fn resolve_lang(override_val: u8, system_lang: Lang) -> Lang {
+    match override_val {
+        1 => Lang::Fr,
+        2 => Lang::En,
+        3 => Lang::Es,
+        4 => Lang::Pt,
+        5 => Lang::De,
+        6 => Lang::It,
+        _ => system_lang,
+    }
+}
+
+pub fn set_override_code(raw: &str) {
+    OVERRIDE_LANG.store(code_to_override_u8(raw), Ordering::Release);
+}
 
 pub fn lang() -> Lang {
-    *SYSTEM_LANG.get_or_init(detect_system_lang)
+    let sys = *SYSTEM_LANG.get_or_init(detect_system_lang);
+    resolve_lang(OVERRIDE_LANG.load(Ordering::Acquire), sys)
 }
 
 pub fn is_fr() -> bool {
@@ -21,7 +67,11 @@ pub fn is_fr() -> bool {
 }
 
 pub fn code() -> &'static str {
-    match lang() {
+    code_for(lang())
+}
+
+pub fn code_for(l: Lang) -> &'static str {
+    match l {
         Lang::Fr => "fr",
         Lang::En => "en",
         Lang::Es => "es",
@@ -32,7 +82,11 @@ pub fn code() -> &'static str {
 }
 
 pub fn tmdb_language() -> &'static str {
-    match lang() {
+    tmdb_language_for(lang())
+}
+
+pub fn tmdb_language_for(l: Lang) -> &'static str {
+    match l {
         Lang::Fr => "fr-FR",
         Lang::En => "en-US",
         Lang::Es => "es-ES",
@@ -62,6 +116,36 @@ pub fn alang_default() -> &'static str {
         Lang::It => "it,ita,en,eng,jpn,ja",
         Lang::En => "en,eng,fr,fre,fra,jpn,ja",
     }
+}
+
+pub fn pick6_for<'a>(
+    l: Lang,
+    fr: &'a str,
+    en: &'a str,
+    es: &'a str,
+    pt: &'a str,
+    de: &'a str,
+    it: &'a str,
+) -> &'a str {
+    match l {
+        Lang::Fr => fr,
+        Lang::En => en,
+        Lang::Es => es,
+        Lang::Pt => pt,
+        Lang::De => de,
+        Lang::It => it,
+    }
+}
+
+pub fn pick6<'a>(
+    fr: &'a str,
+    en: &'a str,
+    es: &'a str,
+    pt: &'a str,
+    de: &'a str,
+    it: &'a str,
+) -> &'a str {
+    pick6_for(lang(), fr, en, es, pt, de, it)
 }
 
 pub fn pick<'a>(fr: &'a str, en: &'a str) -> &'a str {
@@ -150,5 +234,25 @@ mod tests {
         assert_eq!(detect_lang_from_locale_str("it_IT"), Lang::It);
         assert_eq!(detect_lang_from_locale_str("en_US.UTF-8"), Lang::En);
         assert_eq!(detect_lang_from_locale_str("C"), Lang::En);
+    }
+
+    #[test]
+    fn resolves_manual_ui_language_override_and_pick6() {
+        assert_eq!(normalize_ui_language("auto"), "auto");
+        assert_eq!(normalize_ui_language("FR-fr"), "fr");
+        assert_eq!(normalize_ui_language("es"), "es");
+        assert_eq!(normalize_ui_language("pt-BR"), "pt");
+        assert_eq!(normalize_ui_language("de"), "de");
+        assert_eq!(normalize_ui_language("it"), "it");
+        assert_eq!(normalize_ui_language("unknown"), "auto");
+
+        assert_eq!(resolve_lang(0, Lang::Fr), Lang::Fr);
+        assert_eq!(resolve_lang(code_to_override_u8("de"), Lang::Fr), Lang::De);
+        assert_eq!(tmdb_language_for(Lang::Pt), "pt-BR");
+        assert_eq!(tmdb_language_for(Lang::Es), "es-ES");
+        assert_eq!(
+            pick6_for(Lang::It, "fr", "en", "es", "pt", "de", "it"),
+            "it"
+        );
     }
 }

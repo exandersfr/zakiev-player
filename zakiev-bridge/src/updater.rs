@@ -330,7 +330,17 @@ where
 
     let client = shared_github_client()?;
 
-    on_progress(5, crate::i18n::pick("Vérification des empreintes SHA-256...", "Checking SHA-256 checksums..."));
+    on_progress(
+        5,
+        crate::i18n::pick6(
+            "Vérification des empreintes SHA-256...",
+            "Checking SHA-256 checksums...",
+            "Verificando sumas SHA-256...",
+            "Verificando somas SHA-256...",
+            "SHA-256-Prüfsummen werden geprüft...",
+            "Verifica checksum SHA-256...",
+        ),
+    );
     let sums_resp = client.get(sums_url).send().await.map_err(|_| {
         crate::i18n::pick(
             "Téléchargement de SHA256SUMS.txt impossible.",
@@ -364,7 +374,17 @@ where
         }
     })?;
 
-    on_progress(10, crate::i18n::pick("Téléchargement de la nouvelle version...", "Downloading new version..."));
+    on_progress(
+        10,
+        crate::i18n::pick6(
+            "Téléchargement de la nouvelle version...",
+            "Downloading new version...",
+            "Descargando nueva versión...",
+            "Baixando nova versão...",
+            "Neue Version wird heruntergeladen...",
+            "Download nuova versione...",
+        ),
+    );
     let resp = client.get(dl_url).send().await.map_err(|_| {
         crate::i18n::pick("Impossible de télécharger la mise à jour.", "Failed to download update.").to_string()
     })?;
@@ -433,7 +453,14 @@ where
                 last_pct = pct;
                 on_progress(
                     pct,
-                    crate::i18n::pick("Téléchargement de la nouvelle version...", "Downloading new version..."),
+                    crate::i18n::pick6(
+                        "Téléchargement de la nouvelle version...",
+                        "Downloading new version...",
+                        "Descargando nueva versión...",
+                        "Baixando nova versão...",
+                        "Neue Version wird heruntergeladen...",
+                        "Download nuova versione...",
+                    ),
                 );
             }
         }
@@ -441,7 +468,17 @@ where
     let _ = out_file.flush().await;
     drop(out_file);
 
-    on_progress(92, crate::i18n::pick("Vérification cryptographique SHA-256...", "Verifying SHA-256 checksum..."));
+    on_progress(
+        92,
+        crate::i18n::pick6(
+            "Vérification cryptographique SHA-256...",
+            "Verifying SHA-256 checksum...",
+            "Verificando firma SHA-256...",
+            "Verificando soma SHA-256...",
+            "SHA-256-Prüfsumme wird überprüft...",
+            "Verifica crittografica SHA-256...",
+        ),
+    );
     let hash_path = new_path.clone();
     let actual_hash = tokio::task::spawn_blocking(move || sha256_hex_file(&hash_path))
         .await
@@ -463,9 +500,13 @@ where
 
     on_progress(
         96,
-        crate::i18n::pick(
+        crate::i18n::pick6(
             "Application de la mise à jour et redémarrage...",
             "Applying update and restarting...",
+            "Aplicando actualización y reiniciando...",
+            "Aplicando atualização e reiniciando...",
+            "Update wird angewendet und neu gestartet...",
+            "Applicazione aggiornamento e riavvio...",
         ),
     );
     if old_path.exists() && !is_reparse_point_or_symlink(&old_path) {
@@ -509,7 +550,17 @@ where
         });
     }
 
-    on_progress(100, crate::i18n::pick("Redémarrage de Zakiev Bridge...", "Restarting Zakiev Bridge..."));
+    on_progress(
+        100,
+        crate::i18n::pick6(
+            "Redémarrage de Zakiev Bridge...",
+            "Restarting Zakiev Bridge...",
+            "Reiniciando Zakiev Bridge...",
+            "Reiniciando Zakiev Bridge...",
+            "Zakiev Bridge wird neu gestartet...",
+            "Riavvio di Zakiev Bridge...",
+        ),
+    );
     Ok(())
 }
 

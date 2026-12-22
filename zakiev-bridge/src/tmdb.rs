@@ -938,7 +938,7 @@ pub async fn fetch_movie_by_id(client: &Client, api_key: &str, movie_id: i64) ->
         title: detail
             .get("title")
             .and_then(|v| v.as_str())
-            .unwrap_or(crate::i18n::pick("Film", "Movie"))
+            .unwrap_or(crate::i18n::pick6("Film", "Movie", "Película", "Filme", "Film", "Film"))
             .to_string(),
         original_title: detail
             .get("original_title")
@@ -1125,7 +1125,7 @@ async fn fetch_tv_detail_cached(
         show_name: detail
             .get("name")
             .and_then(|v| v.as_str())
-            .unwrap_or(crate::i18n::pick("Série", "Series"))
+            .unwrap_or(crate::i18n::pick6("Série", "Series", "Serie", "Série", "Serie", "Serie"))
             .to_string(),
         original_name: detail
             .get("original_name")

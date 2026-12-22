@@ -36,9 +36,21 @@ pub struct ServerConfig {
     pub tmdb_api_key_dpapi: String,
     #[serde(default)]
     pub watched_folders: Vec<String>,
-    /// Preferred audio track language for the built-in PC player ("auto" | "fr_vff" | "fr_vfq" | "en" | "default")
+    /// Preferred audio track language for the built-in PC player ("auto" | "fr_vff" | "fr_vfq" | "en" | "es" | "pt" | "de" | "it" | "ja" | "default")
     #[serde(default = "default_preferred_audio_lang")]
     pub preferred_audio_lang: String,
+    /// Manual UI language override ("auto" | "fr" | "en" | "es" | "pt" | "de" | "it")
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String,
+    /// Automatically chain to the next episode when watching series in PC player
+    #[serde(default = "default_true")]
+    pub auto_play_next_episode: bool,
+    /// Keep Zakiev Bridge running in the Windows System Tray when closing the window
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    /// Register Zakiev Bridge to launch minimized at Windows sign-in (HKCU Run)
+    #[serde(default)]
+    pub launch_at_startup: bool,
 }
 
 fn default_server_name() -> String {
@@ -53,11 +65,24 @@ pub fn default_preferred_audio_lang() -> String {
     "auto".to_string()
 }
 
+pub fn default_ui_language() -> String {
+    "auto".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 pub fn normalize_preferred_audio_lang(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "fr_vff" => "fr_vff",
         "fr_vfq" => "fr_vfq",
         "en" => "en",
+        "es" => "es",
+        "pt" => "pt",
+        "de" => "de",
+        "it" => "it",
+        "ja" => "ja",
         "default" => "default",
         _ => "auto",
     }
@@ -76,6 +101,10 @@ impl Default for ServerConfig {
             tmdb_api_key_dpapi: String::new(),
             watched_folders: Vec::new(),
             preferred_audio_lang: default_preferred_audio_lang(),
+            ui_language: default_ui_language(),
+            auto_play_next_episode: true,
+            minimize_to_tray: true,
+            launch_at_startup: false,
         }
     }
 }
@@ -97,9 +126,13 @@ impl ServerConfig {
     pub fn set_pin(&mut self, raw_pin: &str) -> Result<(), String> {
         let clean = raw_pin.trim();
         if clean.len() < 4 || clean.len() > 32 {
-            return Err(crate::i18n::pick(
+            return Err(crate::i18n::pick6(
                 "Le code PIN doit contenir entre 4 et 32 caractères.",
                 "PIN must be between 4 and 32 characters.",
+                "El código PIN debe tener entre 4 y 32 caracteres.",
+                "O código PIN deve ter entre 4 e 32 caracteres.",
+                "Der PIN-Code muss zwischen 4 und 32 Zeichen lang sein.",
+                "Il codice PIN deve avere tra 4 e 32 caratteri.",
             )
             .to_string());
         }
@@ -214,6 +247,7 @@ pub struct PublicMediaItem {
     pub folder_id: String,
     pub size_bytes: u64,
     pub extension: String,
+    pub added_at: u64,
     pub is_available: bool,
     pub drive_label: Option<String>,
     pub subtitles: Vec<PublicSubtitleEntry>,
@@ -232,6 +266,7 @@ pub struct LocalUiMediaItem {
     pub folder_name: String,
     pub size_bytes: u64,
     pub extension: String,
+    pub added_at: u64,
     pub is_available: bool,
     pub drive_label: Option<String>,
     pub subtitle_count: usize,
@@ -296,12 +331,8 @@ pub fn extract_drive_label(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         let letter = (bytes[0] as char).to_ascii_uppercase();
-        let label = if crate::i18n::is_fr() {
-            format!("Disque {letter}:")
-        } else {
-            format!("Drive {letter}:")
-        };
-        return Some(label);
+        let prefix = crate::i18n::pick6("Disque", "Drive", "Disco", "Disco", "Laufwerk", "Unità");
+        return Some(format!("{prefix} {letter}:"));
     }
     None
 }

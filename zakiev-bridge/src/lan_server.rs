@@ -423,6 +423,7 @@ async fn library_handler(
                     folder_id: opaque_folder_id(&item.folder_path),
                     size_bytes: item.size_bytes,
                     extension: item.extension,
+                    added_at: item.added_at,
                     is_available,
                     drive_label: item.drive_label,
                     subtitles,
@@ -779,16 +780,23 @@ async fn save_progress_handler(
         return (StatusCode::NOT_FOUND, "Média inconnu").into_response();
     }
 
+    let is_reset = req.position_ms == 0;
+    let is_completed =
+        !is_reset && req.duration_ms > 0 && req.position_ms.saturating_mul(100) >= req.duration_ms.saturating_mul(95);
+
     let record = ProgressRecord {
-        position_ms: req.position_ms,
-        duration_ms: req.duration_ms,
+        position_ms: if is_reset { 0 } else { req.position_ms },
+        duration_ms: if is_reset { 0 } else { req.duration_ms },
         updated_at: unix_now_secs(),
     };
-    let is_completed = req.duration_ms > 0 && req.position_ms.saturating_mul(100) >= req.duration_ms.saturating_mul(95);
 
     {
         let mut prog = state.progress.write().await;
-        prog.insert(id.clone(), record.clone());
+        if is_reset {
+            prog.remove(&id);
+        } else {
+            prog.insert(id.clone(), record.clone());
+        }
     }
 
     // Queue lightweight delta UI update (never triggers a full disk scan or DOM rebuild!)
@@ -797,9 +805,9 @@ async fn save_progress_handler(
     }
     state.progress_ui_notify.notify_one();
 
-    // Debounced disk persistence (flush promptly when episode/movie reaches >= 95% completion)
+    // Debounced disk persistence (flush promptly on reset or >= 95% completion)
     state.progress_dirty.store(true, Ordering::Release);
-    if is_completed {
+    if is_reset || is_completed {
         state.progress_flush_notify.notify_one();
     }
 

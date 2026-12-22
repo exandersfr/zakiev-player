@@ -56,6 +56,8 @@ const OBS_TRACK_LIST: u64 = 9;
 const OBS_AID: u64 = 10;
 const OBS_SID: u64 = 11;
 const OBS_SUB_VIS: u64 = 12;
+const OBS_SUB_DELAY: u64 = 13;
+const OBS_CHAPTER_LIST: u64 = 14;
 
 #[repr(C)]
 struct MpvEvent {
@@ -103,6 +105,21 @@ pub struct PlayerTrack {
     pub default_track: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterWindow {
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackMarkers {
+    pub intro: Option<ChapterWindow>,
+    pub outro: Option<ChapterWindow>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerStateSnapshot {
@@ -117,6 +134,8 @@ pub struct PlayerStateSnapshot {
     pub speed: f64,
     pub aspect_mode: String,
     pub sub_visible: bool,
+    pub sub_delay_secs: f64,
+    pub markers: PlaybackMarkers,
     pub audio_tracks: Vec<PlayerTrack>,
     pub subtitle_tracks: Vec<PlayerTrack>,
     pub active_audio_id: Option<i64>,
@@ -138,6 +157,8 @@ impl Default for PlayerStateSnapshot {
             speed: 1.0,
             aspect_mode: "fit".to_string(),
             sub_visible: true,
+            sub_delay_secs: 0.0,
+            markers: PlaybackMarkers::default(),
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
             active_audio_id: None,
@@ -791,6 +812,8 @@ impl MpvPlayer {
         observe(OBS_AID, "aid", MPV_FORMAT_STRING);
         observe(OBS_SID, "sid", MPV_FORMAT_STRING);
         observe(OBS_SUB_VIS, "sub-visibility", MPV_FORMAT_FLAG);
+        observe(OBS_SUB_DELAY, "sub-delay", MPV_FORMAT_DOUBLE);
+        observe(OBS_CHAPTER_LIST, "chapter-list", MPV_FORMAT_NONE);
 
         let running = Arc::new(AtomicBool::new(true));
         let snapshot = Arc::new(Mutex::new(PlayerStateSnapshot::default()));
@@ -860,7 +883,7 @@ impl MpvPlayer {
                                 if let Some(chosen_id) = select_preferred_audio_track(
                                     &audio,
                                     &pref_lang,
-                                    crate::i18n::is_fr(),
+                                    crate::i18n::lang(),
                                 ) {
                                     if active_id != Some(chosen_id) {
                                         let _ = set_mpv_prop_str(
@@ -875,10 +898,16 @@ impl MpvPlayer {
                                     }
                                 }
                             }
+                            let known_dur = snap_bg
+                                .lock()
+                                .map(|st| st.duration_secs)
+                                .unwrap_or(0.0);
+                            let markers = read_chapters(&api_bg, handle_addr, known_dur);
                             if let Ok(mut st) = snap_bg.lock() {
                                 st.active = true;
                                 st.eof = false;
                                 st.error = None;
+                                st.markers = markers;
                                 st.audio_tracks = audio;
                                 st.subtitle_tracks = subs;
                                 st.active_audio_id =
@@ -938,8 +967,10 @@ impl MpvPlayer {
                                         if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() {
                                             let v = unsafe { *(prop.data as *const c_double) };
                                             if v.is_finite() && v >= 0.0 {
+                                                let markers = read_chapters(&api_bg, handle_addr, v);
                                                 if let Ok(mut st) = snap_bg.lock() {
                                                     st.duration_secs = v;
+                                                    st.markers = markers;
                                                 }
                                                 emit_now = true;
                                             }
@@ -1036,7 +1067,7 @@ impl MpvPlayer {
                                                     select_preferred_audio_track(
                                                         &audio,
                                                         &pref_lang,
-                                                        crate::i18n::is_fr(),
+                                                        crate::i18n::lang(),
                                                     )
                                                 {
                                                     if active_id != Some(chosen_id) {
@@ -1078,6 +1109,28 @@ impl MpvPlayer {
                                             }
                                             emit_now = true;
                                         }
+                                    }
+                                    OBS_SUB_DELAY => {
+                                        if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() {
+                                            let v = unsafe { *(prop.data as *const c_double) };
+                                            if v.is_finite() {
+                                                if let Ok(mut st) = snap_bg.lock() {
+                                                    st.sub_delay_secs = (v * 1000.0).round() / 1000.0;
+                                                }
+                                                emit_now = true;
+                                            }
+                                        }
+                                    }
+                                    OBS_CHAPTER_LIST => {
+                                        let dur = snap_bg
+                                            .lock()
+                                            .map(|st| st.duration_secs)
+                                            .unwrap_or(0.0);
+                                        let markers = read_chapters(&api_bg, handle_addr, dur);
+                                        if let Ok(mut st) = snap_bg.lock() {
+                                            st.markers = markers;
+                                        }
+                                        emit_now = true;
                                     }
                                     _ => {}
                                 }
@@ -1140,10 +1193,17 @@ impl MpvPlayer {
         let alang_hint = match normalized_pref {
             "fr_vff" | "fr_vfq" => "fr,fre,fra,en,eng",
             "en" => "en,eng,fr,fre,fra",
+            "es" => "es,spa,en,eng",
+            "pt" => "pt,por,en,eng",
+            "de" => "de,deu,ger,en,eng",
+            "it" => "it,ita,en,eng",
+            "ja" => "ja,jpn,en,eng",
             "default" => "",
             _ => crate::i18n::alang_default(),
         };
         let _ = self.set_prop_str("alang", alang_hint);
+        let _ = self.set_prop_str("slang", crate::i18n::slang_default());
+        let _ = self.set_prop_double("sub-delay", 0.0);
         {
             if let Ok(mut st) = self.snapshot.lock() {
                 st.active = true;
@@ -1152,6 +1212,8 @@ impl MpvPlayer {
                 st.error = None;
                 st.position_secs = start_secs.unwrap_or(0.0).max(0.0);
                 st.duration_secs = 0.0;
+                st.sub_delay_secs = 0.0;
+                st.markers = PlaybackMarkers::default();
                 st.audio_tracks.clear();
                 st.subtitle_tracks.clear();
             }
@@ -1229,6 +1291,37 @@ impl MpvPlayer {
 
     pub fn add_external_subtitle(&self, path: &str) -> Result<(), String> {
         send_mpv_cmd(&self.api, self.handle, &["sub-add", path, "select"])
+    }
+
+    pub fn set_sub_delay(&self, delay_secs: f64) -> Result<(), String> {
+        let clamped = (delay_secs.clamp(-30.0, 30.0) * 1000.0).round() / 1000.0;
+        self.set_prop_double("sub-delay", clamped)?;
+        if let Ok(mut st) = self.snapshot.lock() {
+            st.sub_delay_secs = clamped;
+        }
+        Ok(())
+    }
+
+    pub fn adjust_sub_delay(&self, delta_secs: f64) -> Result<(), String> {
+        let current = self
+            .snapshot
+            .lock()
+            .map(|s| s.sub_delay_secs)
+            .unwrap_or(0.0);
+        self.set_sub_delay(current + delta_secs)
+    }
+
+    pub fn skip_intro(&self) -> Result<(), String> {
+        let intro_end = self
+            .snapshot
+            .lock()
+            .ok()
+            .and_then(|s| s.markers.intro.as_ref().map(|w| w.end_secs));
+        if let Some(target_secs) = intro_end {
+            self.seek_absolute(target_secs)?;
+            let _ = self.set_pause(false);
+        }
+        Ok(())
     }
 
     pub fn set_aspect_mode(&self, mode: &str) -> Result<String, String> {
@@ -1429,24 +1522,167 @@ fn has_any_token(tokens: &[String], needles: &[&str]) -> bool {
     tokens.iter().any(|t| needles.iter().any(|n| t == n))
 }
 
-/// Deterministic, sub-millisecond audio track selector supporting VFF vs VFQ priority.
+fn read_chapters(api: &MpvApi, handle: usize, duration_secs: f64) -> PlaybackMarkers {
+    let Ok(cn) = CString::new("chapter-list") else {
+        return PlaybackMarkers::default();
+    };
+    let raw_ptr = unsafe { (api.get_property_string)(handle as *mut c_void, cn.as_ptr()) };
+    if raw_ptr.is_null() {
+        return PlaybackMarkers::default();
+    }
+    let raw_json = unsafe { CStr::from_ptr(raw_ptr).to_string_lossy().to_string() };
+    unsafe { (api.free)(raw_ptr.cast::<c_void>()) };
+    parse_mpv_chapters_json(&raw_json, duration_secs)
+}
+
+pub fn parse_mpv_chapters_json(raw_json: &str, duration_secs: f64) -> PlaybackMarkers {
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(raw_json) else {
+        return PlaybackMarkers::default();
+    };
+    if arr.is_empty() {
+        return PlaybackMarkers::default();
+    }
+
+    let mut chapters: Vec<(f64, String)> = arr
+        .into_iter()
+        .filter_map(|v| {
+            let time = v.get("time").and_then(|t| t.as_f64())?;
+            if !time.is_finite() || time < 0.0 {
+                return None;
+            }
+            let title = v
+                .get("title")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            Some((time, title))
+        })
+        .collect();
+    chapters.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let effective_dur = if duration_secs > 1.0 {
+        duration_secs
+    } else {
+        chapters.last().map(|c| c.0 + 90.0).unwrap_or(0.0)
+    };
+    if effective_dur < 60.0 {
+        return PlaybackMarkers::default();
+    }
+
+    let mut intro: Option<ChapterWindow> = None;
+    let mut outro: Option<ChapterWindow> = None;
+
+    for (idx, (start, raw_title)) in chapters.iter().enumerate() {
+        if raw_title.is_empty() {
+            continue;
+        }
+        let end = chapters
+            .get(idx + 1)
+            .map(|c| c.0)
+            .unwrap_or(effective_dur)
+            .max(*start);
+        let span = end - *start;
+        let norm = fold_ascii_lower(raw_title);
+        let tokens = tokenize_track_text(&norm);
+
+        let is_intro = is_intro_chapter(&norm, &tokens);
+        let is_outro = !is_intro && is_outro_chapter(&norm, &tokens);
+
+        if is_intro && intro.is_none() {
+            let max_intro_start = (effective_dur * 0.40).min(600.0);
+            if *start <= max_intro_start && (10.0..=240.0).contains(&span) {
+                intro = Some(ChapterWindow {
+                    start_secs: *start,
+                    end_secs: end,
+                    title: raw_title.clone(),
+                });
+            }
+        } else if is_outro {
+            let min_outro_start = effective_dur * 0.60;
+            let remaining = effective_dur - *start;
+            let max_outro_rem = (effective_dur * 0.30).max(600.0);
+            if *start >= min_outro_start && span >= 8.0 && remaining <= max_outro_rem {
+                outro = Some(ChapterWindow {
+                    start_secs: *start,
+                    end_secs: end,
+                    title: raw_title.clone(),
+                });
+            }
+        }
+    }
+
+    PlaybackMarkers { intro, outro }
+}
+
+fn is_intro_chapter(norm: &str, tokens: &[String]) -> bool {
+    const PHRASES: &[&str] = &[
+        "opening",
+        "intro",
+        "title sequence",
+        "opening theme",
+        "opening credits",
+        "generique de debut",
+        "generique debut",
+        "avant-propos",
+        "abertura",
+        "vorspann",
+        "sigla iniziale",
+    ];
+    const EXACT_TOKENS: &[&str] = &["op", "op1", "op2", "intro", "opening"];
+    if norm.contains("ending") || norm.contains("outro") || norm.contains("fin") {
+        return false;
+    }
+    PHRASES.iter().any(|p| norm.contains(p)) || has_any_token(tokens, EXACT_TOKENS)
+}
+
+fn is_outro_chapter(norm: &str, tokens: &[String]) -> bool {
+    const PHRASES: &[&str] = &[
+        "outro",
+        "ending",
+        "end credits",
+        "closing credits",
+        "closing theme",
+        "ending theme",
+        "generique de fin",
+        "generique fin",
+        "creditos finales",
+        "creditos",
+        "encerramento",
+        "abspann",
+        "titoli di coda",
+    ];
+    const EXACT_TOKENS: &[&str] = &["ed", "ed1", "ed2", "outro", "ending", "credits", "generique"];
+    if norm.contains("opening") || norm.contains("debut") || norm.contains("post-credits") || norm.contains("after credits") {
+        return false;
+    }
+    PHRASES.iter().any(|p| norm.contains(p)) || has_any_token(tokens, EXACT_TOKENS)
+}
+
+fn has_bracketed_code(norm_title: &str, code: &str) -> bool {
+    norm_title.contains(&format!("[{code}]")) || norm_title.contains(&format!("({code})"))
+}
+
+/// Deterministic, sub-millisecond audio track selector supporting 6 UI languages,
+/// Japanese/VO, and VFF vs VFQ priority.
 /// Returns `None` when the file's original default track should be preserved.
 pub fn select_preferred_audio_track(
     tracks: &[PlayerTrack],
     preference: &str,
-    system_is_fr: bool,
+    active_lang: crate::i18n::Lang,
 ) -> Option<i64> {
     if tracks.len() <= 1 {
         return None;
     }
     let effective = match crate::models::normalize_preferred_audio_lang(preference) {
-        "auto" => {
-            if system_is_fr {
-                "fr_vff"
-            } else {
-                "en"
-            }
-        }
+        "auto" => match active_lang {
+            crate::i18n::Lang::Fr => "fr_vff",
+            crate::i18n::Lang::Es => "es",
+            crate::i18n::Lang::Pt => "pt",
+            crate::i18n::Lang::De => "de",
+            crate::i18n::Lang::It => "it",
+            crate::i18n::Lang::En => "en",
+        },
         "default" => return None,
         other => other,
     };
@@ -1505,8 +1741,41 @@ pub fn select_preferred_audio_track(
         "en", "eng", "en-us", "en_us", "en-gb", "en_gb", "en-au", "en_au", "en-ca", "en_ca",
     ];
     const EN_TEXT_TOKENS: &[&str] = &[
-        "en", "eng", "english", "anglais", "anglaise", "en-us", "en_us", "en-gb", "en_gb", "vo",
-        "voa",
+        "eng", "english", "anglais", "anglaise", "en-us", "en_us", "en-gb", "en_gb", "voa",
+    ];
+    const ES_LANG_CODES: &[&str] = &[
+        "es", "spa", "es-es", "es_es", "es-la", "es_la", "es-mx", "es_mx", "es-419", "es_419",
+    ];
+    const ES_TEXT_TOKENS: &[&str] = &[
+        "spa", "spanish", "espanol", "espagnol", "espagnole", "castellano", "castilian",
+        "latino", "es-es", "es_es", "es-la", "es_la", "es-mx", "es_mx", "es-419", "es_419",
+    ];
+    const PT_LANG_CODES: &[&str] = &[
+        "pt", "por", "pt-br", "pt_br", "pt-pt", "pt_pt",
+    ];
+    const PT_TEXT_TOKENS: &[&str] = &[
+        "por", "portuguese", "portugues", "portugais", "portugaise", "brasileiro", "brasil",
+        "brazilian", "pt-br", "pt_br", "pt-pt", "pt_pt",
+    ];
+    const DE_LANG_CODES: &[&str] = &[
+        "de", "deu", "ger", "de-de", "de_de", "de-at", "de_at", "de-ch", "de_ch",
+    ];
+    const DE_TEXT_TOKENS: &[&str] = &[
+        "deu", "ger", "german", "deutsch", "allemand", "allemande", "aleman", "alemao", "tedesco",
+        "de-de", "de_de", "de-at", "de_at", "de-ch", "de_ch",
+    ];
+    const IT_LANG_CODES: &[&str] = &[
+        "it", "ita", "it-it", "it_it", "it-ch", "it_ch",
+    ];
+    const IT_TEXT_TOKENS: &[&str] = &[
+        "ita", "italian", "italiano", "italien", "italienne", "italienisch", "it-it", "it_it",
+    ];
+    const JA_LANG_CODES: &[&str] = &[
+        "ja", "jpn", "jp", "ja-jp", "ja_jp",
+    ];
+    const JA_TEXT_TOKENS: &[&str] = &[
+        "jpn", "japanese", "japonais", "japonaise", "japones", "japanisch", "giapponese",
+        "nihongo", "ja-jp", "ja_jp",
     ];
     const COMMENTARY_PHRASES: &[&str] = &[
         "commentary",
@@ -1517,6 +1786,9 @@ pub fn select_preferred_audio_track(
         "descriptive",
         "director",
         "realisateur",
+        "kommentar",
+        "comentarios",
+        "commento",
     ];
 
     let mut best_id: Option<i64> = None;
@@ -1546,8 +1818,46 @@ pub fn select_preferred_audio_track(
             || is_vfq
             || is_vfi
             || has_any_token(&tokens, FR_TEXT_TOKENS);
+
+        let is_spanish = (ES_LANG_CODES.contains(&norm_lang.as_str())
+            || has_bracketed_code(&norm_title, "es")
+            || has_any_token(&tokens, ES_TEXT_TOKENS))
+            && !is_french;
+
+        let is_portuguese = (PT_LANG_CODES.contains(&norm_lang.as_str())
+            || has_bracketed_code(&norm_title, "pt")
+            || has_any_token(&tokens, PT_TEXT_TOKENS))
+            && !is_french;
+
+        let is_german = (DE_LANG_CODES.contains(&norm_lang.as_str())
+            || has_bracketed_code(&norm_title, "de")
+            || has_any_token(&tokens, DE_TEXT_TOKENS))
+            && !is_french
+            && !is_spanish
+            && !is_portuguese;
+
+        let is_italian = (IT_LANG_CODES.contains(&norm_lang.as_str())
+            || has_bracketed_code(&norm_title, "it")
+            || has_any_token(&tokens, IT_TEXT_TOKENS))
+            && !is_french;
+
+        let is_japanese = (JA_LANG_CODES.contains(&norm_lang.as_str())
+            || has_bracketed_code(&norm_title, "ja")
+            || has_bracketed_code(&norm_title, "jp")
+            || has_any_token(&tokens, JA_TEXT_TOKENS))
+            && !is_french;
+
         let is_english = (EN_LANG_CODES.contains(&norm_lang.as_str())
-            || has_any_token(&tokens, EN_TEXT_TOKENS))
+            || has_bracketed_code(&norm_title, "en")
+            || has_any_token(&tokens, EN_TEXT_TOKENS)
+            || (tokens.iter().any(|t| t == "en") && !is_french && !is_spanish && !is_german)
+            || (tokens.iter().any(|t| t == "vo")
+                && !is_japanese
+                && !is_french
+                && !is_spanish
+                && !is_german
+                && !is_italian
+                && !is_portuguese))
             && !is_french;
 
         let base_score = match effective {
@@ -1577,13 +1887,12 @@ pub fn select_preferred_audio_track(
                     0
                 }
             }
-            "en" => {
-                if is_english {
-                    100
-                } else {
-                    0
-                }
-            }
+            "en" => if is_english { 100 } else { 0 },
+            "es" => if is_spanish { 100 } else { 0 },
+            "pt" => if is_portuguese { 100 } else { 0 },
+            "de" => if is_german { 100 } else { 0 },
+            "it" => if is_italian { 100 } else { 0 },
+            "ja" => if is_japanese { 100 } else { 0 },
             _ => 0,
         };
 
@@ -1749,19 +2058,19 @@ mod tests {
             mk(2, "fre", "VFF TrueHD 7.1", false),
             mk(3, "eng", "VO Atmos", false),
         ];
-        assert_eq!(select_preferred_audio_track(&hp, "fr_vff", true), Some(2));
-        assert_eq!(select_preferred_audio_track(&hp, "fr_vfq", true), Some(1));
-        assert_eq!(select_preferred_audio_track(&hp, "en", true), Some(3));
-        assert_eq!(select_preferred_audio_track(&hp, "auto", true), Some(2));
-        assert_eq!(select_preferred_audio_track(&hp, "auto", false), Some(3));
-        assert_eq!(select_preferred_audio_track(&hp, "default", true), None);
+        assert_eq!(select_preferred_audio_track(&hp, "fr_vff", crate::i18n::Lang::Fr), Some(2));
+        assert_eq!(select_preferred_audio_track(&hp, "fr_vfq", crate::i18n::Lang::Fr), Some(1));
+        assert_eq!(select_preferred_audio_track(&hp, "en", crate::i18n::Lang::Fr), Some(3));
+        assert_eq!(select_preferred_audio_track(&hp, "auto", crate::i18n::Lang::Fr), Some(2));
+        assert_eq!(select_preferred_audio_track(&hp, "auto", crate::i18n::Lang::En), Some(3));
+        assert_eq!(select_preferred_audio_track(&hp, "default", crate::i18n::Lang::Fr), None);
 
         let quebec_vs_generic = vec![
             mk(10, "fre", "Français (Québec)", true),
             mk(11, "fre", "Français 5.1", false),
         ];
         assert_eq!(
-            select_preferred_audio_track(&quebec_vs_generic, "fr_vff", true),
+            select_preferred_audio_track(&quebec_vs_generic, "fr_vff", crate::i18n::Lang::Fr),
             Some(11)
         );
 
@@ -1770,15 +2079,47 @@ mod tests {
             mk(2, "fre", "Français 5.1", false),
         ];
         assert_eq!(
-            select_preferred_audio_track(&commentary, "fr_vff", true),
+            select_preferred_audio_track(&commentary, "fr_vff", crate::i18n::Lang::Fr),
             Some(2)
         );
 
-        let anime = vec![
+        let multi_eu_ja = vec![
             mk(1, "jpn", "Japanese 5.1", true),
-            mk(2, "deu", "German", false),
+            mk(2, "deu", "Deutsch 5.1", false),
+            mk(3, "spa", "Español Castellano", false),
+            mk(4, "por", "Português Brasil", false),
+            mk(5, "ita", "Italiano 5.1", false),
         ];
-        assert_eq!(select_preferred_audio_track(&anime, "fr_vff", true), None);
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "fr_vff", crate::i18n::Lang::Fr), None);
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "ja", crate::i18n::Lang::Fr), Some(1));
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "de", crate::i18n::Lang::Fr), Some(2));
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "auto", crate::i18n::Lang::Es), Some(3));
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "auto", crate::i18n::Lang::Pt), Some(4));
+        assert_eq!(select_preferred_audio_track(&multi_eu_ja, "auto", crate::i18n::Lang::It), Some(5));
+
+        // Guard against French/Spanish preposition "de" false-matching German
+        let fr_with_de = vec![
+            mk(1, "fre", "Piste de secours Français", true),
+            mk(2, "eng", "English 5.1", false),
+        ];
+        assert_eq!(select_preferred_audio_track(&fr_with_de, "de", crate::i18n::Lang::De), None);
+    }
+
+    #[test]
+    fn detects_intro_and_outro_chapters_from_mpv_json() {
+        let sample = r#"[
+            {"title":"Prologue","time":0.0},
+            {"title":"OP","time":95.0},
+            {"title":"Episode Part A","time":185.0},
+            {"title":"Ending Credits","time":1320.0}
+        ]"#;
+        let markers = parse_mpv_chapters_json(sample, 1440.0);
+        let intro = markers.intro.expect("intro chapter should be detected");
+        assert!((intro.start_secs - 95.0).abs() < 0.01);
+        assert!((intro.end_secs - 185.0).abs() < 0.01);
+        let outro = markers.outro.expect("outro chapter should be detected");
+        assert!((outro.start_secs - 1320.0).abs() < 0.01);
+        assert!((outro.end_secs - 1440.0).abs() < 0.01);
     }
 
     #[test]

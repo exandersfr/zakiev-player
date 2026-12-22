@@ -600,6 +600,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
                     folder_name: item.folder_name,
                     size_bytes: item.size_bytes,
                     extension: item.extension,
+                    added_at: item.added_at,
                     is_available,
                     drive_label: item.drive_label,
                     subtitle_count,

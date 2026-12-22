@@ -65,7 +65,7 @@ class ZakievApp : Application() {
         )
         remoteServerClient = RemoteServerClient(applicationContext)
         videoScanner = LocalVideoScanner(applicationContext)
-        playlistResolver = FolderPlaylistResolver(videoScanner)
+        playlistResolver = FolderPlaylistResolver(videoScanner) { tmdbRepository.metadataMap.value }
         playerController = ZakievPlayerController(
             appContext = applicationContext,
             historyStore = historyStore,

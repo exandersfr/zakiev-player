@@ -200,6 +200,41 @@ class PlaybackHistoryStore(private val storageFile: File) {
         }
     }
 
+    fun markAsWatched(
+        mediaKey: String,
+        uriString: String,
+        filePath: String?,
+        title: String,
+        durationMs: Long,
+    ) {
+        synchronized(lock) {
+            val existing = _records.value[mediaKey]
+            val effectiveDuration = durationMs.takeIf { it > 0L }
+                ?: existing?.durationMs?.takeIf { it > 0L }
+                ?: 60_000L
+            val record = PlaybackRecord(
+                mediaKey = mediaKey,
+                uriString = uriString.substringBefore('?').substringBefore('#'),
+                filePath = filePath ?: existing?.filePath,
+                title = title.ifBlank { existing?.title.orEmpty() },
+                positionMs = effectiveDuration,
+                durationMs = effectiveDuration,
+                lastPlayedAt = System.currentTimeMillis(),
+                audioTrackId = existing?.audioTrackId,
+                subtitleTrackId = existing?.subtitleTrackId,
+                subtitleDelayMs = existing?.subtitleDelayMs ?: 0L,
+            )
+            val updated = LinkedHashMap(_records.value)
+            updated[mediaKey] = record
+            val trimmed = updated.values
+                .sortedByDescending { it.lastPlayedAt }
+                .take(200)
+                .associateBy { it.mediaKey }
+            _records.value = trimmed
+            persistToDisk(trimmed.values)
+        }
+    }
+
     fun removeRemoteRecords() {
         synchronized(lock) {
             val filtered = _records.value.filterKeys { !it.startsWith("remote:") }

@@ -33,6 +33,7 @@ import fr.zakiev.player.model.PlaybackRecord
 import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.model.PlaylistItem
 import fr.zakiev.player.model.RemoteMediaItem
+import fr.zakiev.player.model.SleepTimerOption
 import fr.zakiev.player.model.TrackOption
 import fr.zakiev.player.model.VideoScaleMode
 import fr.zakiev.player.service.PlaybackService
@@ -41,6 +42,9 @@ import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.AppLanguageManager
 import fr.zakiev.player.util.AudioTrackCandidate
 import fr.zakiev.player.util.AudioTrackSelector
+import fr.zakiev.player.util.ChapterMarkerDetector
+import fr.zakiev.player.util.DetectedPlaybackMarkers
+import fr.zakiev.player.util.MediaChapter
 import fr.zakiev.player.util.UriMetaResolver
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +85,7 @@ class ZakievPlayerController(
     private val _state = MutableStateFlow(
         PlayerUiState(
             manualZoomEnabled = playerPreferencesStore.preferences.value.manualZoomEnabled,
+            autoPlayNextEpisode = playerPreferencesStore.preferences.value.autoPlayNextEpisode,
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -128,6 +133,30 @@ class ZakievPlayerController(
 
     private var lastSeekElapsedMs: Long = 0L
     private var lastPersistElapsedMs: Long = 0L
+    private var lastChaptersLoadedForDurationMs: Long = -1L
+    private var sleepTimerDeadlineElapsedMs: Long? = null
+
+    private val sleepTimerTickRunnable = object : Runnable {
+        override fun run() {
+            val deadline = sleepTimerDeadlineElapsedMs ?: return
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) {
+                sleepTimerDeadlineElapsedMs = null
+                _state.update {
+                    it.copy(
+                        sleepTimerOption = SleepTimerOption.OFF,
+                        sleepTimerRemainingMs = null,
+                    )
+                }
+                if (_state.value.isPlaying) {
+                    pause()
+                }
+            } else {
+                _state.update { it.copy(sleepTimerRemainingMs = remaining) }
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
     private var resumeAfterTransientFocusLoss: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
 
@@ -271,6 +300,9 @@ class ZakievPlayerController(
                             setScaleMode(targetMode, showFeedback = false)
                         }
                     }
+                    if (_state.value.autoPlayNextEpisode != prefs.autoPlayNextEpisode) {
+                        _state.update { it.copy(autoPlayNextEpisode = prefs.autoPlayNextEpisode) }
+                    }
                 }
             }
         }
@@ -317,6 +349,8 @@ class ZakievPlayerController(
         item: RemoteMediaItem,
         folderPlaylist: List<RemoteMediaItem>,
         baseUrl: String,
+        isSeriesPlaylist: Boolean = false,
+        playlistLabel: String? = null,
     ) {
         runOnMain {
             if (!item.isAvailable) {
@@ -330,6 +364,7 @@ class ZakievPlayerController(
 
             val playlistItems = folderPlaylist.map { it.toPlaylistItem(baseUrl) }
             val startIdx = playlistItems.indexOfFirst { it.mediaKey == item.mediaKey }.coerceAtLeast(0)
+            val resolvedLabel = playlistLabel?.takeIf { it.isNotBlank() } ?: item.folderName
             val resumeSeekMs = if (ResumePolicy.shouldResume(item.progressPositionMs, item.progressDurationMs) &&
                 historyStore.getRecord(item.mediaKey) == null
             ) {
@@ -351,9 +386,12 @@ class ZakievPlayerController(
                     title = item.displayTitle,
                     isBuffering = true,
                     errorMessage = null,
-                    folderName = item.folderName,
+                    folderName = resolvedLabel,
                     playlist = playlistItems,
                     currentPlaylistIndex = startIdx,
+                    isSeriesPlaylist = isSeriesPlaylist,
+                    playbackMarkers = DetectedPlaybackMarkers(),
+                    sleepTimerEndedPlayback = false,
                 )
             }
 
@@ -384,7 +422,8 @@ class ZakievPlayerController(
                         explicitMediaKey = item.mediaKey,
                         explicitPlaylist = playlistItems,
                         explicitPlaylistIndex = startIdx,
-                        explicitFolderName = item.folderName,
+                        explicitFolderName = resolvedLabel,
+                        explicitIsSeriesPlaylist = isSeriesPlaylist,
                         remoteSubtitleUrls = item.subtitleUrls(baseUrl),
                         remoteItemId = item.id,
                         initialSeekMs = resumeSeekMs,
@@ -408,6 +447,7 @@ class ZakievPlayerController(
         explicitPlaylist: List<PlaylistItem>? = null,
         explicitPlaylistIndex: Int = -1,
         explicitFolderName: String? = null,
+        explicitIsSeriesPlaylist: Boolean? = null,
         remoteSubtitleUrls: List<Pair<String, String>> = emptyList(),
         remoteItemId: String? = null,
         showResumeBannerOnInitialSeek: Boolean = false,
@@ -458,6 +498,7 @@ class ZakievPlayerController(
                         explicitPlaylist = explicitPlaylist,
                         explicitPlaylistIndex = explicitPlaylistIndex,
                         explicitFolderName = explicitFolderName,
+                        explicitIsSeriesPlaylist = explicitIsSeriesPlaylist,
                         remoteSubtitleUrls = remoteSubtitleUrls,
                         remoteItemId = remoteItemId,
                         showResumeBannerOnInitialSeek = showResumeBannerOnInitialSeek,
@@ -478,6 +519,7 @@ class ZakievPlayerController(
         explicitPlaylist: List<PlaylistItem>?,
         explicitPlaylistIndex: Int,
         explicitFolderName: String?,
+        explicitIsSeriesPlaylist: Boolean?,
         remoteSubtitleUrls: List<Pair<String, String>>,
         remoteItemId: String?,
         showResumeBannerOnInitialSeek: Boolean,
@@ -522,6 +564,7 @@ class ZakievPlayerController(
         hasAppliedInitialRestore = false
         hasAppliedPreferredAudio = false
         hasAutoSelectedSiblingSub = false
+        lastChaptersLoadedForDurationMs = -1L
         needsVideoSurfaceRefreshOnReattach = false
         pendingPostReattachFrameRefresh = false
         sawVoutLossDuringPlayback = false
@@ -603,6 +646,9 @@ class ZakievPlayerController(
                     keepCurrentPlaylist -> it.currentPlaylistIndex
                     else -> -1
                 },
+                isSeriesPlaylist = explicitIsSeriesPlaylist ?: if (keepCurrentPlaylist) it.isSeriesPlaylist else false,
+                playbackMarkers = DetectedPlaybackMarkers(),
+                sleepTimerEndedPlayback = false,
                 resumedFromMs = pendingResumePositionMs.takeIf { pos ->
                     pos > 0L && (initialSeekMs == null || showResumeBannerOnInitialSeek)
                 },
@@ -692,6 +738,7 @@ class ZakievPlayerController(
                                 folderName = resolvedPlaylist.folderName,
                                 playlist = resolvedPlaylist.items,
                                 currentPlaylistIndex = resolvedPlaylist.currentIndex,
+                                isSeriesPlaylist = resolvedPlaylist.isSeries,
                             )
                         }
                     }
@@ -1340,13 +1387,74 @@ class ZakievPlayerController(
             currentRemoteItemId = null
             discoveredSiblingSubtitles = emptyList()
             externalSubtitleNames.clear()
+            mainHandler.removeCallbacks(sleepTimerTickRunnable)
+            sleepTimerDeadlineElapsedMs = null
+            lastChaptersLoadedForDurationMs = -1L
             _progress.value = PlaybackProgress()
             _zoomFactor.value = VideoZoomMath.MIN_MANUAL_ZOOM
             _state.value = PlayerUiState(
                 autoPipEnabled = _state.value.autoPipEnabled,
                 manualZoomEnabled = _state.value.manualZoomEnabled,
+                autoPlayNextEpisode = _state.value.autoPlayNextEpisode,
             )
             PlaybackService.stop(appContext)
+        }
+    }
+
+    fun setAutoPlayNextEpisode(enabled: Boolean) {
+        runOnMain {
+            playerPreferencesStore.setAutoPlayNextEpisode(enabled)
+            _state.update { it.copy(autoPlayNextEpisode = enabled) }
+        }
+    }
+
+    fun setSleepTimer(option: SleepTimerOption) {
+        runOnMain {
+            mainHandler.removeCallbacks(sleepTimerTickRunnable)
+            sleepTimerDeadlineElapsedMs = null
+            when (option) {
+                SleepTimerOption.OFF -> {
+                    _state.update {
+                        it.copy(
+                            sleepTimerOption = SleepTimerOption.OFF,
+                            sleepTimerRemainingMs = null,
+                            sleepTimerEndedPlayback = false,
+                        )
+                    }
+                }
+                SleepTimerOption.END_OF_VIDEO -> {
+                    _state.update {
+                        it.copy(
+                            sleepTimerOption = SleepTimerOption.END_OF_VIDEO,
+                            sleepTimerRemainingMs = null,
+                            sleepTimerEndedPlayback = false,
+                        )
+                    }
+                }
+                else -> {
+                    val minutes = option.minutes ?: return@runOnMain
+                    val totalMs = minutes * 60_000L
+                    sleepTimerDeadlineElapsedMs = SystemClock.elapsedRealtime() + totalMs
+                    _state.update {
+                        it.copy(
+                            sleepTimerOption = option,
+                            sleepTimerRemainingMs = totalMs,
+                            sleepTimerEndedPlayback = false,
+                        )
+                    }
+                    mainHandler.postDelayed(sleepTimerTickRunnable, 1000L)
+                }
+            }
+        }
+    }
+
+    fun skipIntro() {
+        runOnMain {
+            val intro = _state.value.playbackMarkers.introWindow ?: return@runOnMain
+            seekTo(intro.endMs, fast = false)
+            if (!_state.value.isPlaying) {
+                play()
+            }
         }
     }
 
@@ -1401,6 +1509,11 @@ class ZakievPlayerController(
             }
             MediaPlayer.Event.EndReached -> {
                 val duration = _progress.value.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
+                val endSleepTriggered = _state.value.sleepTimerOption == SleepTimerOption.END_OF_VIDEO
+                if (endSleepTriggered) {
+                    mainHandler.removeCallbacks(sleepTimerTickRunnable)
+                    sleepTimerDeadlineElapsedMs = null
+                }
                 _progress.value = PlaybackProgress(positionMs = duration, durationMs = duration)
                 _state.update {
                     it.copy(
@@ -1409,6 +1522,9 @@ class ZakievPlayerController(
                         isEnded = true,
                         isTempFastSpeed = false,
                         positionMs = duration,
+                        sleepTimerOption = if (endSleepTriggered) SleepTimerOption.OFF else it.sleepTimerOption,
+                        sleepTimerRemainingMs = if (endSleepTriggered) null else it.sleepTimerRemainingMs,
+                        sleepTimerEndedPlayback = endSleepTriggered,
                     )
                 }
                 persistCurrentProgress(force = true, overridePositionMs = duration)
@@ -1624,6 +1740,36 @@ class ZakievPlayerController(
                 activeAudioTrackId = activeAudio,
                 activeSubtitleTrackId = activeSpu,
             )
+        }
+        refreshChapterMarkers(player)
+    }
+
+    private fun refreshChapterMarkers(player: MediaPlayer) {
+        val durationMs = player.length.takeIf { it > 0L }
+            ?: _progress.value.durationMs.takeIf { it > 0L }
+            ?: _state.value.durationMs
+        if (durationMs <= 0L || lastChaptersLoadedForDurationMs == durationMs) return
+        val rawChapters = runCatching { player.getChapters(-1) }.getOrNull() ?: return
+        lastChaptersLoadedForDurationMs = durationMs
+        if (rawChapters.isEmpty()) {
+            if (_state.value.playbackMarkers != DetectedPlaybackMarkers()) {
+                _state.update { it.copy(playbackMarkers = DetectedPlaybackMarkers()) }
+            }
+            return
+        }
+        val chapters = rawChapters.mapIndexed { idx, ch ->
+            val start = ch.timeOffset.coerceAtLeast(0L)
+            val end = if (ch.duration > 0L) start + ch.duration else start
+            MediaChapter(
+                index = idx,
+                name = ch.name.orEmpty(),
+                startMs = start,
+                endMs = end,
+            )
+        }
+        val markers = ChapterMarkerDetector.detect(chapters, durationMs)
+        if (_state.value.playbackMarkers != markers) {
+            _state.update { it.copy(playbackMarkers = markers) }
         }
     }
 

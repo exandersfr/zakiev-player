@@ -2,7 +2,21 @@ package fr.zakiev.player.model
 
 import androidx.annotation.StringRes
 import fr.zakiev.player.R
+import fr.zakiev.player.util.ChapterMarkerDetector
+import fr.zakiev.player.util.DetectedPlaybackMarkers
 import org.videolan.libvlc.MediaPlayer
+
+enum class SleepTimerOption(val minutes: Int?) {
+    OFF(null),
+    MIN_15(15),
+    MIN_30(30),
+    MIN_45(45),
+    MIN_60(60),
+    END_OF_VIDEO(-1);
+
+    val isActive: Boolean
+        get() = this != OFF
+}
 
 data class TrackOption(
     val id: Int,
@@ -67,6 +81,12 @@ data class PlayerUiState(
     val folderName: String = "",
     val playlist: List<PlaylistItem> = emptyList(),
     val currentPlaylistIndex: Int = -1,
+    val isSeriesPlaylist: Boolean = false,
+    val autoPlayNextEpisode: Boolean = true,
+    val playbackMarkers: DetectedPlaybackMarkers = DetectedPlaybackMarkers(),
+    val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
+    val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerEndedPlayback: Boolean = false,
     val resumedFromMs: Long? = null,
     val statusBanner: String? = null,
     val errorMessage: String? = null,
@@ -95,6 +115,16 @@ data class PlayerUiState(
 
     val previousPlaylistItem: PlaylistItem?
         get() = if (hasPreviousInPlaylist) playlist[currentPlaylistIndex - 1] else null
+
+    val canAutoPlayNext: Boolean
+        get() = isSeriesPlaylist && autoPlayNextEpisode && hasNextInPlaylist && !sleepTimerEndedPlayback
+
+    val nextEpisodePromptStartMs: Long?
+        get() = if (isSeriesPlaylist && hasNextInPlaylist) {
+            ChapterMarkerDetector.nextEpisodePromptStartMs(durationMs, playbackMarkers)
+        } else {
+            null
+        }
 
     val isHorizontalVideo: Boolean
         get() = hasKnownVideoDimensions && videoWidth > videoHeight

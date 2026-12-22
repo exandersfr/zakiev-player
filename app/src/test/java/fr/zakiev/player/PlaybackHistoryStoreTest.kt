@@ -89,6 +89,19 @@ class PlaybackHistoryStoreTest {
             store2.removeRemoteRecords()
             assertEquals(null, store2.getRecord("remote:abc"))
             assertEquals(record, store2.getRecord("movie_1"))
+
+            // Mark as watched -> COMPLETED, no resume
+            store2.markAsWatched(
+                mediaKey = "movie_1",
+                uriString = "file:///movies/a.mkv",
+                filePath = "/movies/a.mkv",
+                title = "Interstellar",
+                durationMs = 7_200_000L,
+            )
+            val watched = store2.getRecord("movie_1")!!
+            assertTrue(ResumePolicy.isCompleted(watched.positionMs, watched.durationMs))
+            assertEquals(WatchStatus.COMPLETED, ResumePolicy.watchStatus(watched.positionMs, watched.durationMs))
+            assertEquals(0L, ResumePolicy.computeResumePosition(watched))
         } finally {
             tempFile.delete()
         }

@@ -1,5 +1,6 @@
 package fr.zakiev.player.ui.library
 
+import fr.zakiev.player.data.LibrarySortOrder
 import fr.zakiev.player.model.MediaMetadata
 import fr.zakiev.player.model.RemoteMediaItem
 import fr.zakiev.player.model.VideoItem
@@ -9,6 +10,9 @@ import fr.zakiev.player.util.NaturalOrderComparator
 sealed interface LocalCatalogEntry {
     val stableKey: String
     val sortTitle: String
+    val sortRecentEpochSec: Long
+    val sortRating: Double
+    val sortYear: Int
 
     data class Movie(
         val video: VideoItem,
@@ -16,6 +20,9 @@ sealed interface LocalCatalogEntry {
     ) : LocalCatalogEntry {
         override val stableKey: String = "lmov:${video.id}"
         override val sortTitle: String = metadata?.title?.ifBlank { video.title } ?: video.title
+        override val sortRecentEpochSec: Long = video.dateModifiedSec
+        override val sortRating: Double = metadata?.rating ?: -1.0
+        override val sortYear: Int = metadata?.year?.toIntOrNull() ?: 0
     }
 
     data class Series(
@@ -31,6 +38,11 @@ sealed interface LocalCatalogEntry {
     ) : LocalCatalogEntry {
         override val stableKey: String = "lser:$seriesKey"
         override val sortTitle: String = title
+        override val sortRecentEpochSec: Long = seasons.maxOfOrNull { s ->
+            s.episodes.maxOfOrNull { it.video.dateModifiedSec } ?: 0L
+        } ?: 0L
+        override val sortRating: Double = rating ?: -1.0
+        override val sortYear: Int = year?.toIntOrNull() ?: 0
         val episodeCount: Int get() = seasons.sumOf { it.episodes.size }
         val previewVideo: VideoItem get() = seasons.first().episodes.first().video
     }
@@ -51,12 +63,18 @@ data class LocalEpisodeEntry(
 sealed interface RemoteCatalogEntry {
     val stableKey: String
     val sortTitle: String
+    val sortRecentEpochSec: Long
+    val sortRating: Double
+    val sortYear: Int
 
     data class Movie(
         val item: RemoteMediaItem,
     ) : RemoteCatalogEntry {
         override val stableKey: String = "rmov:${item.id}"
         override val sortTitle: String = item.tmdb?.title?.ifBlank { item.title } ?: item.title
+        override val sortRecentEpochSec: Long = item.addedAtSec
+        override val sortRating: Double = item.tmdb?.rating ?: -1.0
+        override val sortYear: Int = item.tmdb?.year?.toIntOrNull() ?: 0
     }
 
     data class Series(
@@ -72,6 +90,11 @@ sealed interface RemoteCatalogEntry {
     ) : RemoteCatalogEntry {
         override val stableKey: String = "rser:$seriesKey"
         override val sortTitle: String = title
+        override val sortRecentEpochSec: Long = seasons.maxOfOrNull { s ->
+            s.episodes.maxOfOrNull { it.item.addedAtSec } ?: 0L
+        } ?: 0L
+        override val sortRating: Double = rating ?: -1.0
+        override val sortYear: Int = year?.toIntOrNull() ?: 0
         val episodeCount: Int get() = seasons.sumOf { it.episodes.size }
         val onlineCount: Int get() = seasons.sumOf { s -> s.episodes.count { it.item.isAvailable } }
         val offlineCount: Int get() = episodeCount - onlineCount
@@ -346,4 +369,42 @@ object CatalogGrouper {
             NaturalOrderComparator.compare(a.sortTitle, b.sortTitle)
         }
     }
+
+    fun sortLocal(entries: List<LocalCatalogEntry>, order: LibrarySortOrder): List<LocalCatalogEntry> =
+        when (order) {
+            LibrarySortOrder.TITLE -> entries.sortedWith { a, b ->
+                NaturalOrderComparator.compare(a.sortTitle, b.sortTitle)
+            }
+            LibrarySortOrder.RECENT -> entries.sortedWith(
+                compareByDescending<LocalCatalogEntry> { it.sortRecentEpochSec }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+            LibrarySortOrder.RATING -> entries.sortedWith(
+                compareByDescending<LocalCatalogEntry> { it.sortRating }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+            LibrarySortOrder.YEAR -> entries.sortedWith(
+                compareByDescending<LocalCatalogEntry> { it.sortYear }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+        }
+
+    fun sortRemote(entries: List<RemoteCatalogEntry>, order: LibrarySortOrder): List<RemoteCatalogEntry> =
+        when (order) {
+            LibrarySortOrder.TITLE -> entries.sortedWith { a, b ->
+                NaturalOrderComparator.compare(a.sortTitle, b.sortTitle)
+            }
+            LibrarySortOrder.RECENT -> entries.sortedWith(
+                compareByDescending<RemoteCatalogEntry> { it.sortRecentEpochSec }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+            LibrarySortOrder.RATING -> entries.sortedWith(
+                compareByDescending<RemoteCatalogEntry> { it.sortRating }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+            LibrarySortOrder.YEAR -> entries.sortedWith(
+                compareByDescending<RemoteCatalogEntry> { it.sortYear }
+                    .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+            )
+        }
 }

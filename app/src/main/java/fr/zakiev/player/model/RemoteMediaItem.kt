@@ -52,6 +52,7 @@ data class RemoteMediaItem(
     val tmdb: MediaMetadata?,
     val progressPositionMs: Long = 0L,
     val progressDurationMs: Long = 0L,
+    val addedAtSec: Long = 0L,
 ) {
     val mediaKey: String
         get() = "remote:$id"

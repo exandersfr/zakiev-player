@@ -8,6 +8,7 @@ import fr.zakiev.player.BuildConfig
 import fr.zakiev.player.R
 import fr.zakiev.player.ZakievApp
 import fr.zakiev.player.data.DurationFilterConfig
+import fr.zakiev.player.data.LibrarySortOrder
 import fr.zakiev.player.data.RemoteLibraryResult
 import fr.zakiev.player.data.ResumePolicy
 import fr.zakiev.player.model.DiscoveredServer
@@ -18,6 +19,7 @@ import fr.zakiev.player.model.ServerConnectionConfig
 import fr.zakiev.player.model.VideoFolder
 import fr.zakiev.player.model.VideoItem
 import fr.zakiev.player.ui.tv.TvDeviceDetector
+import fr.zakiev.player.util.AppLanguage
 import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.MediaTitleParser
 import fr.zakiev.player.util.NaturalOrderComparator
@@ -37,6 +39,12 @@ enum class LibraryTab { VIDEOS, FOLDERS }
 enum class LocalFilter { ALL, MOVIES, SERIES }
 enum class RemoteFilter { ALL, MOVIES, SERIES, ONLINE, OFFLINE }
 
+data class RemotePlaylistResolution(
+    val items: List<RemoteMediaItem>,
+    val isSeries: Boolean,
+    val folderLabel: String,
+)
+
 data class LibraryUiState(
     val source: LibrarySource = LibrarySource.LOCAL,
     val isScanning: Boolean = false,
@@ -50,6 +58,9 @@ data class LibraryUiState(
     val durationFilter: DurationFilterConfig = DurationFilterConfig(),
     val manualZoomEnabled: Boolean = false,
     val preferredAudioLanguage: AudioLanguagePreference = AudioLanguagePreference.AUTO,
+    val appLanguage: AppLanguage = AppLanguage.AUTO,
+    val autoPlayNextEpisode: Boolean = true,
+    val librarySortOrder: LibrarySortOrder = LibrarySortOrder.TITLE,
     val selectedLocalSeriesKey: String? = null,
     val selectedLocalSeasonNumber: Int? = null,
     val searchQuery: String = "",
@@ -263,6 +274,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             historyMap = history,
             manualZoomEnabled = playerPrefs.manualZoomEnabled,
             preferredAudioLanguage = playerPrefs.preferredAudioLanguage,
+            appLanguage = playerPrefs.appLanguage,
+            autoPlayNextEpisode = playerPrefs.autoPlayNextEpisode,
+            librarySortOrder = playerPrefs.librarySortOrder,
+            groupedLocalEntries = CatalogGrouper.sortLocal(catalogState.groupedLocalEntries, playerPrefs.librarySortOrder),
+            groupedRemoteEntries = CatalogGrouper.sortRemote(catalogState.groupedRemoteEntries, playerPrefs.librarySortOrder),
             continueWatching = resumable,
             remoteContinueWatching = remoteResumable,
         )
@@ -583,27 +599,33 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun getRemoteFolderPlaylist(item: RemoteMediaItem): List<RemoteMediaItem> {
+    fun resolveRemotePlaylist(item: RemoteMediaItem): RemotePlaylistResolution {
         val grouped = uiState.value.allGroupedRemoteEntries.ifEmpty {
             CatalogGrouper.groupRemote(_localState.value.remoteItems)
         }
-        // Prefer exact season episode order when playing a TV series episode
+        // Full cross-season series episode order (S01E01 -> S01E10 -> S02E01 ...)
         for (entry in grouped) {
             if (entry is RemoteCatalogEntry.Series) {
-                for (season in entry.seasons) {
-                    if (season.episodes.any { it.item.id == item.id }) {
-                        return season.episodes.map { it.item }
-                    }
+                val allEpisodes = entry.seasons.flatMap { season -> season.episodes.map { it.item } }
+                if (allEpisodes.any { it.id == item.id }) {
+                    return RemotePlaylistResolution(
+                        items = allEpisodes,
+                        isSeries = true,
+                        folderLabel = entry.title,
+                    )
                 }
             }
         }
-        val all = _localState.value.remoteItems
-        val sameFolder = all
-            .filter { it.folderId == item.folderId && it.folderId.isNotBlank() }
-            .ifEmpty { all.filter { it.folderName == item.folderName } }
-            .sortedWith { a, b -> NaturalOrderComparator.compare(a.fileName, b.fileName) }
-        return sameFolder.ifEmpty { listOf(item) }
+        // Movies / standalone remote videos: single item so movies never auto-chain
+        return RemotePlaylistResolution(
+            items = listOf(item),
+            isSeries = false,
+            folderLabel = item.folderName,
+        )
     }
+
+    fun getRemoteFolderPlaylist(item: RemoteMediaItem): List<RemoteMediaItem> =
+        resolveRemotePlaylist(item).items
 
     fun selectFolder(folderPath: String?) {
         _localState.update {
@@ -654,7 +676,59 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun removeFromHistory(mediaKey: String) {
         viewModelScope.launch(Dispatchers.IO) {
             app.historyStore.removeRecord(mediaKey)
+            if (mediaKey.startsWith("remote:")) {
+                val remoteId = mediaKey.removePrefix("remote:")
+                val duration = _localState.value.remoteItems.firstOrNull { it.id == remoteId }?.progressDurationMs ?: 0L
+                app.remoteServerClient.reportProgress(remoteId, 0L, duration)
+                _localState.update { state ->
+                    state.copy(
+                        remoteItems = state.remoteItems.map { item ->
+                            if (item.id == remoteId) item.copy(progressPositionMs = 0L) else item
+                        }
+                    )
+                }
+            }
         }
+    }
+
+    fun markLocalVideoWatched(video: VideoItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.historyStore.markAsWatched(
+                mediaKey = video.mediaKey,
+                uriString = video.uri.toString(),
+                filePath = video.filePath,
+                title = app.tmdbRepository.getCached(video.mediaKey)?.playerDisplayTitle ?: video.title,
+                durationMs = video.durationMs,
+            )
+        }
+    }
+
+    fun markRemoteItemWatched(item: RemoteMediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dur = item.progressDurationMs.takeIf { it > 0L }
+                ?: (item.tmdb?.runtimeMinutes?.let { it * 60_000L } ?: 60_000L)
+            val baseUrl = app.remoteServerClient.config.value.baseUrl
+            val uriStr = if (baseUrl.isNotBlank()) item.streamUrl(baseUrl, null) else item.mediaKey
+            app.historyStore.markAsWatched(
+                mediaKey = item.mediaKey,
+                uriString = uriStr,
+                filePath = null,
+                title = item.displayTitle,
+                durationMs = dur,
+            )
+            app.remoteServerClient.reportProgress(item.id, dur, dur)
+            _localState.update { state ->
+                state.copy(
+                    remoteItems = state.remoteItems.map { cur ->
+                        if (cur.id == item.id) cur.copy(progressPositionMs = dur, progressDurationMs = dur) else cur
+                    }
+                )
+            }
+        }
+    }
+
+    fun resetRemoteItemProgress(item: RemoteMediaItem) {
+        removeFromHistory(item.mediaKey)
     }
 
     fun prefetchVideoMetadata(video: VideoItem, forceRefresh: Boolean = false) {
@@ -727,6 +801,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun savePreferredAudioLanguage(language: AudioLanguagePreference) {
         app.playerPreferencesStore.setPreferredAudioLanguage(language)
+    }
+
+    fun saveAppLanguage(language: AppLanguage): Boolean =
+        app.playerPreferencesStore.setAppLanguage(language)
+
+    fun refreshAppLanguageFromSystem() {
+        app.playerPreferencesStore.refreshAppLanguageFromSystem()
+    }
+
+    fun saveAutoPlayNextEpisode(enabled: Boolean) {
+        app.playerPreferencesStore.setAutoPlayNextEpisode(enabled)
+    }
+
+    fun saveLibrarySortOrder(order: LibrarySortOrder) {
+        app.playerPreferencesStore.setLibrarySortOrder(order)
     }
 
     companion object {

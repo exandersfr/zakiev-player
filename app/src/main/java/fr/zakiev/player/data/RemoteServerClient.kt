@@ -466,6 +466,7 @@ class RemoteServerClient(private val context: Context) {
             tmdb = tmdbMeta,
             progressPositionMs = progObj?.optLong("positionMs", 0L)?.coerceAtLeast(0L) ?: 0L,
             progressDurationMs = progObj?.optLong("durationMs", 0L)?.coerceAtLeast(0L) ?: 0L,
+            addedAtSec = obj.optLong("addedAt", 0L).coerceAtLeast(0L),
         )
     }
 

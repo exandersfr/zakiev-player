@@ -126,11 +126,13 @@ class MainActivity : ComponentActivity() {
                     onOpenRemoteVideo = { remoteItem ->
                         val cfg = app.remoteServerClient.config.value
                         if (cfg.isConfigured && remoteItem.isAvailable) {
-                            val playlist = viewModel.getRemoteFolderPlaylist(remoteItem)
+                            val resolved = viewModel.resolveRemotePlaylist(remoteItem)
                             app.playerController.openRemoteMedia(
                                 item = remoteItem,
-                                folderPlaylist = playlist,
+                                folderPlaylist = resolved.items,
                                 baseUrl = cfg.baseUrl,
+                                isSeriesPlaylist = resolved.isSeries,
+                                playlistLabel = resolved.folderLabel,
                             )
                             startActivity(
                                 Intent(this, PlayerActivity::class.java).apply {

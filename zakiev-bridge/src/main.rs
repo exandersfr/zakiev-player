@@ -73,6 +73,8 @@ enum UiEvent {
     ClosePlayback,
     PlayerCmd(PlayerIpcCommand),
     SyncPlayerGeometry,
+    TrayRestore,
+    TrayQuit,
     ExitAfterUpdate,
 }
 
@@ -84,6 +86,8 @@ enum IpcCommand {
     PickFolder,
     Rescan,
     RemoveItem { id: String },
+    MarkWatched { id: String },
+    ResetProgress { id: String },
     RegeneratePin,
     SaveSettings {
         #[serde(rename = "serverName", default)]
@@ -94,6 +98,14 @@ enum IpcCommand {
         new_tmdb: String,
         #[serde(rename = "preferredAudioLang", default)]
         preferred_audio_lang: Option<String>,
+        #[serde(rename = "uiLanguage", default)]
+        ui_language: Option<String>,
+        #[serde(rename = "autoPlayNextEpisode", default)]
+        auto_play_next_episode: Option<bool>,
+        #[serde(rename = "minimizeToTray", default)]
+        minimize_to_tray: Option<bool>,
+        #[serde(rename = "launchAtStartup", default)]
+        launch_at_startup: Option<bool>,
     },
     SearchTmdb { query: String },
     ApplyTmdb {
@@ -125,6 +137,7 @@ enum IpcCommand {
         #[serde(rename = "startFromBeginning", default)]
         start_from_beginning: bool,
     },
+    QuitApp,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +155,13 @@ enum PlayerIpcCommand {
     SetSubtitleTrack { id: Option<i64> },
     ToggleSubtitles,
     PickExternalSubtitle,
+    AdjustSubDelay {
+        #[serde(rename = "deltaSecs")]
+        delta_secs: f64,
+    },
+    ResetSubDelay,
+    SkipIntro,
+    SetAutoPlayNext { enabled: bool },
     SetAspectMode { mode: String },
     ToggleFullscreen,
     DragWindow,
@@ -318,6 +338,416 @@ mod win_video_host {
     pub fn destroy_hwnd(_hwnd: isize) {}
 }
 
+#[cfg(target_os = "windows")]
+mod win_autostart {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+    };
+
+    const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const VALUE_NAME: &str = "ZakievBridge";
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn set_startup_enabled(enabled: bool) -> Result<(), String> {
+        let subkey_w = to_wide(RUN_SUBKEY);
+        let val_w = to_wide(VALUE_NAME);
+        let mut hkey: HKEY = ptr::null_mut();
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return Err(crate::i18n::pick6(
+                "Impossible d'accéder au registre Windows de démarrage.",
+                "Unable to access Windows startup registry key.",
+                "No se pudo acceder al registro de inicio de Windows.",
+                "Não foi possível acessar o registro de inicialização do Windows.",
+                "Zugriff auf den Windows-Autostart-Registrierungsschlüssel fehlgeschlagen.",
+                "Impossibile accedere al registro di avvio di Windows.",
+            )
+            .to_string());
+        }
+
+        let res = if enabled {
+            let exe = std::env::current_exe().map_err(|_| "current_exe unavailable".to_string())?;
+            let cmd = format!("\"{}\" --minimized", exe.to_string_lossy());
+            let data_w = to_wide(&cmd);
+            let set_rc = unsafe {
+                RegSetValueExW(
+                    hkey,
+                    val_w.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data_w.as_ptr() as *const u8,
+                    (data_w.len() * 2) as u32,
+                )
+            };
+            if set_rc == ERROR_SUCCESS {
+                Ok(())
+            } else {
+                Err(crate::i18n::pick6(
+                    "Impossible d'activer le lancement au démarrage de Windows.",
+                    "Failed to enable Launch with Windows.",
+                    "No se pudo activar el inicio con Windows.",
+                    "Falha ao ativar a inicialização com o Windows.",
+                    "Autostart mit Windows konnte nicht aktiviert werden.",
+                    "Impossibile attivare l'avvio con Windows.",
+                )
+                .to_string())
+            }
+        } else {
+            let del_rc = unsafe { RegDeleteValueW(hkey, val_w.as_ptr()) };
+            if del_rc == ERROR_SUCCESS || del_rc == ERROR_FILE_NOT_FOUND {
+                Ok(())
+            } else {
+                Err(crate::i18n::pick6(
+                    "Impossible de désactiver le lancement au démarrage de Windows.",
+                    "Failed to disable Launch with Windows.",
+                    "No se pudo desactivar el inicio con Windows.",
+                    "Falha ao desativar a inicialização com o Windows.",
+                    "Autostart mit Windows konnte nicht deaktiviert werden.",
+                    "Impossibile disattivare l'avvio con Windows.",
+                )
+                .to_string())
+            }
+        };
+
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        res
+    }
+
+    pub fn is_startup_enabled() -> bool {
+        let subkey_w = to_wide(RUN_SUBKEY);
+        let val_w = to_wide(VALUE_NAME);
+        let mut hkey: HKEY = ptr::null_mut();
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut hkey,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return false;
+        }
+        let mut reg_type: u32 = 0;
+        let mut size: u32 = 0;
+        let q = unsafe {
+            RegQueryValueExW(
+                hkey,
+                val_w.as_ptr(),
+                ptr::null_mut(),
+                &mut reg_type,
+                ptr::null_mut(),
+                &mut size,
+            )
+        };
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        q == ERROR_SUCCESS && size > 2
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_autostart {
+    pub fn set_startup_enabled(_enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn is_startup_enabled() -> bool {
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_tray {
+    use super::UiEvent;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::OnceLock;
+    use tao::event_loop::EventLoopProxy;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+        NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+        GetCursorPos, LoadIconW, LoadImageW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+        SetForegroundWindow, TrackPopupMenu, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
+        LR_SHARED, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+        TPM_RIGHTALIGN, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
+        WM_RBUTTONUP, WNDCLASSW,
+    };
+
+    const TRAY_UID: u32 = 1;
+    const WM_TRAY_ICON: u32 = WM_APP + 101;
+    const MENU_OPEN: usize = 1001;
+    const MENU_QUIT: usize = 1002;
+
+    static TRAY_PROXY: OnceLock<EventLoopProxy<UiEvent>> = OnceLock::new();
+    static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+    static BALLOON_SHOWN_ONCE: AtomicBool = AtomicBool::new(false);
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn copy_wide_slice(dst: &mut [u16], text: &str) {
+        dst.fill(0);
+        if dst.is_empty() {
+            return;
+        }
+        let max_chars = dst.len() - 1;
+        for (i, unit) in text.encode_utf16().take(max_chars).enumerate() {
+            dst[i] = unit;
+        }
+    }
+
+    unsafe fn load_app_tray_icon() -> HICON {
+        let hinstance = GetModuleHandleW(ptr::null());
+        let icon = LoadImageW(
+            hinstance,
+            1 as *const u16,
+            IMAGE_ICON,
+            16,
+            16,
+            LR_DEFAULTCOLOR | LR_SHARED,
+        );
+        if !icon.is_null() {
+            icon as HICON
+        } else {
+            LoadIconW(ptr::null_mut(), IDI_APPLICATION)
+        }
+    }
+
+    unsafe fn add_icon(hwnd: HWND) {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_UID;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY_ICON;
+        nid.hIcon = load_app_tray_icon();
+        copy_wide_slice(&mut nid.szTip, "Zakiev Bridge");
+        Shell_NotifyIconW(NIM_ADD, &nid);
+    }
+
+    unsafe extern "system" fn tray_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let taskbar_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
+        if taskbar_msg != 0 && msg == taskbar_msg {
+            add_icon(hwnd);
+            return 0;
+        }
+
+        if msg == WM_TRAY_ICON {
+            let ev = (lparam & 0xFFFF) as u32;
+            match ev {
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                    if let Some(px) = TRAY_PROXY.get() {
+                        let _ = px.send_event(UiEvent::TrayRestore);
+                    }
+                    return 0;
+                }
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    SetForegroundWindow(hwnd);
+                    let hmenu = CreatePopupMenu();
+                    if !hmenu.is_null() {
+                        let open_txt = to_wide(crate::i18n::pick6(
+                            "Ouvrir Zakiev Bridge",
+                            "Open Zakiev Bridge",
+                            "Abrir Zakiev Bridge",
+                            "Abrir Zakiev Bridge",
+                            "Zakiev Bridge öffnen",
+                            "Apri Zakiev Bridge",
+                        ));
+                        let quit_txt = to_wide(crate::i18n::pick6(
+                            "Quitter Zakiev Bridge",
+                            "Quit Zakiev Bridge",
+                            "Salir de Zakiev Bridge",
+                            "Sair do Zakiev Bridge",
+                            "Zakiev Bridge beenden",
+                            "Esci da Zakiev Bridge",
+                        ));
+                        AppendMenuW(hmenu, MF_STRING, MENU_OPEN, open_txt.as_ptr());
+                        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
+                        AppendMenuW(hmenu, MF_STRING, MENU_QUIT, quit_txt.as_ptr());
+
+                        let cmd = TrackPopupMenu(
+                            hmenu,
+                            TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                            pt.x,
+                            pt.y,
+                            0,
+                            hwnd,
+                            ptr::null(),
+                        );
+                        DestroyMenu(hmenu);
+                        PostMessageW(hwnd, WM_NULL, 0, 0);
+
+                        if let Some(px) = TRAY_PROXY.get() {
+                            if cmd == MENU_OPEN as i32 {
+                                let _ = px.send_event(UiEvent::TrayRestore);
+                            } else if cmd == MENU_QUIT as i32 {
+                                let _ = px.send_event(UiEvent::TrayQuit);
+                            }
+                        }
+                    }
+                    return 0;
+                }
+                _ => {}
+            }
+        }
+
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    pub struct TrayIcon {
+        hwnd: isize,
+    }
+
+    impl TrayIcon {
+        pub fn new(proxy: EventLoopProxy<UiEvent>) -> Self {
+            let _ = TRAY_PROXY.set(proxy);
+            unsafe {
+                let tb_name = to_wide("TaskbarCreated");
+                TASKBAR_CREATED_MSG.store(RegisterWindowMessageW(tb_name.as_ptr()), Ordering::Relaxed);
+
+                let hinstance = GetModuleHandleW(ptr::null());
+                let class_name = to_wide("ZakievTrayMsgClass");
+                let wc = WNDCLASSW {
+                    style: 0,
+                    lpfnWndProc: Some(tray_wnd_proc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: hinstance,
+                    hIcon: ptr::null_mut(),
+                    hCursor: ptr::null_mut(),
+                    hbrBackground: ptr::null_mut(),
+                    lpszMenuName: ptr::null(),
+                    lpszClassName: class_name.as_ptr(),
+                };
+                let _ = RegisterClassW(&wc);
+
+                let hwnd = CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    ptr::null(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    hinstance,
+                    ptr::null(),
+                );
+                if !hwnd.is_null() {
+                    add_icon(hwnd);
+                }
+                Self {
+                    hwnd: hwnd as isize,
+                }
+            }
+        }
+
+        pub fn notify_minimized_once(&self) {
+            if self.hwnd == 0 || BALLOON_SHOWN_ONCE.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            unsafe {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = self.hwnd as HWND;
+                nid.uID = TRAY_UID;
+                nid.uFlags = NIF_INFO;
+                nid.dwInfoFlags = NIIF_INFO;
+                copy_wide_slice(&mut nid.szInfoTitle, "Zakiev Bridge");
+                copy_wide_slice(
+                    &mut nid.szInfo,
+                    crate::i18n::pick6(
+                        "Le serveur reste actif en arrière-plan. Clique sur l'icône pour rouvrir.",
+                        "Server stays active in the background. Click the tray icon to reopen.",
+                        "El servidor sigue activo en segundo plano. Haz clic en el icono para reabrir.",
+                        "O servidor continua ativo em segundo plano. Clique no ícone para reabrir.",
+                        "Der Server bleibt im Hintergrund aktiv. Klicke auf das Symbol zum Öffnen.",
+                        "Il server resta attivo in background. Clicca sull'icona per riaprire.",
+                    ),
+                );
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+            }
+        }
+
+        pub fn destroy(&mut self) {
+            if self.hwnd != 0 {
+                unsafe {
+                    let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                    nid.hWnd = self.hwnd as HWND;
+                    nid.uID = TRAY_UID;
+                    Shell_NotifyIconW(NIM_DELETE, &nid);
+                    let _ = DestroyWindow(self.hwnd as HWND);
+                }
+                self.hwnd = 0;
+            }
+        }
+    }
+
+    impl Drop for TrayIcon {
+        fn drop(&mut self) {
+            self.destroy();
+        }
+    }
+
+    pub fn bring_to_front(main_hwnd: isize) {
+        if main_hwnd != 0 {
+            unsafe {
+                SetForegroundWindow(main_hwnd as HWND);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_tray {
+    use super::UiEvent;
+    use tao::event_loop::EventLoopProxy;
+
+    pub struct TrayIcon;
+    impl TrayIcon {
+        pub fn new(_proxy: EventLoopProxy<UiEvent>) -> Self {
+            Self
+        }
+        pub fn notify_minimized_once(&self) {}
+        pub fn destroy(&mut self) {}
+    }
+    pub fn bring_to_front(_main_hwnd: isize) {}
+}
+
 fn series_group_key_for_item(item: &MediaItem) -> Option<(String, Option<i32>, Option<i32>)> {
     if let Some(m) = item.tmdb.as_ref() {
         if m.is_episode || m.media_type == "tv" || m.season_number.is_some() {
@@ -353,7 +783,10 @@ async fn prepare_playback_request(
 ) -> Result<PlaybackOpenRequest, String> {
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
-    let preferred_audio_lang = state.config.read().await.preferred_audio_lang.clone();
+    let (preferred_audio_lang, auto_play_next_episode) = {
+        let cfg = state.config.read().await;
+        (cfg.preferred_audio_lang.clone(), cfg.auto_play_next_episode)
+    };
     let ts_cache = state.ts_magic_cache.clone();
     let target_id = item_id.to_string();
 
@@ -495,6 +928,8 @@ async fn prepare_playback_request(
                 "id": target.id,
                 "title": display_title,
                 "subtitle": display_subtitle,
+                "isSeries": target_series.is_some(),
+                "autoPlayNextEpisode": auto_play_next_episode,
                 "tmdb": target.tmdb,
                 "playlist": playlist_json,
             }
@@ -544,11 +979,22 @@ fn detect_local_lan_ips(port: u16) -> Vec<String> {
 }
 
 async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
-    let (server_name, preferred_audio_lang) = {
+    let (
+        server_name,
+        preferred_audio_lang,
+        ui_language,
+        auto_play_next_episode,
+        minimize_to_tray,
+        launch_at_startup,
+    ) = {
         let cfg = state.config.read().await;
         (
             cfg.server_name.clone(),
             normalize_preferred_audio_lang(&cfg.preferred_audio_lang).to_string(),
+            i18n::normalize_ui_language(&cfg.ui_language).to_string(),
+            cfg.auto_play_next_episode,
+            cfg.minimize_to_tray,
+            cfg.launch_at_startup,
         )
     };
     let display_pin = state.cached_display_pin.read().await.clone();
@@ -630,6 +1076,10 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
         "hasCustomTmdb": has_custom_tmdb,
         "preferredAudioLang": preferred_audio_lang,
+        "uiLanguage": ui_language,
+        "autoPlayNextEpisode": auto_play_next_episode,
+        "minimizeToTray": minimize_to_tray,
+        "launchAtStartup": launch_at_startup,
         "officialRepo": OFFICIAL_GITHUB_REPO,
         "items": ui_items,
     })
@@ -848,6 +1298,7 @@ async fn handle_ipc_command(
     proxy: EventLoopProxy<UiEvent>,
     latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>>,
     engine_install_running: Arc<AtomicBool>,
+    minimize_to_tray_flag: Arc<AtomicBool>,
 ) {
     match cmd {
         IpcCommand::Init => {
@@ -951,13 +1402,101 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Lien retiré du catalogue (fichier disque intact).",
-                            "Removed from library (file on disk untouched)."
+                            "Removed from library (file on disk untouched).",
+                            "Eliminado de la biblioteca (archivo en disco intacto).",
+                            "Removido da biblioteca (arquivo no disco intacto).",
+                            "Aus Bibliothek entfernt (Datei auf Datenträger bleibt erhalten).",
+                            "Rimosso dalla libreria (file su disco intatto)."
                         )
                     }),
                 );
             }
+        }
+        IpcCommand::MarkWatched { id } => {
+            let item_opt = state.catalog.read().await.iter().find(|i| i.id == id).cloned();
+            if let Some(item) = item_opt {
+                let existing_dur = state
+                    .progress
+                    .read()
+                    .await
+                    .get(&id)
+                    .map(|p| p.duration_ms)
+                    .unwrap_or(0);
+                let dur = if existing_dur > 0 {
+                    existing_dur
+                } else {
+                    item.tmdb
+                        .as_ref()
+                        .and_then(|t| t.runtime_minutes)
+                        .filter(|m| *m > 0)
+                        .map(|m| (m as u64) * 60_000)
+                        .unwrap_or(60_000)
+                };
+                let rec = ProgressRecord {
+                    position_ms: dur,
+                    duration_ms: dur,
+                    updated_at: unix_now_secs(),
+                };
+                {
+                    let mut prog = state.progress.write().await;
+                    prog.insert(id.clone(), rec.clone());
+                }
+                if let Ok(mut pending) = state.progress_pending_ui.lock() {
+                    pending.insert(id, rec);
+                }
+                state.progress_ui_notify.notify_one();
+                state.progress_dirty.store(true, Ordering::Release);
+                state.progress_flush_notify.notify_one();
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Marqué comme vu.",
+                            "Marked as watched.",
+                            "Marcado como visto.",
+                            "Marcado como assistido.",
+                            "Als gesehen markiert.",
+                            "Segnato come visto."
+                        )
+                    }),
+                );
+            }
+        }
+        IpcCommand::ResetProgress { id } => {
+            let existed = {
+                let mut prog = state.progress.write().await;
+                prog.remove(&id).is_some()
+            };
+            let cleared = ProgressRecord {
+                position_ms: 0,
+                duration_ms: 0,
+                updated_at: unix_now_secs(),
+            };
+            if let Ok(mut pending) = state.progress_pending_ui.lock() {
+                pending.insert(id, cleared);
+            }
+            state.progress_ui_notify.notify_one();
+            if existed {
+                state.progress_dirty.store(true, Ordering::Release);
+                state.progress_flush_notify.notify_one();
+            }
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "toast",
+                    "message": i18n::pick6(
+                        "Progression remise à zéro.",
+                        "Progress reset.",
+                        "Progreso restablecido.",
+                        "Progresso zerado.",
+                        "Fortschritt zurückgesetzt.",
+                        "Avanzamento azzerato."
+                    )
+                }),
+            );
         }
         IpcCommand::RegeneratePin => {
             // Compute Argon2id + DPAPI off the config write lock
@@ -991,6 +1530,10 @@ async fn handle_ipc_command(
             new_pin,
             new_tmdb,
             preferred_audio_lang,
+            ui_language,
+            auto_play_next_episode,
+            minimize_to_tray,
+            launch_at_startup,
         } => {
             let pin_trim = new_pin.trim().to_string();
             let tmdb_trim = new_tmdb.trim().to_string();
@@ -999,9 +1542,13 @@ async fn handle_ipc_command(
             let prepared = tokio::task::spawn_blocking(move || {
                 let pin_update = if !pin_trim.is_empty() {
                     if pin_trim.len() < 4 || pin_trim.len() > 32 {
-                        return Err(i18n::pick(
+                        return Err(i18n::pick6(
                             "Le code PIN doit contenir entre 4 et 32 caractères.",
                             "PIN must be between 4 and 32 characters.",
+                            "El código PIN debe tener entre 4 y 32 caracteres.",
+                            "O código PIN deve ter entre 4 e 32 caracteres.",
+                            "Der PIN-Code muss zwischen 4 und 32 Zeichen lang sein.",
+                            "Il codice PIN deve avere tra 4 e 32 caratteri.",
                         )
                         .to_string());
                     }
@@ -1029,7 +1576,14 @@ async fn handle_ipc_command(
 
             match prepared {
                 Ok(Ok((pin_update, tmdb_update))) => {
-                    {
+                    let mut startup_err: Option<String> = None;
+                    if let Some(startup_val) = launch_at_startup {
+                        if let Err(e) = win_autostart::set_startup_enabled(startup_val) {
+                            startup_err = Some(e);
+                        }
+                    }
+
+                    let (effective_auto_next, lang_updated) = {
                         let mut cfg = state.config.write().await;
                         let clean_name: String = server_name.trim().chars().take(48).collect();
                         if !clean_name.is_empty() {
@@ -1046,7 +1600,29 @@ async fn handle_ipc_command(
                             cfg.preferred_audio_lang =
                                 normalize_preferred_audio_lang(lang_raw).to_string();
                         }
-                    }
+                        let mut lang_changed = false;
+                        if let Some(ref ui_lang_raw) = ui_language {
+                            let norm = i18n::normalize_ui_language(ui_lang_raw);
+                            if cfg.ui_language != norm {
+                                cfg.ui_language = norm.to_string();
+                                lang_changed = true;
+                            }
+                            i18n::set_override_code(norm);
+                        }
+                        if let Some(auto_next) = auto_play_next_episode {
+                            cfg.auto_play_next_episode = auto_next;
+                        }
+                        if let Some(min_tray) = minimize_to_tray {
+                            cfg.minimize_to_tray = min_tray;
+                            minimize_to_tray_flag.store(min_tray, Ordering::Release);
+                        }
+                        if let Some(startup_val) = launch_at_startup {
+                            if startup_err.is_none() {
+                                cfg.launch_at_startup = startup_val;
+                            }
+                        }
+                        (cfg.auto_play_next_episode, lang_changed)
+                    };
                     if let Some((raw_pin, _, _)) = pin_update {
                         *state.cached_display_pin.write().await = raw_pin;
                     }
@@ -1054,12 +1630,32 @@ async fn handle_ipc_command(
                         *state.cached_custom_tmdb_key.write().await = raw_tmdb;
                     }
                     state.save_config().await;
+                    if lang_updated {
+                        push_player_event(
+                            &proxy,
+                            serde_json::json!({ "type": "lang", "lang": i18n::code() }),
+                        );
+                    }
+                    push_player_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "auto_play_next",
+                            "enabled": effective_auto_next,
+                        }),
+                    );
                     push_event(&proxy, build_ui_state_payload(&state).await);
                     push_event(
                         &proxy,
                         serde_json::json!({
                             "type": "toast",
-                            "message": i18n::pick("Paramètres enregistrés.", "Settings saved.")
+                            "message": startup_err.unwrap_or_else(|| i18n::pick6(
+                                "Paramètres enregistrés.",
+                                "Settings saved.",
+                                "Ajustes guardados.",
+                                "Configurações salvas.",
+                                "Einstellungen gespeichert.",
+                                "Impostazioni salvate."
+                            ).to_string())
                         }),
                     );
                 }
@@ -1490,6 +2086,9 @@ async fn handle_ipc_command(
                 }
             }
         }
+        IpcCommand::QuitApp => {
+            let _ = proxy.send_event(UiEvent::TrayQuit);
+        }
     }
 }
 
@@ -1497,6 +2096,27 @@ fn main() {
     cleanup_old_binary_if_present();
 
     let state = Arc::new(AppState::load_or_init(data_dir()));
+    let (init_ui_lang, init_min_to_tray, init_launch_startup) = {
+        let cfg = state.config.blocking_read();
+        (
+            cfg.ui_language.clone(),
+            cfg.minimize_to_tray,
+            cfg.launch_at_startup,
+        )
+    };
+    i18n::set_override_code(&init_ui_lang);
+
+    // Keep Windows Run registry synced with current exe path if enabled, or reflect manual OS disable
+    if init_launch_startup {
+        let _ = win_autostart::set_startup_enabled(true);
+    } else if win_autostart::is_startup_enabled() {
+        let mut cfg = state.config.blocking_write();
+        cfg.launch_at_startup = true;
+    }
+
+    let minimize_to_tray_flag = Arc::new(AtomicBool::new(init_min_to_tray));
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+
     let latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>> =
         Arc::new(tokio::sync::RwLock::new(None));
 
@@ -1583,8 +2203,11 @@ fn main() {
         .with_title("Zakiev Bridge")
         .with_inner_size(LogicalSize::new(1040.0, 740.0))
         .with_min_inner_size(LogicalSize::new(760.0, 540.0))
+        .with_visible(!start_minimized)
         .build(&event_loop)
         .expect("Failed to create Zakiev Bridge window");
+
+    let mut tray_icon = win_tray::TrayIcon::new(proxy.clone());
 
     #[cfg(target_os = "windows")]
     let main_hwnd: isize = window.hwnd();
@@ -1625,6 +2248,8 @@ fn main() {
     let px_ipc = proxy.clone();
     let upd_ipc = latest_update.clone();
     let eng_ipc = Arc::new(AtomicBool::new(false));
+    let tray_flag_ipc = minimize_to_tray_flag.clone();
+    let tray_flag_close = minimize_to_tray_flag.clone();
 
     let px_player_ipc = proxy.clone();
 
@@ -1677,8 +2302,9 @@ fn main() {
                 let px = px_ipc.clone();
                 let upd = upd_ipc.clone();
                 let eng = eng_ipc.clone();
+                let tray_f = tray_flag_ipc.clone();
                 rt_ipc.spawn(async move {
-                    handle_ipc_command(cmd, st, px, upd, eng).await;
+                    handle_ipc_command(cmd, st, px, upd, eng, tray_f).await;
                 });
             }
         })
@@ -1772,6 +2398,12 @@ fn main() {
                     return;
                 }
                 if window_id == main_window_id {
+                    if tray_flag_close.load(Ordering::Acquire) {
+                        window.set_visible(false);
+                        tray_icon.notify_minimized_once();
+                        return;
+                    }
+                    tray_icon.destroy();
                     if let Some(p) = mpv_player.take() {
                         p.stop();
                         drop(p);
@@ -1782,6 +2414,35 @@ fn main() {
                     }
                     *control_flow = ControlFlow::Exit;
                 }
+            }
+            Event::UserEvent(UiEvent::TrayRestore) => {
+                window.set_visible(true);
+                if window.is_minimized() {
+                    window.set_minimized(false);
+                }
+                window.set_focus();
+                win_tray::bring_to_front(main_hwnd);
+                if player_active {
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        true,
+                        false,
+                    );
+                }
+            }
+            Event::UserEvent(UiEvent::TrayQuit) => {
+                tray_icon.destroy();
+                if let Some(p) = mpv_player.take() {
+                    p.stop();
+                    drop(p);
+                }
+                win_video_host::destroy_hwnd(video_hwnd);
+                if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
+                    rt_exit.block_on(st_exit.save_progress(true));
+                }
+                *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
                 window_id,
@@ -2102,6 +2763,45 @@ fn main() {
                         }
                     }
                 }
+                PlayerIpcCommand::AdjustSubDelay { delta_secs } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.adjust_sub_delay(delta_secs);
+                        push_player_event(
+                            &px_player,
+                            serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
+                        );
+                    }
+                }
+                PlayerIpcCommand::ResetSubDelay => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_sub_delay(0.0);
+                        push_player_event(
+                            &px_player,
+                            serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
+                        );
+                    }
+                }
+                PlayerIpcCommand::SkipIntro => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.skip_intro();
+                    }
+                }
+                PlayerIpcCommand::SetAutoPlayNext { enabled } => {
+                    let st_an = st_player.clone();
+                    let px_an = px_player.clone();
+                    rt_player.spawn(async move {
+                        {
+                            let mut cfg = st_an.config.write().await;
+                            cfg.auto_play_next_episode = enabled;
+                        }
+                        st_an.save_config().await;
+                        push_player_event(
+                            &px_an,
+                            serde_json::json!({ "type": "auto_play_next", "enabled": enabled }),
+                        );
+                        push_event(&px_an, build_ui_state_payload(&st_an).await);
+                    });
+                }
                 PlayerIpcCommand::SetAspectMode { mode } => {
                     if let Some(ref p) = mpv_player {
                         let _ = p.set_aspect_mode(&mode);
@@ -2174,6 +2874,7 @@ fn main() {
                 }
             },
             Event::UserEvent(UiEvent::ExitAfterUpdate) => {
+                tray_icon.destroy();
                 if let Some(p) = mpv_player.take() {
                     p.stop();
                     drop(p);
@@ -2322,6 +3023,31 @@ mod e2e_tests {
             .unwrap();
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // 9. Progress save and reset (positionMs=0 removes progress record cleanly)
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/progress/{item_id}"))
+            .header("host", "127.0.0.1:8765")
+            .header("authorization", format!("Bearer {session_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"positionMs":120000,"durationMs":600000}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert!(state.progress.read().await.contains_key(&item_id));
+
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/progress/{item_id}"))
+            .header("host", "127.0.0.1:8765")
+            .header("authorization", format!("Bearer {session_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"positionMs":0,"durationMs":600000}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert!(!state.progress.read().await.contains_key(&item_id));
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

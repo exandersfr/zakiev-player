@@ -5,6 +5,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const BRIDGE_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Internal micro-patch revision for same-version hotfixes (0 = base release, 1+ = hotfix).
+pub const BRIDGE_PATCH_REV: u32 = 0;
+/// Additive LAN protocol contract version (kept backwards-compatible across app/Bridge versions).
+pub const BRIDGE_API_VERSION: u32 = 1;
+pub const MIN_CLIENT_API_VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 8765;
 pub const DISCOVERY_UDP_PORT: u16 = 8766;
 pub const OFFICIAL_GITHUB_REPO: &str = match option_env!("ZAKIEV_GITHUB_REPO") {
@@ -293,6 +298,8 @@ pub struct UpdateCheckResult {
     pub current_version: String,
     pub latest_version: Option<String>,
     pub has_update: bool,
+    pub is_micro_patch: bool,
+    pub latest_patch_rev: Option<u32>,
     pub asset_name: Option<String>,
     pub download_url: Option<String>,
     pub checksums_url: Option<String>,

@@ -270,6 +270,10 @@
       box-shadow: 0 0 10px rgba(34, 197, 94, 0.7);
       flex-shrink: 0;
     }
+    .led-dot.offline {
+      background: var(--amber);
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.7);
+    }
     .lan-urls {
       display: flex;
       gap: 6px;
@@ -1069,7 +1073,7 @@
         <div>
           <div class="brand-title">
             <span id="brandServerName">Zakiev Bridge</span>
-            <span class="version-pill" id="versionPill">v2.3.0</span>
+            <span class="version-pill" id="versionPill">v2.3.1</span>
           </div>
           <div class="brand-sub" data-i18n="brandSub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
         </div>
@@ -1102,8 +1106,8 @@
     <section class="connect-card">
       <div>
         <div class="status-row">
-          <span class="led-dot"></span>
-          <span data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
+          <span class="led-dot" id="lanLed"></span>
+          <span id="lanStatusText" data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
         </div>
         <div style="font-size:12px;color:var(--muted);" data-i18n="lanHint">
           Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
@@ -1300,7 +1304,7 @@
         </svg>
         <div>
           <h3 style="margin:0;">Zakiev Bridge</h3>
-          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.3.0</div>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.3.1</div>
         </div>
       </div>
 

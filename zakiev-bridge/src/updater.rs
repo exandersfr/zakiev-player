@@ -1,4 +1,4 @@
-use crate::models::{UpdateCheckResult, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO};
+use crate::models::{UpdateCheckResult, BRIDGE_PATCH_REV, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO};
 use crate::security::{is_reparse_point_or_symlink, parse_sha256_sums, sha256_hex_file};
 use futures_util::StreamExt;
 use reqwest::redirect::Policy;
@@ -12,6 +12,7 @@ use tokio::io::AsyncWriteExt;
 
 const MAX_API_BYTES: usize = 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
+const MAX_PATCH_MANIFEST_BYTES: usize = 16 * 1024;
 const MAX_EXE_BYTES: u64 = 100 * 1024 * 1024;
 
 pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
@@ -29,6 +30,39 @@ pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
     let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
     Some((major, minor, patch))
+}
+
+/// Parses an optional micro-patch suffix such as `v2.3.1-2`, `v2.3.1-p2`, or `v2.3.1-patch2`.
+pub fn parse_patch_suffix(raw: &str) -> u32 {
+    let Some((_, suffix)) = raw.trim().split_once('-') else {
+        return 0;
+    };
+    let s = suffix.trim().to_ascii_lowercase();
+    let digits = s
+        .strip_prefix("patch")
+        .or_else(|| s.strip_prefix('p'))
+        .unwrap_or(&s)
+        .trim_start_matches(['.', '-', '_']);
+    digits.parse::<u32>().unwrap_or(0)
+}
+
+pub fn should_apply_micro_patch(
+    remote_patch: u32,
+    local_patch: u32,
+    remote_sha256: Option<&str>,
+    current_exe_sha256: Option<&str>,
+) -> bool {
+    if remote_patch <= local_patch {
+        return false;
+    }
+    if let (Some(rem), Some(cur)) = (remote_sha256, current_exe_sha256) {
+        let r = rem.trim();
+        let c = cur.trim();
+        if r.len() == 64 && c.len() == 64 && r.eq_ignore_ascii_case(c) {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn is_newer(latest: &str, current: &str) -> bool {
@@ -172,6 +206,8 @@ pub async fn check_github_update() -> UpdateCheckResult {
             current_version: BRIDGE_VERSION.to_string(),
             latest_version: None,
             has_update: false,
+            is_micro_patch: false,
+            latest_patch_rev: None,
             asset_name: None,
             download_url: None,
             checksums_url: None,
@@ -213,7 +249,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
         .filter(|u| is_allowed_github_url(u))
         .map(|s| s.to_string());
 
-    let release_notes = json
+    let mut release_notes = json
         .get("body")
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
@@ -222,6 +258,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
     let mut asset_name: Option<String> = None;
     let mut download_url: Option<String> = None;
     let mut checksums_url: Option<String> = None;
+    let mut patch_manifest_url: Option<String> = None;
 
     if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
         for asset in assets {
@@ -237,6 +274,8 @@ pub async fn check_github_update() -> UpdateCheckResult {
             let low = name.to_ascii_lowercase();
             if low == "sha256sums.txt" || low == "checksums.txt" {
                 checksums_url = Some(dl.to_string());
+            } else if low == "bridge-patch.json" {
+                patch_manifest_url = Some(dl.to_string());
             } else if is_bridge_exe_asset(name) {
                 asset_name = Some(name.to_string());
                 download_url = Some(dl.to_string());
@@ -244,11 +283,78 @@ pub async fn check_github_update() -> UpdateCheckResult {
         }
     }
 
-    let has_update = is_newer(&tag, BRIDGE_VERSION);
+    let mut has_update = is_newer(&tag, BRIDGE_VERSION);
+    let mut is_micro_patch = false;
+    let mut latest_patch_rev: Option<u32> = None;
+
+    // Same visible version (e.g. v2.3.1 == 2.3.1): check for a zero-version-bump micro-patch
+    if !has_update
+        && parse_semver(&tag).is_some()
+        && parse_semver(&tag) == parse_semver(BRIDGE_VERSION)
+        && download_url.is_some()
+        && checksums_url.is_some()
+    {
+        if let Some(manifest_url) = patch_manifest_url.as_deref() {
+            if let Ok(m_resp) = client.get(manifest_url).send().await {
+                if m_resp.status().is_success() {
+                    if let Ok(m_bytes) = read_bounded_response(m_resp, MAX_PATCH_MANIFEST_BYTES).await {
+                        if let Ok(m_json) = serde_json::from_slice::<Value>(&m_bytes) {
+                            let m_ver = m_json.get("version").and_then(|v| v.as_str()).unwrap_or(&tag);
+                            let remote_patch = m_json
+                                .get("patch")
+                                .and_then(|v| v.as_u64())
+                                .and_then(|n| u32::try_from(n).ok())
+                                .unwrap_or(0);
+                            let remote_sha = m_json
+                                .get("sha256")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_string());
+                            let current_sha = tokio::task::spawn_blocking(|| {
+                                std::env::current_exe().ok().and_then(|p| sha256_hex_file(&p).ok())
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+
+                            if parse_semver(m_ver) == parse_semver(BRIDGE_VERSION)
+                                && should_apply_micro_patch(
+                                    remote_patch,
+                                    BRIDGE_PATCH_REV,
+                                    remote_sha.as_deref(),
+                                    current_sha.as_deref(),
+                                )
+                            {
+                                has_update = true;
+                                is_micro_patch = true;
+                                latest_patch_rev = Some(remote_patch);
+                                if let Some(notes) = m_json
+                                    .get("notes")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    release_notes = Some(notes.trim().to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let suffix_patch = parse_patch_suffix(&tag);
+            if should_apply_micro_patch(suffix_patch, BRIDGE_PATCH_REV, None, None) {
+                has_update = true;
+                is_micro_patch = true;
+                latest_patch_rev = Some(suffix_patch);
+            }
+        }
+    }
+
     UpdateCheckResult {
         current_version: BRIDGE_VERSION.to_string(),
         latest_version: if tag.is_empty() { None } else { Some(tag) },
         has_update,
+        is_micro_patch,
+        latest_patch_rev,
         asset_name,
         download_url,
         checksums_url,
@@ -606,6 +712,8 @@ fn err_result(msg: &str) -> UpdateCheckResult {
         current_version: BRIDGE_VERSION.to_string(),
         latest_version: None,
         has_update: false,
+        is_micro_patch: false,
+        latest_patch_rev: None,
         asset_name: None,
         download_url: None,
         checksums_url: None,
@@ -625,6 +733,23 @@ mod tests {
         assert!(is_newer("2.0.0", "1.9.9"));
         assert!(!is_newer("v1.3.0", "1.3.0"));
         assert!(!is_newer("v1.2.9", "1.3.0"));
+    }
+
+    #[test]
+    fn micro_patch_suffix_and_anti_loop_guard() {
+        assert_eq!(parse_patch_suffix("v2.3.1"), 0);
+        assert_eq!(parse_patch_suffix("v2.3.1-2"), 2);
+        assert_eq!(parse_patch_suffix("v2.3.1-p3"), 3);
+        assert_eq!(parse_patch_suffix("v2.3.1-patch4"), 4);
+
+        let h1 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let h2 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        assert!(should_apply_micro_patch(1, 0, Some(h1), Some(h2)));
+        // Anti-loop: identical binary SHA-256 must never re-download
+        assert!(!should_apply_micro_patch(1, 0, Some(h1), Some(h1)));
+        // Same or older patch rev must never trigger
+        assert!(!should_apply_micro_patch(1, 1, Some(h1), Some(h2)));
+        assert!(!should_apply_micro_patch(0, 0, Some(h1), Some(h2)));
     }
 
     #[test]

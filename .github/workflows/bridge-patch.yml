@@ -1,0 +1,117 @@
+name: Zakiev Bridge Micro-Patch (No Version Bump)
+
+on:
+  push:
+    tags:
+      - 'bridge-patch-*'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Optional short patch notes for bridge-patch.json'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-patch:
+    name: Build Zakiev Bridge Micro-Patch (Windows)
+    runs-on: windows-latest
+    outputs:
+      bridge_version: ${{ steps.meta.outputs.bridge_version }}
+      bridge_patch_rev: ${{ steps.meta.outputs.bridge_patch_rev }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read Bridge version & BRIDGE_PATCH_REV
+        id: meta
+        shell: pwsh
+        run: |
+          $cargoMatch = Select-String -Path "zakiev-bridge/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $patchMatch = Select-String -Path "zakiev-bridge/src/models.rs" -Pattern 'BRIDGE_PATCH_REV\s*:\s*u32\s*=\s*([0-9]+)' | Select-Object -First 1
+          if (-not $cargoMatch -or -not $patchMatch) {
+            Write-Error "Could not read Bridge version or BRIDGE_PATCH_REV"
+            exit 1
+          }
+          $ver = $cargoMatch.Matches[0].Groups[1].Value
+          $rev = [int]$patchMatch.Matches[0].Groups[1].Value
+          if ($rev -lt 1) {
+            Write-Error "BRIDGE_PATCH_REV must be >= 1 for a micro-patch (found $rev)"
+            exit 1
+          }
+          "bridge_version=$ver" >> $env:GITHUB_OUTPUT
+          "bridge_patch_rev=$rev" >> $env:GITHUB_OUTPUT
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Run Rust tests & build release binary
+        shell: pwsh
+        working-directory: zakiev-bridge
+        env:
+          ZAKIEV_DEFAULT_TMDB_KEY: ${{ secrets.TMDB_API_KEY }}
+          ZAKIEV_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+
+      - name: Stage Windows micro-patch binary
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "release-windows-patch"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Copy-Item "zakiev-bridge/target/release/ZakievBridge.exe" (Join-Path $outDir "Zakiev Bridge.exe")
+
+      - name: Upload Windows micro-patch artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-patch
+          path: ${{ runner.temp }}/release-windows-patch/*.exe
+          if-no-files-found: error
+
+  publish-patch:
+    name: Update Existing GitHub Release Assets
+    needs: [build-windows-patch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      BRIDGE_VERSION: ${{ needs.build-windows-patch.outputs.bridge_version }}
+      BRIDGE_PATCH_REV: ${{ needs.build-windows-patch.outputs.bridge_patch_rev }}
+      PATCH_NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Download Windows micro-patch artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows-patch
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt & bridge-patch.json
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum -- *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          EXE_SHA="$(awk '{print $1; exit}' SHA256SUMS.txt)"
+          python3 - "$BRIDGE_VERSION" "$BRIDGE_PATCH_REV" "$EXE_SHA" "$PATCH_NOTES" <<'PY' > bridge-patch.json
+          import json, sys
+          ver, rev, sha, notes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4].strip()
+          obj = {"version": ver, "patch": rev, "sha256": sha}
+          if notes:
+              obj["notes"] = notes
+          print(json.dumps(obj, ensure_ascii=False))
+          PY
+          cat bridge-patch.json
+
+      - name: Update existing vX.Y.Z GitHub Release with new Bridge binary & manifest
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ env.BRIDGE_VERSION }}
+          make_latest: true
+          files: |
+            release-assets/*.exe
+            release-assets/SHA256SUMS.txt
+            release-assets/bridge-patch.json

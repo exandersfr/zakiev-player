@@ -23,11 +23,13 @@
       btnAbout: "À propos",
       updateAvailable: "Mise à jour disponible",
       updateAvailableDyn: "Mise à jour {latest} disponible (actuelle : v{current})",
+      updatePatchAvailableDyn: "Correctif disponible pour v{current} (patch #{patch})",
       updateSubtitle: "Mise à jour officielle vérifiée (SHA-256) • Redémarrage automatique.",
       btnInstallUpdate: "Installer maintenant",
       btnReleasePage: "Voir sur GitHub",
       preparing: "Préparation...",
       lanStatusActive: "Serveur LAN actif — prêt pour Zakiev Player",
+      lanStatusOffline: "Port LAN {port} indisponible — ferme l'autre instance et relance",
       lanHint: "Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :",
       pinLabel: "Code PIN d'accès",
       pinShow: "Afficher",
@@ -78,7 +80,7 @@
       audioLangPt: "Portugais (PT)",
       audioLangDe: "Allemand (DE)",
       audioLangIt: "Italien (IT)",
-      audioLangJa: "Japonais (VOST / JA)",
+      audioLangJa: "Japonais (VO / JA)",
       audioLangDefault: "Défaut du fichier",
       cfgAutoPlayNextLabel: "Lecture auto de l'épisode suivant (séries)",
       cfgAutoPlayNextHint: "Enchaîne automatiquement les épisodes d'une série (jamais les films).",
@@ -185,11 +187,13 @@
       btnAbout: "About",
       updateAvailable: "Update available",
       updateAvailableDyn: "Update {latest} available (current: v{current})",
+      updatePatchAvailableDyn: "Hotfix available for v{current} (patch #{patch})",
       updateSubtitle: "Verified official update (SHA-256) • Automatic restart.",
       btnInstallUpdate: "Install now",
       btnReleasePage: "View on GitHub",
       preparing: "Preparing...",
       lanStatusActive: "LAN server active — ready for Zakiev Player",
+      lanStatusOffline: "LAN port {port} unavailable — close other instance and restart",
       lanHint: "Auto-discovered on Wi-Fi (UDP 8766) or enter this address in Zakiev Player:",
       pinLabel: "Access PIN",
       pinShow: "Show",
@@ -347,11 +351,13 @@
       btnAbout: "Acerca de",
       updateAvailable: "Actualización disponible",
       updateAvailableDyn: "Actualización {latest} disponible (actual: v{current})",
+      updatePatchAvailableDyn: "Corrección disponible para v{current} (parche #{patch})",
       updateSubtitle: "Actualización oficial verificada (SHA-256) • Reinicio automático.",
       btnInstallUpdate: "Instalar ahora",
       btnReleasePage: "Ver en GitHub",
       preparing: "Preparando...",
       lanStatusActive: "Servidor LAN activo — listo para Zakiev Player",
+      lanStatusOffline: "Puerto LAN {port} no disponible — cierra la otra instancia y reinicia",
       lanHint: "Detección automática por Wi-Fi (UDP 8766) o introduce esta dirección en Zakiev Player:",
       pinLabel: "Código PIN de acceso",
       pinShow: "Mostrar",
@@ -509,11 +515,13 @@
       btnAbout: "Sobre",
       updateAvailable: "Atualização disponível",
       updateAvailableDyn: "Atualização {latest} disponível (atual: v{current})",
+      updatePatchAvailableDyn: "Correção disponível para v{current} (patch #{patch})",
       updateSubtitle: "Atualização oficial verificada (SHA-256) • Reinício automático.",
       btnInstallUpdate: "Instalar agora",
       btnReleasePage: "Ver no GitHub",
       preparing: "Preparando...",
       lanStatusActive: "Servidor LAN ativo — pronto para o Zakiev Player",
+      lanStatusOffline: "Porta LAN {port} indisponível — feche a outra instância e reinicie",
       lanHint: "Descoberta automática no Wi-Fi (UDP 8766) ou digite este endereço no Zakiev Player:",
       pinLabel: "Código PIN de acesso",
       pinShow: "Mostrar",
@@ -671,11 +679,13 @@
       btnAbout: "Über",
       updateAvailable: "Update verfügbar",
       updateAvailableDyn: "Update {latest} verfügbar (aktuell: v{current})",
+      updatePatchAvailableDyn: "Hotfix für v{current} verfügbar (Patch #{patch})",
       updateSubtitle: "Verifiziertes offizielles Update (SHA-256) • Automatischer Neustart.",
       btnInstallUpdate: "Jetzt installieren",
       btnReleasePage: "Auf GitHub ansehen",
       preparing: "Vorbereitung...",
       lanStatusActive: "LAN-Server aktiv — bereit für Zakiev Player",
+      lanStatusOffline: "LAN-Port {port} nicht verfügbar — andere Instanz schließen und neu starten",
       lanHint: "Automatische Erkennung im WLAN (UDP 8766) oder gib diese Adresse in Zakiev Player ein:",
       pinLabel: "Zugangs-PIN",
       pinShow: "Anzeigen",
@@ -784,7 +794,7 @@
       unitGb: "GB",
       unitMb: "MB",
       watchedTitle: "Gesehen (≥ 95 %)",
-      inProgressTitle: "In Arbeit ({pct} %)",
+      inProgressTitle: "Wird geschaut ({pct} %)",
       emptyLibraryTitle: "Deine Zakiev Bridge-Bibliothek ist leer",
       emptyLibraryDesc: "Ziehe Videodateien oder Ordner hierher oder klicke auf «+ Dateien» / «+ Ordner».",
       emptyFilterTitle: "Keine Medien entsprechen diesem Filter",
@@ -833,11 +843,13 @@
       btnAbout: "Info",
       updateAvailable: "Aggiornamento disponibile",
       updateAvailableDyn: "Aggiornamento {latest} disponibile (attuale: v{current})",
+      updatePatchAvailableDyn: "Correzione disponibile per v{current} (patch #{patch})",
       updateSubtitle: "Aggiornamento ufficiale verificato (SHA-256) • Riavvio automatico.",
       btnInstallUpdate: "Installa ora",
       btnReleasePage: "Vedi su GitHub",
       preparing: "Preparazione...",
       lanStatusActive: "Server LAN attivo — pronto per Zakiev Player",
+      lanStatusOffline: "Porta LAN {port} non disponibile — chiudi l'altra istanza e riavvia",
       lanHint: "Rilevamento automatico su Wi-Fi (UDP 8766) oppure inserisci questo indirizzo in Zakiev Player:",
       pinLabel: "Codice PIN di accesso",
       pinShow: "Mostra",
@@ -1024,8 +1036,10 @@
 
   const state = {
     serverName: "Zakiev Bridge",
-    version: "2.3.0",
+    version: "2.3.1",
+    patchRev: 0,
     port: 8765,
+    lanOnline: true,
     lanUrls: [],
     pin: "",
     pinRevealed: false,
@@ -1275,8 +1289,19 @@
   function renderHeaderAndConnection() {
     document.getElementById("brandServerName").textContent = state.serverName || "Zakiev Bridge";
     document.getElementById("versionPill").textContent = `v${state.version}`;
-    document.getElementById("aboutVersion").textContent = `Version ${state.version}`;
+    document.getElementById("aboutVersion").textContent = state.patchRev > 0
+      ? `Version ${state.version} (patch #${state.patchRev})`
+      : `Version ${state.version}`;
     document.getElementById("cfgOfficialRepo").textContent = state.officialRepo;
+
+    const lanLed = document.getElementById("lanLed");
+    const lanText = document.getElementById("lanStatusText");
+    if (lanLed && lanText) {
+      lanLed.classList.toggle("offline", !state.lanOnline);
+      lanText.textContent = state.lanOnline
+        ? t("lanStatusActive")
+        : t("lanStatusOffline", { port: state.port });
+    }
 
     const lanWrap = document.getElementById("lanUrls");
     lanWrap.innerHTML = "";
@@ -1314,13 +1339,21 @@
     }
     if (info.hasUpdate) {
       banner.classList.add("visible");
-      document.getElementById("updateTitle").textContent = t("updateAvailableDyn", {
-        latest: info.latestVersion,
-        current: info.currentVersion,
-      });
+      const titleText = info.isMicroPatch && info.latestPatchRev
+        ? t("updatePatchAvailableDyn", {
+            current: info.currentVersion,
+            patch: info.latestPatchRev,
+          })
+        : t("updateAvailableDyn", {
+            latest: info.latestVersion,
+            current: info.currentVersion,
+          });
+      document.getElementById("updateTitle").textContent = titleText;
       const canSilent = Boolean(info.downloadUrl && info.checksumsUrl);
       document.getElementById("btnInstallUpdate").style.display = canSilent ? "inline-flex" : "none";
-      statusEl.textContent = t("cfgUpdateNewAvailable", { latest: info.latestVersion });
+      statusEl.textContent = info.isMicroPatch && info.latestPatchRev
+        ? titleText
+        : t("cfgUpdateNewAvailable", { latest: info.latestVersion });
     } else {
       banner.classList.remove("visible");
       statusEl.textContent = info.error
@@ -2226,7 +2259,9 @@
         }
         state.serverName = evt.serverName ?? state.serverName;
         state.version = evt.version ?? state.version;
+        state.patchRev = Number(evt.patchRev || 0);
         state.port = evt.port ?? state.port;
+        if (typeof evt.lanOnline === "boolean") state.lanOnline = evt.lanOnline;
         state.lanUrls = Array.isArray(evt.lanUrls) ? evt.lanUrls : [];
         state.pin = evt.pin ?? "";
         state.hasBuiltInTmdb = Boolean(evt.hasBuiltInTmdb);
@@ -2241,6 +2276,10 @@
         rebuildCatalogCache();
         renderHeaderAndConnection();
         renderCatalog();
+        break;
+      case "lan_status":
+        state.lanOnline = Boolean(evt.online);
+        renderHeaderAndConnection();
         break;
       case "progress_update":
         applyProgressUpdates(evt.updates);

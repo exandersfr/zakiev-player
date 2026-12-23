@@ -12,8 +12,8 @@ use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState}
 use crate::models::{
     data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
     is_video_extension, normalize_preferred_audio_lang, stable_id_for_path, LocalUiMediaItem,
-    MediaItem, ProgressRecord, SubtitleDirIndex, UpdateCheckResult, BRIDGE_VERSION,
-    OFFICIAL_GITHUB_REPO,
+    MediaItem, ProgressRecord, SubtitleDirIndex, UpdateCheckResult, BRIDGE_PATCH_REV,
+    BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
 };
 use crate::mpv_engine::{
     download_and_install_engine, find_installed_engine_dll, get_engine_status, MpvPlayer,
@@ -1070,7 +1070,9 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "lang": i18n::code(),
         "serverName": server_name,
         "version": BRIDGE_VERSION,
+        "patchRev": BRIDGE_PATCH_REV,
         "port": state.port,
+        "lanOnline": state.lan_server_online.load(Ordering::Acquire),
         "lanUrls": detect_local_lan_ips(state.port),
         "pin": display_pin,
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
@@ -2130,30 +2132,58 @@ fn main() {
             .expect("Failed to start Tokio runtime"),
     );
 
+    // Native Windows GUI window via tao + wry (WebView2, ZERO black CMD windows!)
+    let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
     // Start LAN Data-Plane HTTP server (0.0.0.0:8765) and UDP Discovery responder (0.0.0.0:8766)
-    {
+    // with retry loops so a self-update restart cleanly acquires both ports as soon as the old process exits.
+    let (http_task, udp_task) = {
         let st_http = state.clone();
+        let px_http = proxy.clone();
         let st_udp = state.clone();
-        rt.spawn(async move {
+        let http_handle = rt.spawn(async move {
             let port = st_http.port;
-            let app = build_lan_router(st_http);
             let addr = SocketAddr::from(([0, 0, 0, 0], port));
-            if let Ok(listener) = tokio::net::TcpListener::bind(addr).await {
+            let mut listener_opt = None;
+            for attempt in 0..60u32 {
+                match tokio::net::TcpListener::bind(addr).await {
+                    Ok(l) => {
+                        listener_opt = Some(l);
+                        break;
+                    }
+                    Err(_) if attempt + 1 < 60 => {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Some(listener) = listener_opt {
+                st_http.lan_server_online.store(true, Ordering::Release);
+                push_event(
+                    &px_http,
+                    serde_json::json!({ "type": "lan_status", "online": true }),
+                );
+                let app = build_lan_router(st_http.clone());
                 let _ = axum::serve(
                     listener,
                     app.into_make_service_with_connect_info::<SocketAddr>(),
                 )
                 .await;
+                st_http.lan_server_online.store(false, Ordering::Release);
+            } else {
+                st_http.lan_server_online.store(false, Ordering::Release);
+                push_event(
+                    &px_http,
+                    serde_json::json!({ "type": "lan_status", "online": false }),
+                );
             }
         });
-        rt.spawn(async move {
+        let udp_handle = rt.spawn(async move {
             run_udp_discovery_responder(st_udp).await;
         });
-    }
-
-    // Native Windows GUI window via tao + wry (WebView2, ZERO black CMD windows!)
-    let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
+        (http_handle, udp_handle)
+    };
 
     // Lightweight delta UI progress updater (ZERO disk scan / ZERO full DOM rebuild)
     {
@@ -2874,6 +2904,9 @@ fn main() {
                 }
             },
             Event::UserEvent(UiEvent::ExitAfterUpdate) => {
+                // Immediately release LAN HTTP/UDP sockets so the freshly spawned Bridge binds right away
+                http_task.abort();
+                udp_task.abort();
                 tray_icon.destroy();
                 if let Some(p) = mpv_player.take() {
                     p.stop();

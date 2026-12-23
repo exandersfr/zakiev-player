@@ -1,7 +1,8 @@
 use crate::models::{
     default_compiled_tmdb_key, find_sibling_subtitles, opaque_folder_id, CatalogFile, MediaItem,
     ProgressFile, ProgressRecord, PublicMediaItem, PublicSubtitleEntry, ServerConfig,
-    SubtitleDirIndex, BRIDGE_VERSION, DISCOVERY_UDP_PORT,
+    SubtitleDirIndex, BRIDGE_API_VERSION, BRIDGE_VERSION, DISCOVERY_UDP_PORT,
+    MIN_CLIENT_API_VERSION,
 };
 use crate::security::{
     is_private_lan_ip, is_reparse_point_from_meta, is_safe_video_file_cached, is_valid_host_header,
@@ -54,6 +55,7 @@ pub struct AppState {
     pub auth_semaphore: Arc<Semaphore>,
     pub tmdb_refresh_running: AtomicBool,
     pub update_install_running: AtomicBool,
+    pub lan_server_online: AtomicBool,
     pub config_write_lock: Mutex<()>,
     pub catalog_write_lock: Mutex<()>,
     pub progress_write_lock: Mutex<()>,
@@ -115,6 +117,7 @@ impl AppState {
             auth_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ARGON2)),
             tmdb_refresh_running: AtomicBool::new(false),
             update_install_running: AtomicBool::new(false),
+            lan_server_online: AtomicBool::new(false),
             config_write_lock: Mutex::new(()),
             catalog_write_lock: Mutex::new(()),
             progress_write_lock: Mutex::new(()),
@@ -254,6 +257,8 @@ fn require_session(state: &AppState, headers: &HeaderMap) -> Result<(), Response
 struct PingResponse {
     app: &'static str,
     version: &'static str,
+    api_version: u32,
+    min_client_api_version: u32,
     server_name: String,
     requires_pin: bool,
     total_items: usize,
@@ -268,6 +273,8 @@ async fn ping_handler(State(state): State<Arc<AppState>>) -> Json<PingResponse> 
     Json(PingResponse {
         app: "ZakievBridge",
         version: BRIDGE_VERSION,
+        api_version: BRIDGE_API_VERSION,
+        min_client_api_version: MIN_CLIENT_API_VERSION,
         server_name,
         requires_pin: true,
         total_items: total,
@@ -348,6 +355,8 @@ async fn auth_handler(
 struct LibraryResponse {
     server_name: String,
     version: &'static str,
+    api_version: u32,
+    min_client_api_version: u32,
     items: Vec<PublicMediaItem>,
 }
 
@@ -442,6 +451,8 @@ async fn library_handler(
     Json(LibraryResponse {
         server_name,
         version: BRIDGE_VERSION,
+        api_version: BRIDGE_API_VERSION,
+        min_client_api_version: MIN_CLIENT_API_VERSION,
         items: public_items,
     })
     .into_response()
@@ -820,7 +831,22 @@ async fn save_progress_handler(
 /// - Global rate limit (max 20 responses/sec) to prevent UDP amplification
 /// - Backoff on persistent socket errors (e.g., sleep/Wi-Fi reset) so it never busy-spins CPU
 pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
-    let Ok(socket) = UdpSocket::bind(("0.0.0.0", DISCOVERY_UDP_PORT)).await else {
+    // Retry binding for up to ~15s so a self-update restart cleanly acquires port 8766
+    // as soon as the previous Bridge process finishes exiting.
+    let mut socket_opt = None;
+    for attempt in 0..60u32 {
+        match UdpSocket::bind(("0.0.0.0", DISCOVERY_UDP_PORT)).await {
+            Ok(sock) => {
+                socket_opt = Some(sock);
+                break;
+            }
+            Err(_) if attempt + 1 < 60 => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(_) => break,
+        }
+    }
+    let Some(socket) = socket_opt else {
         return;
     };
     let mut buf = [0u8; 256];
@@ -875,6 +901,8 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
         let payload = serde_json::json!({
             "app": "ZakievBridge",
             "version": BRIDGE_VERSION,
+            "apiVersion": BRIDGE_API_VERSION,
+            "minClientApiVersion": MIN_CLIENT_API_VERSION,
             "serverName": safe_name,
             "port": state.port,
             "requiresPin": true,

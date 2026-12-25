@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -98,6 +102,8 @@ import fr.zakiev.player.ui.tv.PlayerRemoteAction
 import fr.zakiev.player.ui.tv.PlayerRemoteKeyMapper
 import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
+import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.MediaChapter
 import fr.zakiev.player.util.TimeFormatter
 import fr.zakiev.player.util.VideoZoomMath
 import kotlinx.coroutines.delay
@@ -130,13 +136,14 @@ fun PlayerScreen(
     state: PlayerUiState,
     progressFlow: StateFlow<PlaybackProgress>,
     zoomFactorFlow: StateFlow<Float>,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
     metadataMap: Map<String, MediaMetadata>,
     historyFlow: StateFlow<Map<String, PlaybackRecord>>,
     remoteImageCache: RemoteImageCache,
     thumbnailCache: VideoThumbnailCache,
     isInPipMode: Boolean,
-    brightnessLevel: Float,
-    volumeLevel: Float,
+    brightnessFlow: StateFlow<Float>,
+    volumeFlow: StateFlow<Float>,
     getAutoFillZoomFactor: () -> Float,
     onAttachVideoLayout: (VLCVideoLayout) -> Unit,
     onDetachVideoLayout: (VLCVideoLayout) -> Unit,
@@ -165,8 +172,10 @@ fun PlayerScreen(
     onManualPinchUpdate: (Float) -> Unit,
     onManualPinchEnd: (Float) -> Unit,
     onResetManualZoom: () -> Unit,
+    onSelectChapter: (MediaChapter) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onSelectCustomSleepTimer: (Int) -> Unit,
     onSkipIntro: () -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
@@ -182,6 +191,8 @@ fun PlayerScreen(
     val latestState by rememberUpdatedState(state)
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val playPauseFocusRequester = remember { FocusRequester() }
+    val errorRetryFocusRequester = remember { FocusRequester() }
+    val upNextPlayFocusRequester = remember { FocusRequester() }
 
     val currentMetadata = metadataMap[state.mediaKey]
     val displayTitle = currentMetadata?.playerDisplayTitle ?: state.title
@@ -290,7 +301,10 @@ fun PlayerScreen(
     DisposableEffect(Unit) {
         onRegisterRemoteKeyHandler { keyCode ->
             if (isInPipMode) return@onRegisterRemoteKeyHandler false
-            val hasModal = activeSheet != null || sidePanel != PlayerSidePanelType.NONE
+            val hasModal = activeSheet != null ||
+                sidePanel != PlayerSidePanelType.NONE ||
+                latestState.errorMessage != null ||
+                (latestState.isEnded && latestState.canAutoPlayNext && !upNextCancelled)
             when (PlayerRemoteKeyMapper.mapKeyDown(keyCode, controlsVisible, hasModal)) {
                 PlayerRemoteAction.TOGGLE_PLAY_PAUSE -> {
                     onTogglePlayPause()
@@ -572,18 +586,17 @@ fun PlayerScreen(
             }
         }
 
-        // 5. Brightness / Volume vertical HUD pill
+        // 5. Brightness / Volume vertical HUD pill (observes flows in isolation — 0 full-screen recompositions!)
         AnimatedVisibility(
             visible = (showBrightnessHud || showVolumeHud) && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center),
         ) {
-            val isBrightness = showBrightnessHud
-            val level = if (isBrightness) brightnessLevel else volumeLevel
             LevelHudPill(
-                isBrightness = isBrightness,
-                level = level,
+                isBrightness = showBrightnessHud,
+                brightnessFlow = brightnessFlow,
+                volumeFlow = volumeFlow,
             )
         }
 
@@ -627,15 +640,16 @@ fun PlayerScreen(
             )
         }
 
-        // 8. Authentic plein écran Controls Overlay
+        // 8. Authentic plein écran Controls Overlay (hidden while a modal sheet is open so TV D-Pad stays inside the drawer)
         AnimatedVisibility(
-            visible = controlsVisible && !isInPipMode && sidePanel == PlayerSidePanelType.NONE && state.errorMessage == null,
+            visible = controlsVisible && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE && state.errorMessage == null,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
             PlayerControlsOverlay(
                 state = state,
                 progressFlow = progressFlow,
+                sleepTimerRemainingFlow = sleepTimerRemainingFlow,
                 displayTitle = displayTitle,
                 isLandscape = isLandscape,
                 isTv = isTv,
@@ -699,12 +713,16 @@ fun PlayerScreen(
             )
         }
 
-        // 9. Right-side sliding panel ("Plus d'épisodes" & "Infos TMDB") — playback continues!
-        if (!isInPipMode && sidePanel != PlayerSidePanelType.NONE) {
-            val panelHistoryMap by if (sidePanel == PlayerSidePanelType.EPISODES) {
+        // 9. Right-side sliding panel ("Plus d'épisodes" & "Infos TMDB") — kept composed while !isInPipMode so slide-out animation plays
+        if (!isInPipMode) {
+            var cachedHistoryMap by remember { mutableStateOf<Map<String, PlaybackRecord>>(emptyMap()) }
+            val liveHistoryMap by if (sidePanel == PlayerSidePanelType.EPISODES) {
                 historyFlow.collectAsStateWithLifecycle()
             } else {
-                remember { mutableStateOf(emptyMap()) }
+                remember { mutableStateOf(cachedHistoryMap) }
+            }
+            if (sidePanel == PlayerSidePanelType.EPISODES) {
+                cachedHistoryMap = liveHistoryMap
             }
             PlayerSidePanelOverlay(
                 panelType = sidePanel,
@@ -714,7 +732,7 @@ fun PlayerScreen(
                 currentMediaKey = state.mediaKey,
                 currentRawTitle = state.title,
                 metadataMap = metadataMap,
-                historyMap = panelHistoryMap,
+                historyMap = cachedHistoryMap,
                 remoteImageCache = remoteImageCache,
                 thumbnailCache = thumbnailCache,
                 onSelectEpisode = { index ->
@@ -732,13 +750,13 @@ fun PlayerScreen(
 
         // 10. Auto-resume banner ("Reprise à 00:42:15  [Recommencer]")
         AnimatedVisibility(
-            visible = state.resumedFromMs != null && !isInPipMode && !state.isTempFastSpeed && sidePanel == PlayerSidePanelType.NONE,
+            visible = state.resumedFromMs != null && !isInPipMode && !state.isTempFastSpeed && activeSheet == null && sidePanel == PlayerSidePanelType.NONE,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .safeDrawingPadding()
-                .padding(start = 18.dp, bottom = 78.dp),
+                .padding(start = 18.dp, bottom = if (controlsVisible) 136.dp else 26.dp),
         ) {
             state.resumedFromMs?.let { resumedMs ->
                 Surface(
@@ -786,14 +804,20 @@ fun PlayerScreen(
         )
 
         // 11. Up-Next countdown card at episode end (series only + auto-play enabled)
+        val showUpNextCard = state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE
+        if (isTv && showUpNextCard) {
+            LaunchedEffect(Unit) {
+                runCatching { upNextPlayFocusRequester.requestFocus() }
+            }
+        }
         AnimatedVisibility(
-            visible = state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isInPipMode && sidePanel == PlayerSidePanelType.NONE,
+            visible = showUpNextCard,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .safeDrawingPadding()
-                .padding(end = 18.dp, bottom = 78.dp),
+                .padding(end = 18.dp, bottom = if (controlsVisible) 136.dp else 26.dp),
         ) {
             val nextItem = state.nextPlaylistItem
             if (nextItem != null) {
@@ -824,7 +848,7 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.width(170.dp)) {
+                        Column(modifier = Modifier.widthIn(min = 170.dp, max = 230.dp)) {
                             Text(
                                 text = stringResource(R.string.player_up_next_in, upNextSecondsLeft),
                                 color = Color(0xFFFF4B5C),
@@ -847,6 +871,7 @@ fun PlayerScreen(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
+                                        .focusRequester(upNextPlayFocusRequester)
                                         .tvClickable(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, onClick = onNextEpisode)
                                         .background(Color(0xFFFF0033))
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -894,6 +919,11 @@ fun PlayerScreen(
 
         // 13. Error overlay
         if (state.errorMessage != null && !isInPipMode) {
+            if (isTv) {
+                LaunchedEffect(state.errorMessage) {
+                    runCatching { errorRetryFocusRequester.requestFocus() }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -912,15 +942,31 @@ fun PlayerScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val retryInteraction = remember { MutableInteractionSource() }
+                        val backInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = onRetry,
+                            interactionSource = retryInteraction,
                             colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                            modifier = Modifier
+                                .focusRequester(errorRetryFocusRequester)
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(20.dp),
+                                    focusedScale = 1.06f,
+                                    interactionSource = retryInteraction,
+                                ),
                         ) {
                             Text(stringResource(R.string.action_retry))
                         }
                         Button(
                             onClick = onBack,
+                            interactionSource = backInteraction,
                             colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.SurfaceElevated),
+                            modifier = Modifier.tvFocusHighlight(
+                                shape = RoundedCornerShape(20.dp),
+                                focusedScale = 1.06f,
+                                interactionSource = backInteraction,
+                            ),
                         ) {
                             Text(stringResource(R.string.action_back))
                         }
@@ -929,10 +975,12 @@ fun PlayerScreen(
             }
         }
 
-        // 14. Settings / Tracks / Subtitles / Speed / Format / Sleep Timer (Compact Drawer in landscape, Sheet in portrait)
+        // 14. Settings / Tracks / Subtitles / Speed / Format / Chapters / Sleep Timer
         PlayerBottomSheetHost(
             activeSheet = activeSheet,
             state = state,
+            progressFlow = progressFlow,
+            sleepTimerRemainingFlow = sleepTimerRemainingFlow,
             onDismiss = {
                 activeSheet = null
                 pokeAutoHide()
@@ -947,8 +995,13 @@ fun PlayerScreen(
             onSelectScaleMode = onSelectScaleMode,
             onToggleManualZoom = onToggleManualZoom,
             onResetManualZoom = onResetManualZoom,
+            onSelectChapter = { ch ->
+                onSelectChapter(ch)
+                pokeAutoHide()
+            },
             onToggleAutoPlayNext = onToggleAutoPlayNext,
             onSelectSleepTimer = onSelectSleepTimer,
+            onSelectCustomSleepTimer = onSelectCustomSleepTimer,
             onToggleAutoPip = onToggleAutoPip,
             onEnterPip = onEnterPip,
             onEnterBackgroundAudio = onEnterBackgroundAudio,
@@ -960,6 +1013,7 @@ fun PlayerScreen(
 private fun PlayerControlsOverlay(
     state: PlayerUiState,
     progressFlow: StateFlow<PlaybackProgress>,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
     displayTitle: String,
     isLandscape: Boolean,
     isTv: Boolean,
@@ -1035,35 +1089,14 @@ private fun PlayerControlsOverlay(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             )
 
-            // Active Sleep Timer compact pill in top bar
+            // Active Sleep Timer compact pill in top bar (observes 1 Hz flow in isolation!)
             if (state.sleepTimerOption.isActive) {
-                Row(
-                    modifier = Modifier
-                        .padding(end = 4.dp)
-                        .tvClickable(
-                            shape = RoundedCornerShape(14.dp),
-                            focusedScale = 1.05f,
-                            onClick = onOpenSleepTimer,
-                        )
-                        .background(Color(0xCC1B141A))
-                        .border(1.dp, Color(0x99FF4D63), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bedtime,
-                        contentDescription = stringResource(R.string.sheet_sleep_timer),
-                        tint = Color(0xFFFF4D63),
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = formatSleepTimerCompactValue(state.sleepTimerOption, state.sleepTimerRemainingMs),
-                        color = Color.White,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                SleepTimerTopPill(
+                    option = state.sleepTimerOption,
+                    customMinutes = state.sleepTimerCustomMinutes ?: 45,
+                    sleepTimerRemainingFlow = sleepTimerRemainingFlow,
+                    onClick = onOpenSleepTimer,
+                )
             }
 
             // Crisp plein écran outline CC icon with active red underline
@@ -1198,6 +1231,7 @@ private fun PlayerControlsOverlay(
             PlayerTimeAndSeekBar(
                 progressFlow = progressFlow,
                 fallbackDurationMs = state.durationMs,
+                chapters = state.chapters,
                 playbackSpeed = state.playbackSpeed,
                 manualZoomFactor = state.manualZoomFactor,
                 isLandscape = isLandscape,
@@ -1289,9 +1323,49 @@ private fun PreviousTransportButton(
 }
 
 @Composable
+private fun SleepTimerTopPill(
+    option: SleepTimerOption,
+    customMinutes: Int,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
+    onClick: () -> Unit,
+) {
+    val remainingMs by sleepTimerRemainingFlow.collectAsStateWithLifecycle()
+    Row(
+        modifier = Modifier
+            .padding(end = 4.dp)
+            .tvClickable(
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = 1.05f,
+                onClick = onClick,
+            )
+            .background(Color(0xCC1B141A))
+            .border(1.dp, Color(0x99FF4D63), RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Bedtime,
+            contentDescription = stringResource(R.string.sheet_sleep_timer),
+            tint = Color(0xFFFF4D63),
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = formatSleepTimerCompactValue(option, customMinutes, remainingMs),
+            color = Color.White,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 private fun PlayerTimeAndSeekBar(
     progressFlow: StateFlow<PlaybackProgress>,
     fallbackDurationMs: Long,
+    chapters: List<MediaChapter>,
     playbackSpeed: Float,
     manualZoomFactor: Float,
     isLandscape: Boolean,
@@ -1315,6 +1389,9 @@ private fun PlayerTimeAndSeekBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1338,11 +1415,15 @@ private fun PlayerTimeAndSeekBar(
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 Text(
                     text = " / $rightTime",
                     color = Color(0xB3FFFFFF),
                     fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
 
@@ -1352,6 +1433,8 @@ private fun PlayerTimeAndSeekBar(
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .tvClickable(shape = RoundedCornerShape(10.dp), focusedScale = 1.06f, onClick = onOpenSpeed)
                         .background(Color(0xFFFF0033))
@@ -1365,6 +1448,8 @@ private fun PlayerTimeAndSeekBar(
                     color = Color.White,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .tvClickable(shape = RoundedCornerShape(10.dp), focusedScale = 1.06f, onClick = onOpenScale)
                         .background(Color(0xCC262632))
@@ -1373,6 +1458,8 @@ private fun PlayerTimeAndSeekBar(
                 )
             }
         }
+
+        Spacer(Modifier.width(8.dp))
 
         if (isTv) {
             TvIconButton(
@@ -1404,6 +1491,7 @@ private fun PlayerTimeAndSeekBar(
     PlayerSeekBar(
         positionMs = positionMs,
         durationMs = durationMs,
+        chapters = chapters,
         onScrubStart = onScrubStart,
         onScrubMove = onScrubMove,
         onScrubEnd = onScrubEnd,
@@ -1454,8 +1542,10 @@ private fun DoubleTapArcOverlay(
 @Composable
 private fun LevelHudPill(
     isBrightness: Boolean,
-    level: Float,
+    brightnessFlow: StateFlow<Float>,
+    volumeFlow: StateFlow<Float>,
 ) {
+    val level by (if (isBrightness) brightnessFlow else volumeFlow).collectAsStateWithLifecycle()
     val clamped = level.coerceIn(0f, 1f)
     val percent = (clamped * 100f).roundToInt()
     val icon = when {
@@ -1639,7 +1729,7 @@ private fun PlayerSmartMarkersOverlay(
         promptStart != null &&
         positionMs >= promptStart
 
-    val bottomPadding = if (controlsVisible) 114.dp else 26.dp
+    val bottomPadding = if (controlsVisible) 136.dp else 26.dp
 
     Box(modifier = modifier.padding(end = 18.dp, bottom = bottomPadding)) {
         AnimatedVisibility(

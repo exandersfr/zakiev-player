@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -78,10 +79,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +109,10 @@ import fr.zakiev.player.ui.tv.tvFocusHighlight
 import fr.zakiev.player.util.AppLanguage
 import fr.zakiev.player.util.AudioLanguagePreference
 import fr.zakiev.player.util.TimeFormatter
+
+private val RemoteDetailsScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color(0xBB13151B))
+)
 
 /**
  * Icon 3A (Hi-Fi Monolithe Noir) miniature badge rendered cleanly with cached Brush/Stroke/Path.
@@ -420,6 +427,11 @@ fun ServerConnectionDialog(
                     label = { Text(stringResource(R.string.bridge_ip_label)) },
                     placeholder = { Text("192.168.1.42:8765") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next,
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ZakievColors.Accent,
                         unfocusedBorderColor = ZakievColors.Divider,
@@ -448,8 +460,9 @@ fun ServerConnectionDialog(
                     singleLine = true,
                     visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
+                        keyboardType = KeyboardType.Password,
                         autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
                     ),
                     trailingIcon = {
                         IconButton(onClick = { showPin = !showPin }) {
@@ -650,13 +663,14 @@ private fun TvDurationStepButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    // Keep button focusable on TV even at range bounds so D-Pad focus never jumps unexpectedly
     Box(
         modifier = modifier
             .tvClickable(
                 shape = RoundedCornerShape(8.dp),
-                enabled = enabled,
+                enabled = true,
                 focusedScale = 1.05f,
-                onClick = onClick,
+                onClick = { if (enabled) onClick() },
             )
             .background(if (enabled) ZakievColors.SurfaceElevated else ZakievColors.Surface)
             .border(1.dp, ZakievColors.Divider, RoundedCornerShape(8.dp))
@@ -677,12 +691,13 @@ fun DurationFilterOnboardingDialog(
     initialConfig: DurationFilterConfig,
     onApplyFilter: (minStepIndex: Int, maxStepIndex: Int) -> Unit,
     onDisableFilter: (minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     var minIdx by remember(initialConfig) { mutableStateOf(initialConfig.minStepIndex) }
     var maxIdx by remember(initialConfig) { mutableStateOf(initialConfig.maxStepIndex) }
 
     AlertDialog(
-        onDismissRequest = { onApplyFilter(minIdx, maxIdx) },
+        onDismissRequest = onDismiss,
         containerColor = ZakievColors.Surface,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -742,7 +757,20 @@ fun DurationFilterOnboardingDialog(
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(4.dp))
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.duration_onboarding_skip),
+                        color = ZakievColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
 
                 Surface(
                     color = ZakievColors.SurfaceElevated,
@@ -933,9 +961,10 @@ fun AppSettingsDialog(
                             fontSize = 11.sp,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     Switch(
                         checked = filterEnabled,
-                        onCheckedChange = { filterEnabled = it },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = ZakievColors.Accent,
@@ -985,7 +1014,7 @@ fun AppSettingsDialog(
                     Spacer(Modifier.width(8.dp))
                     Switch(
                         checked = autoNext,
-                        onCheckedChange = { autoNext = it },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = ZakievColors.Accent,
@@ -1025,7 +1054,7 @@ fun AppSettingsDialog(
                         Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = manualZoom,
-                            onCheckedChange = { manualZoom = it },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = ZakievColors.Accent,
@@ -1245,6 +1274,7 @@ fun AppSettingsDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutAndLicensesDialog(
     officialGithubRepo: String,
@@ -1297,9 +1327,9 @@ fun AboutAndLicensesDialog(
                 )
 
                 Spacer(Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.about_privacy_policy),
@@ -1404,9 +1434,7 @@ fun RemoteVideoDetailsModalSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB13151B)))
-                        )
+                        .background(RemoteDetailsScrimBrush)
                 )
                 if (!item.isAvailable) {
                     Row(
@@ -1527,10 +1555,13 @@ fun RemoteVideoDetailsModalSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            val (watchPos, watchDur) = if (localRecord != null && localRecord.durationMs > 0L) {
-                localRecord.positionMs to localRecord.durationMs
-            } else {
-                item.progressPositionMs to item.progressDurationMs
+            val remoteUpdatedMs = item.progressUpdatedAtSec * 1000L
+            val (watchPos, watchDur) = when {
+                item.progressDurationMs > 0L && (localRecord == null || remoteUpdatedMs > localRecord.lastPlayedAt) ->
+                    item.progressPositionMs to item.progressDurationMs
+                localRecord != null && localRecord.durationMs > 0L ->
+                    localRecord.positionMs to localRecord.durationMs
+                else -> item.progressPositionMs to item.progressDurationMs
             }
 
             if (item.isAvailable) {
@@ -1595,9 +1626,18 @@ fun RemoteVideoDetailsModalSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showMarkWatched) {
+                        val watchedInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = onMarkWatched,
-                            modifier = Modifier.weight(1f),
+                            interactionSource = watchedInteraction,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(20.dp),
+                                    focusedScale = 1.03f,
+                                    interactionSource = watchedInteraction,
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
@@ -1611,13 +1651,23 @@ fun RemoteVideoDetailsModalSheet(
                                 color = ZakievColors.TextPrimary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                     if (showResetProgress) {
+                        val resetInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = onResetProgress,
-                            modifier = Modifier.weight(1f),
+                            interactionSource = resetInteraction,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(20.dp),
+                                    focusedScale = 1.03f,
+                                    interactionSource = resetInteraction,
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Replay,
@@ -1631,6 +1681,7 @@ fun RemoteVideoDetailsModalSheet(
                                 color = ZakievColors.TextPrimary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

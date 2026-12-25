@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import fr.zakiev.player.util.AppLanguageManager
 import java.util.Locale
 
 /**
@@ -67,7 +68,7 @@ object TvBranding {
     const val TV_APP_NAME = "ZK Player"
     const val PHONE_APP_NAME = "Zakiev Player"
     val TV_SERVER_NAME: String
-        get() = when (Locale.getDefault().language.lowercase(Locale.ROOT)) {
+        get() = when (AppLanguageManager.effectiveFormatLanguageCode()) {
             "fr" -> "Serveur PC"
             "es", "pt" -> "Servidor PC"
             "de" -> "PC-Server"

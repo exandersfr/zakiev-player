@@ -36,26 +36,32 @@ data class AudioTrackCandidate(
  */
 object AudioTrackSelector {
 
-    private val vffTokens = setOf(
+    private val vffStrictTokens = setOf(
         "vff",
         "truefrench",
-        "france",
-        "parisian",
         "metropolitain",
         "metropolitaine",
         "fr-fr",
         "fr_fr",
     )
 
-    private val vfqTokens = setOf(
+    private val vffGeoTokens = setOf(
+        "france",
+        "parisian",
+    )
+
+    private val vfqStrictTokens = setOf(
         "vfq",
         "quebec",
         "quebecois",
         "quebecoise",
-        "canada",
-        "canadian",
         "fr-ca",
         "fr_ca",
+    )
+
+    private val vfqGeoTokens = setOf(
+        "canada",
+        "canadian",
     )
 
     private val vfiTokens = setOf(
@@ -69,8 +75,8 @@ object AudioTrackSelector {
 
     private val frenchTextTokens = setOf(
         "fr", "fre", "fra", "french", "francais", "francaise", "vf", "vff", "vfq", "vfi", "vf2",
-        "truefrench", "subfrench", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "quebec", "quebecois",
-        "quebecoise", "france", "parisian", "metropolitain", "metropolitaine",
+        "truefrench", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "quebec", "quebecois",
+        "quebecoise", "metropolitain", "metropolitaine",
     )
 
     private val englishLangCodes = setOf(
@@ -132,7 +138,9 @@ object AudioTrackSelector {
         "audiodescription",
         "visually impaired",
         "descriptive",
-        "director",
+        "director commentary",
+        "directors commentary",
+        "director's commentary",
         "realisateur",
         "kommentar",
         "comentarios",
@@ -191,11 +199,28 @@ object AudioTrackSelector {
         val combined = "$normLang $normName".trim()
         val tokens = tokenize(combined)
 
-        val isVff = hasAnyToken(tokens, vffTokens) ||
+        val isLangUnknownOrFrench = normLang.isEmpty() || normLang == "und" || normLang in frenchLangCodes
+        val hasExplicitOtherLang = normLang in englishLangCodes ||
+            normLang in spanishLangCodes ||
+            normLang in portugueseLangCodes ||
+            normLang in germanLangCodes ||
+            normLang in italianLangCodes ||
+            normLang in japaneseLangCodes ||
+            hasAnyToken(tokens, englishTextTokens) ||
+            hasAnyToken(tokens, spanishTextTokens) ||
+            hasAnyToken(tokens, portugueseTextTokens) ||
+            hasAnyToken(tokens, germanTextTokens) ||
+            hasAnyToken(tokens, italianTextTokens) ||
+            hasAnyToken(tokens, japaneseTextTokens)
+        val allowGeoFrench = isLangUnknownOrFrench && !hasExplicitOtherLang
+
+        val isVff = hasAnyToken(tokens, vffStrictTokens) ||
+            (allowGeoFrench && hasAnyToken(tokens, vffGeoTokens)) ||
             combined.contains("true french") ||
             combined.contains("french (france)") ||
             combined.contains("francais (france)")
-        val isVfq = hasAnyToken(tokens, vfqTokens) ||
+        val isVfq = hasAnyToken(tokens, vfqStrictTokens) ||
+            (allowGeoFrench && hasAnyToken(tokens, vfqGeoTokens)) ||
             combined.contains("canadian french") ||
             combined.contains("french (canada)") ||
             combined.contains("francais (canada)")
@@ -229,11 +254,14 @@ object AudioTrackSelector {
             hasBracketedCode(normName, "jp") ||
             hasAnyToken(tokens, japaneseTextTokens)) && !isFrench
 
+        val isVoFallback = "vo" in tokens &&
+            (normLang.isEmpty() || normLang == "und") &&
+            !isFrench && !isSpanish && !isGerman && !isItalian && !isPortuguese && !isJapanese
+
         val isEnglish = (normLang in englishLangCodes ||
             hasBracketedCode(normName, "en") ||
             hasAnyToken(tokens, englishTextTokens) ||
-            ("en" in tokens && !isFrench && !isSpanish && !isGerman) ||
-            ("vo" in tokens && !isJapanese && !isFrench && !isSpanish && !isGerman && !isItalian && !isPortuguese)) &&
+            ("en" in tokens && !isFrench && !isSpanish && !isGerman)) &&
             !isFrench
 
         val baseScore = when (effectivePreference) {
@@ -251,12 +279,20 @@ object AudioTrackSelector {
                 isVff -> 60
                 else -> 0
             }
-            AudioLanguagePreference.ENGLISH -> if (isEnglish) 100 else 0
+            AudioLanguagePreference.ENGLISH -> when {
+                isEnglish -> 100
+                isVoFallback -> 70
+                else -> 0
+            }
             AudioLanguagePreference.SPANISH -> if (isSpanish) 100 else 0
             AudioLanguagePreference.PORTUGUESE -> if (isPortuguese) 100 else 0
             AudioLanguagePreference.GERMAN -> if (isGerman) 100 else 0
             AudioLanguagePreference.ITALIAN -> if (isItalian) 100 else 0
-            AudioLanguagePreference.JAPANESE -> if (isJapanese) 100 else 0
+            AudioLanguagePreference.JAPANESE -> when {
+                isJapanese -> 100
+                isVoFallback -> 65
+                else -> 0
+            }
             AudioLanguagePreference.AUTO,
             AudioLanguagePreference.FILE_DEFAULT -> 0
         }
@@ -264,8 +300,9 @@ object AudioTrackSelector {
         if (baseScore <= 0) return 0
 
         val isCommentary = commentaryPhrases.any { combined.contains(it) } ||
+            hasBracketedCode(normName, "ad") ||
             (tokens.contains("ad") && combined.contains("audio"))
-        val penalty = if (isCommentary) 40 else 0
+        val penalty = if (isCommentary) 80 else 0
         val defaultBonus = if (track.isDefault) 2 else 0
 
         return (baseScore - penalty + defaultBonus).coerceAtLeast(1)

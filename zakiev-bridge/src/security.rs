@@ -7,13 +7,13 @@ use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
@@ -21,14 +21,28 @@ type HmacSha256 = Hmac<Sha256>;
 
 static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-const SESSION_TTL_SECS: u64 = 12 * 3600;
 const STREAM_TTL_SECS: u64 = 4 * 3600;
 const MAX_RATE_LIMIT_IPS: usize = 512;
+const GLOBAL_FAILURE_WINDOW_SECS: u64 = 60;
+const GLOBAL_FAILURE_THRESHOLD: usize = 20;
+const GLOBAL_LOCK_SECS: u64 = 30;
 
 pub fn generate_random_pin_6() -> String {
     let mut rng = OsRng;
     let code: u32 = rng.gen_range(100_000..1_000_000);
     format!("{code:06}")
+}
+
+pub fn generate_random_secret_32() -> [u8; 32] {
+    let mut secret = [0u8; 32];
+    OsRng.fill(&mut secret);
+    secret
+}
+
+pub fn generate_random_server_id() -> String {
+    let mut bytes = [0u8; 16];
+    OsRng.fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn hash_pin_argon2(pin: &str) -> Result<String, String> {
@@ -103,20 +117,36 @@ pub fn parse_sha256_sums(content: &str) -> HashMap<String, String> {
     out
 }
 
-/// Ephemeral HMAC-SHA256 token issuer/verifier using a random 256-bit key generated per process boot.
+/// HMAC-SHA256 token issuer/verifier backed by a persistent rotatable 256-bit secret.
+/// - Session tokens are persistent (`exp == 0`) until rotated via PIN change or explicit revocation.
+/// - Legacy finite session tokens (`exp > 0`) remain valid until expiry for backwards compatibility.
+/// - Stream URL tokens always expire after 4 hours (`exp > 0`).
 pub struct TokenManager {
-    secret: [u8; 32],
+    secret: RwLock<[u8; 32]>,
 }
 
 impl TokenManager {
+    #[allow(dead_code)]
     pub fn new() -> Self {
-        let mut secret = [0u8; 32];
-        OsRng.fill(&mut secret);
-        Self { secret }
+        Self::from_secret(generate_random_secret_32())
+    }
+
+    pub fn from_secret(secret: [u8; 32]) -> Self {
+        Self {
+            secret: RwLock::new(secret),
+        }
+    }
+
+    pub fn rotate_secret(&self) -> [u8; 32] {
+        let fresh = generate_random_secret_32();
+        if let Ok(mut guard) = self.secret.write() {
+            *guard = fresh;
+        }
+        fresh
     }
 
     pub fn issue_session_token(&self) -> String {
-        self.issue_scoped_token("session", SESSION_TTL_SECS)
+        self.issue_scoped_token("session", 0)
     }
 
     pub fn verify_session_token(&self, token: &str) -> bool {
@@ -132,7 +162,11 @@ impl TokenManager {
     }
 
     fn issue_scoped_token(&self, scope: &str, ttl_secs: u64) -> String {
-        let exp = unix_now_secs().saturating_add(ttl_secs);
+        let exp = if ttl_secs == 0 {
+            0
+        } else {
+            unix_now_secs().saturating_add(ttl_secs)
+        };
         let nonce: u64 = OsRng.gen();
         let payload = format!("{scope}|{exp}|{nonce:016x}");
         let sig = self.compute_mac(payload.as_bytes());
@@ -175,11 +209,20 @@ impl TokenManager {
         let Ok(exp) = exp_str.parse::<u64>() else {
             return false;
         };
-        unix_now_secs() <= exp
+        if exp == 0 {
+            expected_scope == "session"
+        } else {
+            unix_now_secs() <= exp
+        }
     }
 
     fn compute_mac(&self, data: &[u8]) -> [u8; 32] {
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.secret)
+        let key = self
+            .secret
+            .read()
+            .map(|g| *g)
+            .unwrap_or_else(|e| *e.into_inner());
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&key)
             .expect("HMAC accepts 32-byte key");
         mac.update(data);
         let bytes = mac.finalize().into_bytes();
@@ -189,9 +232,16 @@ impl TokenManager {
     }
 }
 
-/// Per-IP rate limiter with exponential backoff for PIN authentication.
+/// Per-IP + global rate limiter with in-flight single-attempt guard for PIN authentication (`SEC-H4`).
 pub struct AuthRateLimiter {
-    entries: Mutex<HashMap<IpAddr, RateEntry>>,
+    inner: Mutex<RateLimiterState>,
+}
+
+struct RateLimiterState {
+    entries: HashMap<IpAddr, RateEntry>,
+    in_flight: HashSet<IpAddr>,
+    global_failures: Vec<Instant>,
+    global_locked_until: Option<Instant>,
 }
 
 struct RateEntry {
@@ -200,48 +250,91 @@ struct RateEntry {
     last_seen: Instant,
 }
 
+pub struct AuthAttemptGuard<'a> {
+    limiter: &'a AuthRateLimiter,
+    ip: IpAddr,
+}
+
+impl Drop for AuthAttemptGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut st) = self.limiter.inner.lock() {
+            st.in_flight.remove(&self.ip);
+        }
+    }
+}
+
 impl AuthRateLimiter {
     pub fn new() -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            inner: Mutex::new(RateLimiterState {
+                entries: HashMap::new(),
+                in_flight: HashSet::new(),
+                global_failures: Vec::new(),
+                global_locked_until: None,
+            }),
         }
     }
 
-    pub fn is_locked(&self, ip: IpAddr) -> bool {
-        let mut map = match self.entries.lock() {
-            Ok(g) => g,
-            Err(_) => return false,
-        };
-        if let Some(entry) = map.get(&ip) {
+    fn is_locked_locked(st: &mut RateLimiterState, ip: IpAddr, now: Instant) -> bool {
+        if let Some(until) = st.global_locked_until {
+            if now < until {
+                return true;
+            }
+            st.global_locked_until = None;
+        }
+        if let Some(entry) = st.entries.get(&ip) {
             if let Some(until) = entry.locked_until {
-                if Instant::now() < until {
+                if now < until {
                     return true;
                 }
             }
         }
-        if map.len() > MAX_RATE_LIMIT_IPS {
-            let cutoff = Instant::now() - Duration::from_secs(600);
-            map.retain(|_, v| v.last_seen > cutoff);
+        if st.entries.len() > MAX_RATE_LIMIT_IPS {
+            if let Some(cutoff) = now.checked_sub(Duration::from_secs(600)) {
+                st.entries.retain(|_, v| v.last_seen > cutoff);
+            }
         }
         false
     }
 
+    pub fn is_locked(&self, ip: IpAddr) -> bool {
+        let mut st = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return true,
+        };
+        Self::is_locked_locked(&mut st, ip, Instant::now())
+    }
+
+    /// Atomically verifies the IP is not locked and no other PIN attempt from this IP is already running.
+    pub fn try_begin_attempt(&self, ip: IpAddr) -> Option<AuthAttemptGuard<'_>> {
+        let mut st = self.inner.lock().ok()?;
+        let now = Instant::now();
+        if Self::is_locked_locked(&mut st, ip, now) {
+            return None;
+        }
+        if !st.in_flight.insert(ip) {
+            return None;
+        }
+        Some(AuthAttemptGuard { limiter: self, ip })
+    }
+
     pub fn record_failure(&self, ip: IpAddr) {
-        let mut map = match self.entries.lock() {
+        let mut st = match self.inner.lock() {
             Ok(g) => g,
             Err(_) => return,
         };
         let now = Instant::now();
-        if !map.contains_key(&ip) && map.len() >= MAX_RATE_LIMIT_IPS {
-            if let Some(oldest_ip) = map
+        if !st.entries.contains_key(&ip) && st.entries.len() >= MAX_RATE_LIMIT_IPS {
+            if let Some(oldest_ip) = st
+                .entries
                 .iter()
                 .min_by_key(|(_, v)| v.last_seen)
                 .map(|(k, _)| *k)
             {
-                map.remove(&oldest_ip);
+                st.entries.remove(&oldest_ip);
             }
         }
-        let entry = map.entry(ip).or_insert(RateEntry {
+        let entry = st.entries.entry(ip).or_insert(RateEntry {
             failures: 0,
             locked_until: None,
             last_seen: now,
@@ -253,11 +346,20 @@ impl AuthRateLimiter {
             let penalty_secs = (15u64 << exp_step).min(300);
             entry.locked_until = Some(now + Duration::from_secs(penalty_secs));
         }
+
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(GLOBAL_FAILURE_WINDOW_SECS)) {
+            st.global_failures.retain(|&t| t > cutoff);
+        }
+        st.global_failures.push(now);
+        if st.global_failures.len() >= GLOBAL_FAILURE_THRESHOLD {
+            st.global_locked_until = Some(now + Duration::from_secs(GLOBAL_LOCK_SECS));
+            st.global_failures.clear();
+        }
     }
 
     pub fn record_success(&self, ip: IpAddr) {
-        if let Ok(mut map) = self.entries.lock() {
-            map.remove(&ip);
+        if let Ok(mut st) = self.inner.lock() {
+            st.entries.remove(&ip);
         }
     }
 }
@@ -279,7 +381,16 @@ pub fn is_valid_host_header(host_header: &str, expected_port: u16) -> bool {
         let Some((h, after)) = rest.split_once(']') else {
             return false;
         };
-        let p = after.strip_prefix(':').and_then(|s| s.parse::<u16>().ok());
+        let p = if after.is_empty() {
+            None
+        } else if let Some(p_str) = after.strip_prefix(':') {
+            let Ok(parsed) = p_str.parse::<u16>() else {
+                return false;
+            };
+            Some(parsed)
+        } else {
+            return false;
+        };
         (h, p)
     } else if let Some((h, p_str)) = trimmed.rsplit_once(':') {
         let Ok(p) = p_str.parse::<u16>() else {
@@ -334,8 +445,48 @@ pub fn is_valid_item_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Checks whether a `fs::Metadata` (from `symlink_metadata`) represents a symlink or Windows NTFS reparse point.
-pub fn is_reparse_point_from_meta(meta: &fs::Metadata) -> bool {
+#[cfg(windows)]
+fn is_safe_windows_reparse_tag(tag: u32) -> bool {
+    const IO_REPARSE_TAG_WOF: u32 = 0x8000_0017;
+    const IO_REPARSE_TAG_DEDUP: u32 = 0x8000_0013;
+    const IO_REPARSE_TAG_ONEDRIVE: u32 = 0x8000_0021;
+    // Microsoft Cloud Files API (OneDrive / iCloud / Google Drive placeholders): 0x9000001A..=0x9000F01A
+    let is_cloud_filter = (tag & 0xFFFF_0FFF) == 0x9000_001A;
+    matches!(tag, IO_REPARSE_TAG_WOF | IO_REPARSE_TAG_DEDUP | IO_REPARSE_TAG_ONEDRIVE)
+        || is_cloud_filter
+}
+
+#[cfg(windows)]
+fn windows_reparse_tag_is_dangerous(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    // FindFirstFileW rejects trailing separators (except drive root)
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        return false;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(trimmed)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+    if handle == INVALID_HANDLE_VALUE {
+        // Fail-closed if a flagged reparse point cannot be inspected
+        return true;
+    }
+    unsafe {
+        let _ = FindClose(handle);
+    }
+    !is_safe_windows_reparse_tag(data.dwReserved0)
+}
+
+/// Checks whether a `fs::Metadata` (from `symlink_metadata`) represents a symlink or dangerous Windows
+/// NTFS reparse point (junction/symlink/unknown), while permitting OneDrive Cloud Files and WOF compression (`BUG-B1`).
+pub fn is_dangerous_reparse_point(path: &Path, meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -344,14 +495,18 @@ pub fn is_reparse_point_from_meta(meta: &fs::Metadata) -> bool {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
+            return windows_reparse_tag_is_dangerous(path);
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
     }
     false
 }
 
-/// Validates path syntax and blocked system folders without hitting the filesystem.
-fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
+/// Validates basic local path syntax without applying the user-media folder blocklist (used for engine DLL path).
+fn validate_local_path_syntax(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     if raw.is_empty()
         || raw.starts_with("\\\\")
@@ -368,28 +523,40 @@ fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
             return Err("Traversée de chemin '..' refusée.".to_string());
         }
     }
+    Ok(())
+}
 
-    let lower = raw.to_ascii_lowercase().replace('/', "\\");
-    let blocked_fragments = [
-        "\\windows\\",
-        "\\program files\\",
-        "\\program files (x86)\\",
-        "\\.ssh\\",
-        "\\zakievbridge\\",
-        "\\zakiev-bridge\\",
-        "\\system32\\",
-    ];
-    if blocked_fragments.iter().any(|frag| lower.contains(frag)) {
-        return Err("Répertoire système ou sensible refusé.".to_string());
+/// Validates path syntax and blocked system folders without hitting the filesystem.
+fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
+    validate_local_path_syntax(path)?;
+
+    for comp in path.components() {
+        if let Component::Normal(seg) = comp {
+            let low = seg.to_string_lossy().to_ascii_lowercase();
+            if matches!(
+                low.as_str(),
+                "windows"
+                    | "program files"
+                    | "program files (x86)"
+                    | ".ssh"
+                    | "zakievbridge"
+                    | "zakiev-bridge"
+                    | "system32"
+            ) {
+                return Err("Répertoire système ou sensible refusé.".to_string());
+            }
+        }
     }
     Ok(())
 }
 
 /// Rejects symlinks/NTFS junctions on ancestor directories using an optional per-batch cache.
+/// Never poisons the cache with `true` before the entire chain to root is verified (`SEC-H3`).
 pub fn validate_ancestors_safe(
     path: &Path,
     mut ancestor_cache: Option<&mut HashMap<PathBuf, bool>>,
 ) -> Result<(), String> {
+    let mut newly_verified: Vec<&Path> = Vec::new();
     for ancestor in path.ancestors().skip(1) {
         if ancestor.parent().is_none() {
             break;
@@ -397,18 +564,29 @@ pub fn validate_ancestors_safe(
         if let Some(cache) = ancestor_cache.as_deref_mut() {
             if let Some(&is_safe) = cache.get(ancestor) {
                 if !is_safe {
+                    for child in &newly_verified {
+                        cache.insert((*child).to_path_buf(), false);
+                    }
                     return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
                 }
                 // All ancestors above this cached directory were already verified safe.
                 break;
             }
-            let safe = !is_reparse_point_or_symlink(ancestor);
-            cache.insert(ancestor.to_path_buf(), safe);
-            if !safe {
+            if is_reparse_point_or_symlink(ancestor) {
+                cache.insert(ancestor.to_path_buf(), false);
+                for child in &newly_verified {
+                    cache.insert((*child).to_path_buf(), false);
+                }
                 return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
             }
+            newly_verified.push(ancestor);
         } else if is_reparse_point_or_symlink(ancestor) {
             return Err("Dossier parent lien symbolique ou jonction NTFS refusé.".to_string());
+        }
+    }
+    if let Some(cache) = ancestor_cache {
+        for safe_dir in newly_verified {
+            cache.insert(safe_dir.to_path_buf(), true);
         }
     }
     Ok(())
@@ -424,12 +602,23 @@ pub fn validate_safe_local_path(path: &Path) -> Result<(), String> {
     validate_ancestors_safe(path, None)
 }
 
-/// Returns true if `path` is a symlink or a Windows NTFS reparse point / junction.
+/// Validates an engine binary path (permits `%ProgramFiles%\Zakiev Bridge\engine`, rejects UNC/traversal/symlinks).
+pub fn validate_safe_engine_path(path: &Path) -> Result<(), String> {
+    validate_local_path_syntax(path)?;
+    if is_reparse_point_or_symlink(path) {
+        return Err("Lien symbolique ou jonction NTFS refusé.".to_string());
+    }
+    validate_ancestors_safe(path, None)
+}
+
+/// Returns true if `path` is a symlink or a dangerous Windows NTFS reparse point / junction.
+/// Fail-closed on I/O errors other than `NotFound`.
 pub fn is_reparse_point_or_symlink(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    is_reparse_point_from_meta(&meta)
+    match fs::symlink_metadata(path) {
+        Ok(meta) => is_dangerous_reparse_point(path, &meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 /// Verifies MPEG-TS binary sync byte (`0x47`) at offset 0 and 188 (or 192 for M2TS)
@@ -470,7 +659,7 @@ pub fn is_safe_video_file_cached(
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if is_reparse_point_from_meta(&meta) || !meta.is_file() {
+    if is_dangerous_reparse_point(path, &meta) || !meta.is_file() {
         return false;
     }
     if validate_ancestors_safe(path, ancestor_cache).is_err() {
@@ -524,11 +713,27 @@ pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> R
         .unwrap_or_else(|| "data".to_string());
     let tmp_path: PathBuf = path.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
 
-    fs::write(&tmp_path, data).map_err(|e| format!("write tmp: {e}"))?;
+    {
+        let mut f = File::create(&tmp_path).map_err(|e| format!("create tmp: {e}"))?;
+        f.write_all(data).map_err(|e| format!("write tmp: {e}"))?;
+        if write_through {
+            let _ = f.sync_all();
+        }
+    }
+
+    if write_through && path.is_file() && !is_reparse_point_or_symlink(path) {
+        let bak_path = path.with_file_name(format!("{file_name}.bak"));
+        if !is_reparse_point_or_symlink(&bak_path) {
+            let _ = fs::copy(path, &bak_path);
+        }
+    }
 
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{
+            GetLastError, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION,
+        };
         use windows_sys::Win32::Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
@@ -539,12 +744,23 @@ pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> R
         } else {
             MOVEFILE_REPLACE_EXISTING
         };
-        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
-        if ok == 0 {
+        for attempt in 0..5u32 {
+            let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
+            if ok != 0 {
+                return Ok(());
+            }
+            let err = unsafe { GetLastError() };
+            if attempt + 1 < 5
+                && (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED)
+            {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
             let _ = fs::remove_file(&tmp_path);
-            return Err("MoveFileExW atomic replace failed".to_string());
+            return Err(format!("MoveFileExW atomic replace failed (code {err})"));
         }
-        Ok(())
+        let _ = fs::remove_file(&tmp_path);
+        Err("MoveFileExW atomic replace failed".to_string())
     }
 
     #[cfg(not(windows))]
@@ -589,6 +805,9 @@ pub fn dpapi_protect_base64(plain: &str) -> Result<String, String> {
             &mut out_blob,
         )
     };
+    for b in bytes.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
     if ok == 0 || out_blob.pbData.is_null() {
         return Err("Windows DPAPI CryptProtectData failed".to_string());
     }
@@ -660,17 +879,27 @@ pub fn dpapi_unprotect_base64(stored: &str) -> Option<String> {
 /// Validates an external HTTPS URL against allowed project/reference domains and opens it via Win32 ShellExecuteW (no cmd.exe).
 pub fn is_allowed_external_https_url(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if !trimmed.starts_with("https://") || trimmed.contains([' ', '\r', '\n', '\t', '"', '\'']) {
+    if trimmed.contains([' ', '\r', '\n', '\t', '"', '\'']) {
         return false;
     }
-    let after = &trimmed["https://".len()..];
-    let host = after
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if host.contains('@') || host.is_empty() {
+    let Ok(url) = reqwest::Url::parse(trimmed) else {
         return false;
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if let Some(p) = url.port() {
+        if p != 443 {
+            return false;
+        }
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    if host == "github.com" {
+        let path_low = url.path().to_ascii_lowercase();
+        return path_low == "/exandersfr/zakiev-player"
+            || path_low.starts_with("/exandersfr/zakiev-player/");
     }
     matches!(
         host.as_str(),
@@ -678,9 +907,10 @@ pub fn is_allowed_external_https_url(raw: &str) -> bool {
             | "www.zakiev.fr"
             | "exanders.com"
             | "www.exanders.com"
-            | "github.com"
             | "www.themoviedb.org"
             | "themoviedb.org"
+            | "mpv.io"
+            | "www.mpv.io"
     )
 }
 
@@ -737,6 +967,34 @@ mod tests {
         assert!(tm.verify_stream_token(&st, "item1"));
         assert!(!tm.verify_stream_token(&st, "item2"));
         assert!(!tm.verify_session_token(&st));
+
+        // Rotating HMAC secret immediately invalidates all previous tokens
+        tm.rotate_secret();
+        assert!(!tm.verify_session_token(&sess));
+        assert!(!tm.verify_stream_token(&st, "item1"));
+        let sess2 = tm.issue_session_token();
+        assert!(tm.verify_session_token(&sess2));
+    }
+
+    #[test]
+    fn rate_limiter_blocks_concurrent_attempts_and_global_bursts() {
+        let rl = AuthRateLimiter::new();
+        let ip1: IpAddr = "192.168.1.10".parse().unwrap();
+        let g1 = rl.try_begin_attempt(ip1);
+        assert!(g1.is_some());
+        // Second simultaneous attempt from same IP must be rejected
+        assert!(rl.try_begin_attempt(ip1).is_none());
+        drop(g1);
+        assert!(rl.try_begin_attempt(ip1).is_some());
+
+        // Trigger global burst across distinct IPs
+        for octet in 20..40u8 {
+            let ip: IpAddr = format!("192.168.1.{octet}").parse().unwrap();
+            rl.record_failure(ip);
+        }
+        let fresh_ip: IpAddr = "192.168.1.250".parse().unwrap();
+        assert!(rl.is_locked(fresh_ip));
+        assert!(rl.try_begin_attempt(fresh_ip).is_none());
     }
 
     #[test]
@@ -744,6 +1002,8 @@ mod tests {
         assert!(validate_safe_local_path(Path::new(r"\\attacker\share\video.mp4")).is_err());
         assert!(validate_safe_local_path(Path::new(r"\\.\PhysicalDrive0")).is_err());
         assert!(validate_safe_local_path(Path::new(r"C:\Windows\System32\cmd.exe")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"C:\Windows")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"C:\Users\bob\.ssh")).is_err());
 
         let tmp_ts = std::env::temp_dir().join("zakiev_test_source.ts");
         fs::write(&tmp_ts, "export const secret = 'not a video';\n".repeat(20)).unwrap();
@@ -764,6 +1024,9 @@ mod tests {
         assert!(is_valid_host_header("127.0.0.1:8765", 8765));
         assert!(is_valid_host_header("100.64.12.8:8765", 8765));
         assert!(is_valid_host_header("localhost:8765", 8765));
+        assert!(is_valid_host_header("[::1]:8765", 8765));
+        assert!(!is_valid_host_header("[::1]:invalid", 8765));
+        assert!(!is_valid_host_header("[::1]:9999", 8765));
         assert!(!is_valid_host_header("evil.com:8765", 8765));
         assert!(!is_valid_host_header("192.168.1.42:9999", 8765));
     }
@@ -779,7 +1042,9 @@ mod tests {
     fn allows_only_trusted_external_https_urls() {
         assert!(is_allowed_external_https_url("https://zakiev.fr"));
         assert!(is_allowed_external_https_url("https://exanders.com"));
+        assert!(is_allowed_external_https_url("https://mpv.io/"));
         assert!(is_allowed_external_https_url("https://github.com/exandersfr/zakiev-player/releases/latest"));
+        assert!(!is_allowed_external_https_url("https://github.com/otheruser/malicious-repo"));
         assert!(!is_allowed_external_https_url("javascript:alert(1)"));
         assert!(!is_allowed_external_https_url("http://zakiev.fr"));
         assert!(!is_allowed_external_https_url("https://evil.example/zakiev.fr"));

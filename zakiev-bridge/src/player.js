@@ -25,6 +25,10 @@
       titleBack: "Retour à la bibliothèque (Échap)",
       titleDragZone: "Glisser pour déplacer • Double-clic pour plein écran",
       titleSubtitles: "Sous-titres (C)",
+      titleChapters: "Chapitres (H)",
+      chaptersTitle: "Chapitres",
+      noChapters: "Aucun chapitre dans cette vidéo.",
+      chapterFallback: "Chapitre {num}",
       titleInfo: "Infos TMDB (I)",
       titleSettings: "Audio, sous-titres, vitesse & format",
       titleFullscreen: "Plein écran (F)",
@@ -66,7 +70,7 @@
       aspectFill: "Remplir",
       aspectStretch: "Étirer",
       shortcutsSec: "Raccourcis clavier",
-      shortcutsHtml: "<strong>Espace</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Plein écran • <strong>C</strong> Sous-titres • <strong>E</strong> Épisodes • <strong>M</strong> Muet • <strong>Échap</strong> Fermer",
+      shortcutsHtml: "<strong>Espace</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Plein écran • <strong>C</strong> Sous-titres • <strong>H</strong> Chapitres • <strong>E</strong> Épisodes • <strong>M</strong> Muet • <strong>Échap</strong> Fermer",
       hudSpeed: "Vitesse {sp}×",
       hudVolume: "Volume {vol} %",
       hudSeekNeg: "{sec} s",
@@ -97,6 +101,10 @@
       titleBack: "Back to library (Esc)",
       titleDragZone: "Drag to move • Double-click for fullscreen",
       titleSubtitles: "Subtitles (C)",
+      titleChapters: "Chapters (H)",
+      chaptersTitle: "Chapters",
+      noChapters: "No chapters in this video.",
+      chapterFallback: "Chapter {num}",
       titleInfo: "TMDB Info (I)",
       titleSettings: "Audio, subtitles, speed & aspect",
       titleFullscreen: "Fullscreen (F)",
@@ -138,7 +146,7 @@
       aspectFill: "Fill",
       aspectStretch: "Stretch",
       shortcutsSec: "Keyboard shortcuts",
-      shortcutsHtml: "<strong>Space</strong> Pause • <strong>← / →</strong> ±10s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Fullscreen • <strong>C</strong> Subtitles • <strong>E</strong> Episodes • <strong>M</strong> Mute • <strong>Esc</strong> Close",
+      shortcutsHtml: "<strong>Space</strong> Pause • <strong>← / →</strong> ±10s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Fullscreen • <strong>C</strong> Subtitles • <strong>H</strong> Chapters • <strong>E</strong> Episodes • <strong>M</strong> Mute • <strong>Esc</strong> Close",
       hudSpeed: "Speed {sp}×",
       hudVolume: "Volume {vol}%",
       hudSeekNeg: "{sec}s",
@@ -169,6 +177,10 @@
       titleBack: "Volver a la biblioteca (Esc)",
       titleDragZone: "Arrastra para mover • Doble clic para pantalla completa",
       titleSubtitles: "Subtítulos (C)",
+      titleChapters: "Capítulos (H)",
+      chaptersTitle: "Capítulos",
+      noChapters: "No hay capítulos en este vídeo.",
+      chapterFallback: "Capítulo {num}",
       titleInfo: "Info TMDB (I)",
       titleSettings: "Audio, subtítulos, velocidad y formato",
       titleFullscreen: "Pantalla completa (F)",
@@ -210,7 +222,7 @@
       aspectFill: "Rellenar",
       aspectStretch: "Estirar",
       shortcutsSec: "Atajos de teclado",
-      shortcutsHtml: "<strong>Espacio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volumen • <strong>F</strong> Pantalla completa • <strong>C</strong> Subtítulos • <strong>E</strong> Episodios • <strong>M</strong> Silencio • <strong>Esc</strong> Cerrar",
+      shortcutsHtml: "<strong>Espacio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volumen • <strong>F</strong> Pantalla completa • <strong>C</strong> Subtítulos • <strong>H</strong> Capítulos • <strong>E</strong> Episodios • <strong>M</strong> Silencio • <strong>Esc</strong> Cerrar",
       hudSpeed: "Velocidad {sp}×",
       hudVolume: "Volumen {vol} %",
       hudSeekNeg: "{sec} s",
@@ -241,6 +253,10 @@
       titleBack: "Voltar à biblioteca (Esc)",
       titleDragZone: "Arraste para mover • Clique duplo para tela cheia",
       titleSubtitles: "Legendas (C)",
+      titleChapters: "Capítulos (H)",
+      chaptersTitle: "Capítulos",
+      noChapters: "Nenhum capítulo neste vídeo.",
+      chapterFallback: "Capítulo {num}",
       titleInfo: "Info TMDB (I)",
       titleSettings: "Áudio, legendas, velocidade e formato",
       titleFullscreen: "Tela cheia (F)",
@@ -282,7 +298,7 @@
       aspectFill: "Preencher",
       aspectStretch: "Esticar",
       shortcutsSec: "Atalhos de teclado",
-      shortcutsHtml: "<strong>Espaço</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Tela cheia • <strong>C</strong> Legendas • <strong>E</strong> Episódios • <strong>M</strong> Mudo • <strong>Esc</strong> Fechar",
+      shortcutsHtml: "<strong>Espaço</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Tela cheia • <strong>C</strong> Legendas • <strong>H</strong> Capítulos • <strong>E</strong> Episódios • <strong>M</strong> Mudo • <strong>Esc</strong> Fechar",
       hudSpeed: "Velocidade {sp}×",
       hudVolume: "Volume {vol}%",
       hudSeekNeg: "{sec}s",
@@ -313,6 +329,10 @@
       titleBack: "Zurück zur Bibliothek (Esc)",
       titleDragZone: "Ziehen zum Verschieben • Doppelklick für Vollbild",
       titleSubtitles: "Untertitel (C)",
+      titleChapters: "Kapitel (H)",
+      chaptersTitle: "Kapitel",
+      noChapters: "Keine Kapitel in diesem Video.",
+      chapterFallback: "Kapitel {num}",
       titleInfo: "TMDB-Infos (I)",
       titleSettings: "Audio, Untertitel, Geschwindigkeit & Format",
       titleFullscreen: "Vollbild (F)",
@@ -354,7 +374,7 @@
       aspectFill: "Ausfüllen",
       aspectStretch: "Strecken",
       shortcutsSec: "Tastenkürzel",
-      shortcutsHtml: "<strong>Leertaste</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Lautstärke • <strong>F</strong> Vollbild • <strong>C</strong> Untertitel • <strong>E</strong> Episoden • <strong>M</strong> Stumm • <strong>Esc</strong> Schließen",
+      shortcutsHtml: "<strong>Leertaste</strong> Pause • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Lautstärke • <strong>F</strong> Vollbild • <strong>C</strong> Untertitel • <strong>H</strong> Kapitel • <strong>E</strong> Episoden • <strong>M</strong> Stumm • <strong>Esc</strong> Schließen",
       hudSpeed: "Tempo {sp}×",
       hudVolume: "Lautstärke {vol} %",
       hudSeekNeg: "{sec} s",
@@ -385,6 +405,10 @@
       titleBack: "Torna alla libreria (Esc)",
       titleDragZone: "Trascina per spostare • Doppio clic per schermo intero",
       titleSubtitles: "Sottotitoli (C)",
+      titleChapters: "Capitoli (H)",
+      chaptersTitle: "Capitoli",
+      noChapters: "Nessun capitolo in questo video.",
+      chapterFallback: "Capitolo {num}",
       titleInfo: "Info TMDB (I)",
       titleSettings: "Audio, sottotitoli, velocità e formato",
       titleFullscreen: "Schermo intero (F)",
@@ -426,7 +450,7 @@
       aspectFill: "Riempi",
       aspectStretch: "Estendi",
       shortcutsSec: "Scorciatoie da tastiera",
-      shortcutsHtml: "<strong>Spazio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Schermo intero • <strong>C</strong> Sottotitoli • <strong>E</strong> Episodi • <strong>M</strong> Muto • <strong>Esc</strong> Chiudi",
+      shortcutsHtml: "<strong>Spazio</strong> Pausa • <strong>← / →</strong> ±10 s • <strong>↑ / ↓</strong> Volume • <strong>F</strong> Schermo intero • <strong>C</strong> Sottotitoli • <strong>H</strong> Capitoli • <strong>E</strong> Episodi • <strong>M</strong> Muto • <strong>Esc</strong> Chiudi",
       hudSpeed: "Velocità {sp}×",
       hudVolume: "Volume {vol}%",
       hudSeekNeg: "{sec} s",
@@ -544,6 +568,7 @@
       subVisible: true,
       subDelaySecs: 0,
       markers: { intro: null, outro: null },
+      chapters: [],
       audioTracks: [],
       subtitleTracks: [],
       activeAudioId: null,
@@ -554,7 +579,7 @@
     introDismissed: false,
     upNextDismissed: false,
     fullscreen: false,
-    drawerMode: null, // null | "episodes" | "info" | "settings" | "subtitles"
+    drawerMode: null, // null | "episodes" | "chapters" | "info" | "settings" | "subtitles"
     selectedSeason: null,
     draggingSeek: false,
     dragSecs: 0,
@@ -566,7 +591,13 @@
     nextCountdownRemaining: 0,
     hold2xTimer: null,
     hold2xActive: false,
+    suppressNextClick: false,
     savedSpeedBeforeHold: 1,
+    lastDrawerKey: "",
+    lastChaptersKey: "",
+    lastPlayIconKey: "",
+    lastVolIconKey: "",
+    lastFsIconKey: "",
   };
 
   function showHud(text, ms = 1100) {
@@ -708,12 +739,57 @@
     $("btnNextEp").disabled = !next;
   }
 
+  function findActiveChapterIndex(secs) {
+    const chapters = pState.mpv.chapters || [];
+    if (!chapters.length) return -1;
+    let activeIdx = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      if (secs + 0.25 >= chapters[i].timeSecs) activeIdx = i;
+      else break;
+    }
+    return activeIdx;
+  }
+
+  function chapterDisplayName(ch, idx) {
+    const raw = (ch?.title || "").trim();
+    return raw || tr("chapterFallback", { num: idx + 1 });
+  }
+
+  function renderChapterTicks() {
+    const chapters = pState.mpv.chapters || [];
+    const dur = pState.mpv.durationSecs || 0;
+    const key = dur > 1 && chapters.length > 1
+      ? `${Math.round(dur)}|${chapters.map((c) => Math.round(c.timeSecs)).join(",")}`
+      : "none";
+    if (key === pState.lastChaptersKey) return;
+    pState.lastChaptersKey = key;
+
+    const wrap = $("chapterTicks");
+    if (!wrap) return;
+    if (key === "none") {
+      wrap.innerHTML = "";
+      return;
+    }
+    const ticks = [];
+    for (let i = 1; i < chapters.length; i++) {
+      const pct = (chapters[i].timeSecs / dur) * 100;
+      if (pct > 0.5 && pct < 99.5) {
+        ticks.push(`<div class="chapter-tick" style="left:${pct.toFixed(2)}%"></div>`);
+      }
+    }
+    wrap.innerHTML = ticks.join("");
+  }
+
   function updatePlaybackChrome() {
     const s = pState.mpv;
-    // Play/Pause icon
-    $("playPauseIcon").innerHTML = s.paused || s.eof
-      ? '<path d="M8 5v14l11-7z"/>'
-      : '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+    // Play/Pause icon (cached to avoid 220ms SVG DOM thrashing)
+    const playIconKey = s.paused || s.eof ? "play" : "pause";
+    if (playIconKey !== pState.lastPlayIconKey) {
+      pState.lastPlayIconKey = playIconKey;
+      $("playPauseIcon").innerHTML = playIconKey === "play"
+        ? '<path d="M8 5v14l11-7z"/>'
+        : '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+    }
 
     // Spinner
     $("spinner").classList.toggle("show", Boolean(s.buffering && !s.paused && !s.error));
@@ -735,16 +811,25 @@
     $("seekFill").style.width = `${pct.toFixed(2)}%`;
     $("seekThumb").style.left = `${pct.toFixed(2)}%`;
 
-    // Volume & mute
+    // Chapters button & seekbar ticks
+    const hasChapters = (s.chapters?.length || 0) > 0;
+    $("btnChapters").classList.toggle("hidden", !hasChapters);
+    renderChapterTicks();
+
+    // Volume & mute (cached icon)
     const vol = Math.round(s.volume ?? 100);
     if (document.activeElement !== $("volSlider")) {
       $("volSlider").value = String(vol);
     }
-    $("volIcon").innerHTML = s.muted || vol === 0
-      ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
-      : vol < 50
-      ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>'
-      : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    const volIconKey = s.muted || vol === 0 ? "mute" : vol < 50 ? "low" : "high";
+    if (volIconKey !== pState.lastVolIconKey) {
+      pState.lastVolIconKey = volIconKey;
+      $("volIcon").innerHTML = volIconKey === "mute"
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+        : volIconKey === "low"
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    }
 
     // Speed chip
     const sp = Number(s.speed || 1);
@@ -755,11 +840,15 @@
     const subOn = Boolean(s.subVisible && s.activeSubId != null);
     $("btnSubtitles").classList.toggle("active", subOn || pState.drawerMode === "subtitles");
 
-    // Fullscreen icon + minimize visibility
+    // Fullscreen icon + minimize visibility (cached)
     $("btnMinimize").classList.toggle("hidden", pState.fullscreen);
-    $("fsIcon").innerHTML = pState.fullscreen
-      ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
-      : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>';
+    const fsIconKey = pState.fullscreen ? "exit" : "enter";
+    if (fsIconKey !== pState.lastFsIconKey) {
+      pState.lastFsIconKey = fsIconKey;
+      $("fsIcon").innerHTML = fsIconKey === "exit"
+        ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+        : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>';
+    }
 
     if (s.paused) {
       showControls(false);
@@ -767,8 +856,8 @@
 
     updateSmartOverlays();
 
-    if (pState.drawerMode === "settings" || pState.drawerMode === "subtitles") {
-      renderDrawer();
+    if (pState.drawerMode === "settings" || pState.drawerMode === "subtitles" || pState.drawerMode === "chapters") {
+      renderDrawer(false);
     }
   }
 
@@ -778,33 +867,86 @@
       return;
     }
     pState.drawerMode = mode;
+    pState.lastDrawerKey = "";
     if (mode === "episodes" && pState.selectedSeason == null) {
       const cur = (pState.media?.playlist || []).find((e) => e.id === pState.media?.id);
       pState.selectedSeason = cur?.seasonNumber ?? null;
     }
     $("btnMoreEpisodes").classList.toggle("active", mode === "episodes");
+    $("btnChapters").classList.toggle("active", mode === "chapters");
     $("btnInfo").classList.toggle("active", mode === "info");
     $("btnSettings").classList.toggle("active", mode === "settings");
     $("btnSubtitles").classList.toggle("active", mode === "subtitles" || Boolean(pState.mpv.subVisible && pState.mpv.activeSubId != null));
-    renderDrawer();
+    renderDrawer(true);
     $("drawer").classList.add("open");
     showControls(false);
   }
 
   function closeDrawer() {
     pState.drawerMode = null;
+    pState.lastDrawerKey = "";
     $("drawer").classList.remove("open");
     $("btnMoreEpisodes").classList.remove("active");
+    $("btnChapters").classList.remove("active");
     $("btnInfo").classList.remove("active");
     $("btnSettings").classList.remove("active");
     $("btnSubtitles").classList.toggle("active", Boolean(pState.mpv.subVisible && pState.mpv.activeSubId != null));
     showControls(true);
   }
 
-  function renderDrawer() {
+  function computeDrawerRenderKey(mode) {
+    const s = pState.mpv;
+    if (mode === "chapters") {
+      const ch = s.chapters || [];
+      const activeIdx = findActiveChapterIndex(s.positionSecs || 0);
+      return `chapters|${currentLang}|${activeIdx}|${ch.map((c) => `${c.index}:${Math.round(c.timeSecs)}:${c.title}`).join(",")}`;
+    }
+    if (mode === "subtitles") {
+      const subs = (s.subtitleTracks || []).map((t) => `${t.id}:${t.lang}:${t.title}:${t.external}`).join(",");
+      return `subtitles|${currentLang}|${s.subVisible}|${s.activeSubId}|${Math.round((s.subDelaySecs || 0) * 1000)}|${subs}`;
+    }
+    if (mode === "settings") {
+      const auds = (s.audioTracks || []).map((t) => `${t.id}:${t.lang}:${t.title}`).join(",");
+      const subCnt = (s.subtitleTracks || []).length;
+      return `settings|${currentLang}|${s.activeAudioId}|${subCnt}|${Number(s.speed || 1).toFixed(2)}|${s.aspectMode}|${pState.autoPlayNextEpisode}|${auds}`;
+    }
+    if (mode === "episodes") {
+      return `episodes|${currentLang}|${pState.media?.id || ""}|${pState.selectedSeason}|${(pState.media?.playlist || []).length}`;
+    }
+    return `${mode}|${currentLang}|${pState.media?.id || ""}`;
+  }
+
+  function renderDrawer(force = false) {
     const mode = pState.drawerMode;
     if (!mode) return;
+    // Avoid rebuilding drawer innerHTML every 220ms when state hasn't changed (`BUG-B4`)
+    const key = computeDrawerRenderKey(mode);
+    if (!force && key === pState.lastDrawerKey) return;
+    pState.lastDrawerKey = key;
+
     const body = $("drawerBody");
+
+    if (mode === "chapters") {
+      $("drawerTitle").textContent = tr("chaptersTitle");
+      const chapters = pState.mpv.chapters || [];
+      if (!chapters.length) {
+        body.innerHTML = `<div style="color:var(--muted);font-size:13px;">${escapeHtml(tr("noChapters"))}</div>`;
+        return;
+      }
+      const activeIdx = findActiveChapterIndex(pState.mpv.positionSecs || 0);
+      const rowsHtml = chapters.map((ch, idx) => {
+        const active = idx === activeIdx;
+        const name = chapterDisplayName(ch, idx);
+        return `
+          <button class="choice-btn ${active ? "active" : ""}" data-jump-chapter="${Number(ch.timeSecs || 0)}">
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(name)}</span>
+            <span class="chapter-time">${escapeHtml(formatTime(ch.timeSecs))}</span>
+          </button>
+        `;
+      }).join("");
+      body.innerHTML = `<div class="choice-list">${rowsHtml}</div>`;
+      return;
+    }
 
     if (mode === "episodes") {
       $("drawerTitle").textContent = tr("moreEpisodes");
@@ -1033,11 +1175,27 @@
       ipc("seek_absolute", { secs: pState.dragSecs });
       showControls(true);
     }
+    if (releaseHold2x()) {
+      // Prevent the subsequent click event from toggling pause (`BUG-B2`)
+      pState.suppressNextClick = true;
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (pState.draggingSeek) {
+      pState.draggingSeek = false;
+      $("seekWrap").classList.remove("dragging");
+    }
     releaseHold2x();
+    pState.suppressNextClick = false;
   });
 
   surface.addEventListener("click", (e) => {
     if (e.button !== 0) return;
+    if (pState.suppressNextClick) {
+      pState.suppressNextClick = false;
+      return;
+    }
     if (releaseHold2x()) return;
     if (pState.drawerMode) {
       closeDrawer();
@@ -1067,17 +1225,29 @@
     showControls(true);
   }, { passive: false });
 
-  // Seekbar scrubbing
+  // Seekbar scrubbing with edge-clamped tooltip + chapter label
   function seekSecsFromEvent(e) {
     const rect = $("seekWrap").getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    return { ratio, secs: ratio * (pState.mpv.durationSecs || 0) };
+    return { ratio, rect, secs: ratio * (pState.mpv.durationSecs || 0) };
+  }
+
+  function updateSeekTooltip(ratio, rect, secs) {
+    const tip = $("seekTooltip");
+    const chIdx = findActiveChapterIndex(secs);
+    const ch = chIdx >= 0 ? (pState.mpv.chapters || [])[chIdx] : null;
+    tip.textContent = ch
+      ? `${formatTime(secs)} • ${chapterDisplayName(ch, chIdx)}`
+      : formatTime(secs);
+    const halfW = Math.min(tip.offsetWidth / 2 || 32, rect.width / 2);
+    const rawX = ratio * rect.width;
+    const clampedX = Math.max(halfW, Math.min(rect.width - halfW, rawX));
+    tip.style.left = `${clampedX.toFixed(1)}px`;
   }
 
   $("seekWrap").addEventListener("mousemove", (e) => {
-    const { ratio, secs } = seekSecsFromEvent(e);
-    $("seekTooltip").style.left = `${(ratio * 100).toFixed(2)}%`;
-    $("seekTooltip").textContent = formatTime(secs);
+    const { ratio, rect, secs } = seekSecsFromEvent(e);
+    updateSeekTooltip(ratio, rect, secs);
     if (pState.draggingSeek) {
       pState.dragSecs = secs;
       updatePlaybackChrome();
@@ -1086,20 +1256,20 @@
 
   $("seekWrap").addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
-    const { secs } = seekSecsFromEvent(e);
+    const { ratio, rect, secs } = seekSecsFromEvent(e);
     pState.draggingSeek = true;
     pState.dragSecs = secs;
     $("seekWrap").classList.add("dragging");
+    updateSeekTooltip(ratio, rect, secs);
     updatePlaybackChrome();
     showControls(false);
   });
 
   window.addEventListener("mousemove", (e) => {
     if (!pState.draggingSeek) return;
-    const { ratio, secs } = seekSecsFromEvent(e);
+    const { ratio, rect, secs } = seekSecsFromEvent(e);
     pState.dragSecs = secs;
-    $("seekTooltip").style.left = `${(ratio * 100).toFixed(2)}%`;
-    $("seekTooltip").textContent = formatTime(secs);
+    updateSeekTooltip(ratio, rect, secs);
     updatePlaybackChrome();
   });
 
@@ -1163,6 +1333,7 @@
   });
 
   $("btnSubtitles").addEventListener("click", () => openDrawer("subtitles"));
+  $("btnChapters").addEventListener("click", () => openDrawer("chapters"));
   $("btnInfo").addEventListener("click", () => openDrawer("info"));
   $("btnSettings").addEventListener("click", () => openDrawer("settings"));
   $("btnSpeedChip").addEventListener("click", () => openDrawer("settings"));
@@ -1176,7 +1347,15 @@
     if (!btn) return;
     if (btn.dataset.season != null) {
       pState.selectedSeason = Number(btn.dataset.season);
-      renderDrawer();
+      renderDrawer(true);
+      return;
+    }
+    if (btn.dataset.jumpChapter != null) {
+      const secs = Number(btn.dataset.jumpChapter);
+      if (Number.isFinite(secs)) {
+        ipc("jump_chapter", { secs });
+      }
+      closeDrawer();
       return;
     }
     if (btn.dataset.switchEp) {
@@ -1320,6 +1499,13 @@
       }
       return;
     }
+    if (key === "h" || key === "H") {
+      if ((pState.mpv.chapters?.length || 0) > 0) {
+        e.preventDefault();
+        openDrawer("chapters");
+      }
+      return;
+    }
     if (key === "i" || key === "I") {
       e.preventDefault();
       openDrawer("info");
@@ -1344,7 +1530,7 @@
         currentLang = msg.lang;
         applyStaticI18n();
         updateSmartOverlays();
-        if (pState.drawerMode) renderDrawer();
+        if (pState.drawerMode) renderDrawer(true);
       }
     }
     switch (msg.type) {
@@ -1352,7 +1538,7 @@
         break;
       case "auto_play_next":
         pState.autoPlayNextEpisode = Boolean(msg.enabled);
-        if (pState.drawerMode === "settings") renderDrawer();
+        if (pState.drawerMode === "settings") renderDrawer(true);
         break;
       case "media":
         cancelNextCountdown();
@@ -1361,13 +1547,18 @@
         pState.introDismissed = false;
         pState.upNextDismissed = false;
         pState.selectedSeason = null;
+        pState.lastDrawerKey = "";
+        pState.lastChaptersKey = "";
         pState.mpv.error = null;
         pState.mpv.eof = false;
         pState.mpv.subDelaySecs = 0;
         pState.mpv.markers = { intro: null, outro: null };
+        pState.mpv.chapters = [];
         updateHeaderAndPlaylistButtons();
         updateSmartOverlays();
-        if (pState.drawerMode) renderDrawer();
+        renderChapterTicks();
+        $("btnChapters").classList.add("hidden");
+        if (pState.drawerMode) renderDrawer(true);
         showControls(true);
         break;
       case "state":
@@ -1394,9 +1585,13 @@
         pState.media = null;
         pState.introDismissed = false;
         pState.upNextDismissed = false;
+        pState.lastChaptersKey = "";
         pState.mpv.error = null;
         pState.mpv.subDelaySecs = 0;
         pState.mpv.markers = { intro: null, outro: null };
+        pState.mpv.chapters = [];
+        $("chapterTicks").innerHTML = "";
+        $("btnChapters").classList.add("hidden");
         $("skipIntroWrap").classList.remove("show");
         $("upNextWrap").classList.remove("show");
         $("errorBanner").classList.remove("show");

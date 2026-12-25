@@ -27,29 +27,50 @@ data class DetectedPlaybackMarkers(
  */
 object ChapterMarkerDetector {
 
+    private const val MIN_VIDEO_DURATION_MS = 60_000L
     private const val MIN_INTRO_DURATION_MS = 15_000L
     private const val MAX_INTRO_DURATION_MS = 210_000L
+    private const val MAX_INTRO_START_CAP_MS = 600_000L
     private const val MIN_OUTRO_REMAINING_MS = 5_000L
     private const val MAX_OUTRO_DURATION_MS = 600_000L
 
-    private val outroPhrases = listOf(
+    private val introMultiWordPhrases = listOf(
+        "opening credits",
+        "opening theme",
+        "title sequence",
+        "main title",
+        "main titles",
+        "generique de debut",
+        "generique debut",
+        "creditos iniciales",
+        "titoli di testa",
+    )
+
+    private val introExactTokens = setOf(
+        "op",
+        "op1",
+        "op2",
+        "intro",
+        "opening",
+        "introduccion",
+        "introducao",
+        "vorspann",
+        "abertura",
+        "sigla",
+        "generique",
+    )
+
+    private val outroMultiWordPhrases = listOf(
         "end credits",
         "closing credits",
         "closing theme",
         "generique de fin",
+        "generique fin",
         "creditos finales",
         "titoli di coda",
         "next episode",
         "prochain episode",
         "next time",
-        "credits",
-        "creditos",
-        "ending",
-        "outro",
-        "abspann",
-        "encerramento",
-        "epilogue",
-        "preview",
     )
 
     private val outroExactTokens = setOf(
@@ -59,39 +80,33 @@ object ChapterMarkerDetector {
         "outro",
         "ending",
         "credits",
+        "creditos",
         "abspann",
+        "encerramento",
+        "epilogue",
+        "preview",
         "fin",
     )
 
-    private val introPhrases = listOf(
-        "opening credits",
-        "opening theme",
-        "title sequence",
-        "main title",
-        "generique de debut",
-        "generique debut",
-        "opening",
-        "intro",
-        "introduccion",
-        "introducao",
-        "vorspann",
-        "abertura",
-        "sigla",
-        "generique",
+    private val postCreditsExclusions = listOf(
+        "post-credit",
+        "post credit",
+        "after credit",
+        "after-credit",
+        "mid-credit",
+        "mid credit",
+        "apres generique",
+        "apres le generique",
     )
 
-    private val introExactTokens = setOf(
-        "op",
-        "op1",
-        "op2",
-        "intro",
-        "opening",
-        "vorspann",
-        "abertura",
+    private val narrativeStopWords = setOf(
+        "the", "a", "an", "to", "into", "of", "for", "from", "with", "at", "on", "in",
+        "le", "la", "les", "du", "des", "au", "aux", "un", "une",
+        "o", "os", "um", "uma", "el", "los", "las", "der", "die", "das", "il", "lo",
     )
 
     fun detect(chapters: List<MediaChapter>, durationMs: Long): DetectedPlaybackMarkers {
-        if (chapters.isEmpty() || durationMs <= 0L) {
+        if (chapters.isEmpty() || durationMs < MIN_VIDEO_DURATION_MS) {
             return DetectedPlaybackMarkers()
         }
 
@@ -102,14 +117,18 @@ object ChapterMarkerDetector {
         var introWindow: ChapterWindow? = null
         var outroStartMs: Long? = null
 
-        val maxIntroStartMs = maxOf((durationMs * 0.40).toLong(), 720_000L)
+        val maxIntroStartMs = minOf((durationMs * 0.40).toLong(), MAX_INTRO_START_CAP_MS)
         val minOutroStartMs = (durationMs * 0.65).toLong()
 
         for (i in sorted.indices) {
             val ch = sorted[i]
+            val nextDistinctStart = sorted
+                .drop(i + 1)
+                .firstOrNull { it.startMs > ch.startMs }
+                ?.startMs
             val inferredEnd = when {
                 ch.endMs > ch.startMs -> ch.endMs.coerceAtMost(durationMs)
-                i + 1 < sorted.size -> sorted[i + 1].startMs.coerceAtMost(durationMs)
+                nextDistinctStart != null -> nextDistinctStart.coerceAtMost(durationMs)
                 else -> durationMs
             }
             val chDuration = inferredEnd - ch.startMs
@@ -117,19 +136,7 @@ object ChapterMarkerDetector {
             if (norm.isBlank()) continue
             val tokens = tokenize(norm)
 
-            val isOutro = isOutroLabel(norm, tokens)
-            if (isOutro) {
-                val remaining = durationMs - ch.startMs
-                if (ch.startMs >= minOutroStartMs &&
-                    remaining in MIN_OUTRO_REMAINING_MS..MAX_OUTRO_DURATION_MS
-                ) {
-                    if (outroStartMs == null || ch.startMs < outroStartMs) {
-                        outroStartMs = ch.startMs
-                    }
-                }
-                continue
-            }
-
+            // Evaluate intro BEFORE outro so "Opening Credits" / "Créditos iniciales" aren't swallowed by "credits"
             if (introWindow == null && isIntroLabel(norm, tokens)) {
                 if (ch.startMs <= maxIntroStartMs &&
                     chDuration in MIN_INTRO_DURATION_MS..MAX_INTRO_DURATION_MS &&
@@ -140,6 +147,18 @@ object ChapterMarkerDetector {
                         endMs = inferredEnd,
                         label = ch.name.trim(),
                     )
+                    continue
+                }
+            }
+
+            if (isOutroLabel(norm, tokens)) {
+                val remaining = durationMs - ch.startMs
+                if (ch.startMs >= minOutroStartMs &&
+                    remaining in MIN_OUTRO_REMAINING_MS..MAX_OUTRO_DURATION_MS
+                ) {
+                    if (outroStartMs == null || ch.startMs < outroStartMs) {
+                        outroStartMs = ch.startMs
+                    }
                 }
             }
         }
@@ -171,14 +190,31 @@ object ChapterMarkerDetector {
         }
     }
 
-    private fun isOutroLabel(norm: String, tokens: Set<String>): Boolean {
-        if (outroPhrases.any { norm.contains(it) }) return true
-        return outroExactTokens.any { it in tokens }
+    private fun isIntroLabel(norm: String, tokens: Set<String>): Boolean {
+        if (postCreditsExclusions.any { norm.contains(it) }) return false
+        if (outroMultiWordPhrases.any { norm.contains(it) }) return false
+        if ("fin" in tokens || "end" in tokens || "closing" in tokens || "outro" in tokens || "ending" in tokens) {
+            return false
+        }
+        if (introMultiWordPhrases.any { norm.contains(it) }) return true
+        if (introExactTokens.any { it in tokens }) {
+            // Avoid narrative titles like "Opening the Gate" or "Introducing the Villain"
+            if (tokens.size >= 3 && tokens.any { it in narrativeStopWords }) return false
+            return true
+        }
+        return false
     }
 
-    private fun isIntroLabel(norm: String, tokens: Set<String>): Boolean {
-        if (introPhrases.any { norm.contains(it) }) return true
-        return introExactTokens.any { it in tokens }
+    private fun isOutroLabel(norm: String, tokens: Set<String>): Boolean {
+        if (postCreditsExclusions.any { norm.contains(it) }) return false
+        if (introMultiWordPhrases.any { norm.contains(it) }) return false
+        if (outroMultiWordPhrases.any { norm.contains(it) }) return true
+        if (outroExactTokens.any { it in tokens }) {
+            // Avoid Portuguese "O Outro Lado" or narrative chapter titles like "Ending the War"
+            if (tokens.size >= 3 && tokens.any { it in narrativeStopWords }) return false
+            return true
+        }
+        return false
     }
 
     private fun normalize(raw: String): String {

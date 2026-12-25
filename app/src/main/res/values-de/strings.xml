@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
-    <string name="app_name_tv">ZK Player</string>
 
     <!-- Playback notification & actions -->
     <string name="notification_channel_name">Video- und Audiowiedergabe</string>
@@ -44,6 +43,7 @@
     <string name="external_drive_fallback">externes Laufwerk</string>
     <string name="track_audio_numbered">Audiospur %1$d</string>
     <string name="track_subtitle_numbered">Untertitel %1$d</string>
+    <string name="chapter_numbered">Kapitel %1$d</string>
     <string name="track_disabled">Aus</string>
 
     <!-- Remote server & connection errors -->
@@ -54,6 +54,8 @@
     <string name="server_err_unreachable_network">Zakiev Bridge nicht erreichbar. Prüfe, ob es im selben Netzwerk läuft.</string>
     <string name="server_err_invalid_bridge_addr">Ungültige Zakiev Bridge-Adresse (lokale IP oder HTTPS erforderlich).</string>
     <string name="server_err_session_expired">Sitzung abgelaufen oder falscher PIN.</string>
+    <string name="server_err_identity_changed">Ein anderer Server hat unter dieser Adresse geantwortet. Bitte erneut mit PIN verbinden.</string>
+    <string name="server_err_client_update_required">Aktualisiere Zakiev Player, um dich mit dieser Zakiev-Bridge-Version zu verbinden.</string>
     <string name="server_err_too_many_requests">Zu viele Anfragen. Bitte versuche es in einigen Sekunden erneut.</string>
     <string name="server_err_invalid_url_hint">Ungültige Adresse. Verwende eine lokale IP (z. B. 192.168.1.42:8765) oder HTTPS.</string>
     <string name="server_err_cannot_reach">Zakiev Bridge unter %1$s nicht erreichbar</string>
@@ -80,7 +82,7 @@
     <string name="banner_scale_mode">Format: %1$s</string>
     <string name="banner_manual_zoom_on">Manueller Zoom aktiv (mit 2 Fingern zoomen)</string>
     <string name="banner_manual_zoom_off">Automatischer Zoom aktiv (füllt alle 4 Ränder)</string>
-    <string name="banner_zoom_reset">Zoom zurückgesetzt (100%)</string>
+    <string name="banner_zoom_reset" formatted="false">Zoom zurückgesetzt (100%)</string>
 
     <!-- Common actions & labels -->
     <string name="action_cancel">Abbrechen</string>
@@ -101,7 +103,7 @@
     <string name="player_speed_2x">2x Geschwindigkeit</string>
     <string name="player_resumed_at">Fortgesetzt bei %1$s</string>
     <string name="player_restart">Neu starten</string>
-    <string name="player_up_next_in">Nächste in %1$ds</string>
+    <string name="player_up_next_in">Nächste Folge in %1$ds</string>
     <string name="player_play_short">Abspielen</string>
     <string name="player_subtitles">Untertitel</string>
     <string name="player_more_episodes">Weitere Episoden</string>
@@ -121,18 +123,9 @@
     <string name="sheet_audio_tracks">Audiospuren</string>
     <string name="sheet_no_extra_audio">Keine weiteren Audiospuren erkannt.</string>
     <string name="sheet_default">Standard</string>
-    <string name="sheet_view_details">Details ansehen</string>
     <string name="sheet_manual_zoom_percent">Manuell (%1$d%%)</string>
-    <string name="sheet_tmdb_info">Film- / Episodeninfos (TMDB)</string>
     <string name="sheet_audio_track">Audiospur</string>
     <string name="sheet_playback_speed">Wiedergabegeschwindigkeit</string>
-    <string name="sheet_pip_mode">Bild-in-Bild-Modus</string>
-    <string name="sheet_floating_window">Schwebendes Fenster</string>
-    <string name="sheet_bg_audio">Hintergrund-Audio</string>
-    <string name="sheet_bg_audio_sub">Bei ausgeschaltetem Bildschirm hören</string>
-    <string name="sheet_auto_pip_title">Automatisches PiP beim Verlassen</string>
-    <string name="sheet_auto_pip_on">Schwebendes Fenster auf dem Startbildschirm</string>
-    <string name="sheet_auto_pip_off">Nur Hintergrund-Audio</string>
     <string name="sheet_load_sub_file">Datei laden (.srt, .ass, .vtt)</string>
     <string name="sheet_sub_sync">Synchronisation</string>
     <string name="sheet_manual_zoom_pinch">Manueller Zoom (Zwei-Finger)</string>
@@ -141,11 +134,16 @@
     <string name="sheet_reset_zoom">Zoom zurücksetzen (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normal (1x)</string>
     <string name="sheet_format_and_zoom">Format &amp; Zoom</string>
+    <string name="sheet_chapters">Kapitel</string>
+    <string name="sheet_chapters_count">%1$d Kapitel</string>
+    <string name="sheet_no_chapters">Keine Kapitel in diesem Video erkannt.</string>
     <string name="sheet_sleep_timer">Sleep-Timer</string>
     <string name="sheet_sleep_off">Aus</string>
     <string name="sheet_sleep_minutes">%1$d Min.</string>
     <string name="sheet_sleep_end_of_video">Ende des Videos</string>
     <string name="sheet_sleep_end_short">Ende</string>
+    <string name="sheet_sleep_custom_title">Eigene Dauer</string>
+    <string name="sheet_sleep_custom_apply">Anwenden (%1$s)</string>
     <string name="sheet_auto_next_episode">Nächste Folge auto</string>
     <string name="sheet_pip_short">PiP</string>
     <string name="sheet_bg_audio_short">Hintergrund</string>
@@ -154,6 +152,7 @@
     <string name="player_next_episode_btn">Nächste Folge</string>
     <string name="banner_sleep_timer_off">Sleep-Timer aus</string>
     <string name="banner_sleep_timer_minutes">Sleep-Timer: %1$d Min.</string>
+    <string name="banner_sleep_timer_custom">Sleep-Timer: %1$s</string>
     <string name="banner_sleep_timer_end">Pause am Ende des Videos</string>
 
     <!-- Player side panels -->
@@ -169,7 +168,7 @@
     <string name="bridge_title_tv">PC-Server</string>
     <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
     <string name="bridge_desc_tv">Starte die Server-App auf deinem PC (selbes lokales Netzwerk), wähle deinen PC unten aus und gib den angezeigten PIN-Code ein.</string>
-    <string name="bridge_desc_phone">Starte Zakiev Bridge auf deinem Windows-PC (selbes WLAN oder Tailscale) und gib den im Fenster angezeigten PIN-Code ein.</string>
+    <string name="bridge_desc_phone">Starte Zakiev Bridge auf deinem Windows-PC (selbes lokales Netzwerk / WLAN) und gib den im Fenster angezeigten PIN-Code ein.</string>
     <string name="bridge_download_btn">Zakiev Bridge herunterladen</string>
     <string name="bridge_searching_network">Netzwerk wird durchsucht…</string>
     <string name="bridge_search_tv">Meinen PC im Netzwerk suchen</string>
@@ -191,6 +190,7 @@
     <string name="duration_onboarding_desc">Du kannst zu kurze Videos (Reels, Bildschirmaufnahmen, WhatsApp-Clips…) oder zu lange Videos im Tab Gerät automatisch ausblenden:</string>
     <string name="duration_onboarding_apply">Filter anwenden</string>
     <string name="duration_onboarding_disable">Filter deaktivieren (alle anzeigen)</string>
+    <string name="duration_onboarding_skip">Vorerst überspringen</string>
     <string name="duration_onboarding_hint">Hinweis: Du kannst diese Grenzen jederzeit in den Einstellungen (⚙️) ändern oder deaktivieren.</string>
     <string name="settings_duration_title_tv">Längenfilter (lokale / USB-Videos)</string>
     <string name="settings_duration_title_phone">Längenfilter (Gerätevideos)</string>
@@ -199,7 +199,6 @@
     <string name="settings_duration_disabled">Längenfilter deaktiviert</string>
     <string name="settings_duration_enabled_sub">Deaktivieren, um alle Videos anzuzeigen</string>
     <string name="settings_duration_disabled_sub">Aktivieren, um Videos außerhalb dieses Bereichs auszublenden</string>
-    <string name="settings_player_zoom_section">Videoplayer (Pinch-Zoom)</string>
     <string name="settings_manual_zoom_on" formatted="false">EIN: frei mit 2 Fingern zoomen (100% bis 400%).</string>
     <string name="settings_manual_zoom_off">AUS: füllt beim Zoomen automatisch alle 4 Ränder ohne schwarze Balken aus.</string>
     <string name="settings_tmdb_section">TMDB-Metadaten (%1$d Einträge im Cache)</string>
@@ -320,7 +319,7 @@
     <string name="audio_lang_pt">Portugiesisch (PT)</string>
     <string name="audio_lang_de">Deutsch (DE)</string>
     <string name="audio_lang_it">Italienisch (IT)</string>
-    <string name="audio_lang_ja">Japanisch / VO (JA)</string>
+    <string name="audio_lang_ja">Japanisch (JA)</string>
     <string name="audio_lang_default">Dateistandard</string>
 
     <!-- Interface language, playback, sorting & watch controls -->

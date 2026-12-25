@@ -29,7 +29,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -45,7 +44,10 @@ import fr.zakiev.player.ui.theme.ZakievTheme
 import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvDeviceDetector
 import fr.zakiev.player.util.AppLanguageManager
+import fr.zakiev.player.util.MediaChapter
 import fr.zakiev.player.util.TimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.roundToInt
 
@@ -65,8 +67,8 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var powerManager: PowerManager
 
     private var isInPipModeState by mutableStateOf(false)
-    private var brightnessLevel by mutableFloatStateOf(0.5f)
-    private var volumeLevel by mutableFloatStateOf(0.5f)
+    private val brightnessFlow = MutableStateFlow(0.5f)
+    private val volumeFlow = MutableStateFlow(0.5f)
     private var isTvDevice: Boolean = false
     private var remoteKeyHandler: ((Int) -> Boolean)? = null
 
@@ -102,17 +104,36 @@ class PlayerActivity : ComponentActivity() {
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        brightnessLevel = readInitialBrightness()
-        volumeLevel = readSystemVolumeFraction()
+        brightnessFlow.value = readInitialBrightness()
+        volumeFlow.value = readSystemVolumeFraction()
 
         registerPipReceiver()
-        handleLaunchIntent(intent)
+        // Only process launch intent on fresh launch or when controller has no active media (prevents config-change reset to Ep 1)
+        if (savedInstanceState == null || !controller.state.value.hasMedia) {
+            handleLaunchIntent(intent)
+        }
+        // Cleanly exit instead of showing a dead black screen after process death on a Bridge stream (empty intent)
+        val hasLaunchUri = intent?.getStringExtra(EXTRA_URI) != null || intent?.data != null
+        if (!hasLaunchUri && !controller.state.value.hasMedia) {
+            finish()
+            return
+        }
 
         setContent {
             CompositionLocalProvider(LocalIsTv provides isTvDevice) {
                 ZakievTheme {
                 val playerState by controller.state.collectAsStateWithLifecycle()
                 val metadataMap by app.tmdbRepository.metadataMap.collectAsStateWithLifecycle()
+                var hadMediaInThisActivity by androidx.compose.runtime.remember { mutableStateOf(playerState.hasMedia) }
+
+                // Close PlayerActivity cleanly when playback is stopped externally (e.g. notification Stop button)
+                LaunchedEffect(playerState.hasMedia, playerState.errorMessage) {
+                    if (playerState.hasMedia) {
+                        hadMediaInThisActivity = true
+                    } else if (hadMediaInThisActivity && playerState.errorMessage == null) {
+                        finish()
+                    }
+                }
 
                 val subtitlePickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -173,13 +194,14 @@ class PlayerActivity : ComponentActivity() {
                     state = playerState,
                     progressFlow = controller.progress,
                     zoomFactorFlow = controller.zoomFactor,
+                    sleepTimerRemainingFlow = controller.sleepTimerRemainingMs,
                     metadataMap = metadataMap,
                     historyFlow = app.historyStore.records,
                     remoteImageCache = app.remoteImageCache,
                     thumbnailCache = app.thumbnailCache,
                     isInPipMode = isInPipModeState,
-                    brightnessLevel = brightnessLevel,
-                    volumeLevel = volumeLevel,
+                    brightnessFlow = brightnessFlow.asStateFlow(),
+                    volumeFlow = volumeFlow.asStateFlow(),
                     getAutoFillZoomFactor = { controller.getCurrentAutoFillZoomFactor() },
                     onAttachVideoLayout = { layout ->
                         currentVideoLayout = layout
@@ -234,15 +256,26 @@ class PlayerActivity : ComponentActivity() {
                     onManualPinchUpdate = { controller.updateManualPinchZoom(it) },
                     onManualPinchEnd = { controller.endManualPinchZoom(it) },
                     onResetManualZoom = { controller.resetManualZoom() },
+                    onSelectChapter = { chapter -> controller.seekToChapter(chapter) },
                     onToggleAutoPlayNext = { controller.setAutoPlayNextEpisode(it) },
                     onSelectSleepTimer = { option ->
                         controller.setSleepTimer(option)
                         val msg = when (option) {
                             SleepTimerOption.OFF -> getString(R.string.banner_sleep_timer_off)
                             SleepTimerOption.END_OF_VIDEO -> getString(R.string.banner_sleep_timer_end)
+                            SleepTimerOption.CUSTOM -> getString(
+                                R.string.banner_sleep_timer_custom,
+                                formatSleepHoursMinutes(controller.state.value.sleepTimerCustomMinutes ?: 45),
+                            )
                             else -> getString(R.string.banner_sleep_timer_minutes, option.minutes ?: 0)
                         }
                         controller.showBanner(msg)
+                    },
+                    onSelectCustomSleepTimer = { mins ->
+                        controller.setCustomSleepTimer(mins)
+                        controller.showBanner(
+                            getString(R.string.banner_sleep_timer_custom, formatSleepHoursMinutes(mins))
+                        )
                     },
                     onSkipIntro = { controller.skipIntro() },
                     onToggleAutoPip = { enabled ->
@@ -267,15 +300,7 @@ class PlayerActivity : ComponentActivity() {
                     onBrightnessDelta = { delta -> adjustBrightness(delta) },
                     onVolumeDelta = { delta -> adjustVolume(delta) },
                     onRetry = {
-                        lastRequestedUri?.let { uri ->
-                            controller.openMedia(
-                                uri = uri,
-                                explicitTitle = lastRequestedTitle,
-                                explicitPath = lastRequestedPath,
-                                hintWidth = lastRequestedWidth,
-                                hintHeight = lastRequestedHeight,
-                            )
-                        }
+                        controller.retryCurrentMedia()
                     },
                 )
                 }
@@ -306,7 +331,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        volumeLevel = readSystemVolumeFraction()
+        if (!isInPictureInPictureMode) {
+            // Expanding PiP back to full screen triggers onResume without onStart -> clear wasInPipSession so background audio won't pause later
+            wasInPipSession = false
+        }
+        volumeFlow.value = readSystemVolumeFraction()
         applyImmersiveSystemBars()
     }
 
@@ -361,7 +390,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             window.decorView.post {
-                volumeLevel = readSystemVolumeFraction()
+                volumeFlow.value = readSystemVolumeFraction()
             }
             return super.onKeyDown(keyCode, event)
         }
@@ -394,6 +423,7 @@ class PlayerActivity : ComponentActivity() {
                 explicitPath = filePath,
                 hintWidth = hintWidth,
                 hintHeight = hintHeight,
+                isFromExternal = isSanitizedExternal,
             )
         }
     }
@@ -474,8 +504,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun adjustBrightness(deltaFraction: Float) {
-        val next = (brightnessLevel + deltaFraction).coerceIn(0.01f, 1.0f)
-        brightnessLevel = next
+        val next = (brightnessFlow.value + deltaFraction).coerceIn(0.01f, 1.0f)
+        brightnessFlow.value = next
         val params = window.attributes
         params.screenBrightness = next
         window.attributes = params
@@ -483,8 +513,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun adjustVolume(deltaFraction: Float) {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val next = (volumeLevel + deltaFraction).coerceIn(0f, 1f)
-        volumeLevel = next
+        val next = (volumeFlow.value + deltaFraction).coerceIn(0f, 1f)
+        volumeFlow.value = next
         val targetIndex = (next * maxVol).roundToInt().coerceIn(0, maxVol)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
     }

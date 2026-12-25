@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
-    <string name="app_name_tv">ZK Player</string>
 
     <!-- Playback notification & actions -->
     <string name="notification_channel_name">Lecture vidéo et audio</string>
@@ -30,7 +29,7 @@
 
     <!-- Duration filter -->
     <string name="duration_unlimited">Illimité</string>
-    <string name="duration_summary_disabled">Filtre désactivé — toutes les vidéos du téléphone sont affichées.</string>
+    <string name="duration_summary_disabled">Filtre désactivé — toutes les vidéos de l\'appareil sont affichées.</string>
     <string name="duration_summary_range">Affiche uniquement les vidéos entre %1$s et %2$s.</string>
     <string name="duration_summary_min">Exclut les vidéos de moins de %1$s (clips courts, TikToks, captures…).</string>
     <string name="duration_summary_max">Exclut les vidéos de plus de %1$s.</string>
@@ -44,6 +43,7 @@
     <string name="external_drive_fallback">disque externe</string>
     <string name="track_audio_numbered">Piste audio %1$d</string>
     <string name="track_subtitle_numbered">Sous-titres %1$d</string>
+    <string name="chapter_numbered">Chapitre %1$d</string>
     <string name="track_disabled">Désactivé</string>
 
     <!-- Remote server & connection errors -->
@@ -54,6 +54,8 @@
     <string name="server_err_unreachable_network">Zakiev Bridge inaccessible. Vérifie qu\'il est lancé sur le même réseau.</string>
     <string name="server_err_invalid_bridge_addr">Adresse Zakiev Bridge invalide (IP locale ou HTTPS requise).</string>
     <string name="server_err_session_expired">Session expirée ou code PIN incorrect.</string>
+    <string name="server_err_identity_changed">Un autre serveur a répondu à cette adresse. Reconnecte-toi avec ton code PIN.</string>
+    <string name="server_err_client_update_required">Mets à jour Zakiev Player pour te connecter à cette version de Zakiev Bridge.</string>
     <string name="server_err_too_many_requests">Trop de requêtes. Réessaie dans quelques secondes.</string>
     <string name="server_err_invalid_url_hint">Adresse invalide. Utilise une IP locale (ex. 192.168.1.42:8765) ou HTTPS.</string>
     <string name="server_err_cannot_reach">Impossible de joindre Zakiev Bridge à %1$s</string>
@@ -80,7 +82,7 @@
     <string name="banner_scale_mode">Format : %1$s</string>
     <string name="banner_manual_zoom_on">Zoom manuel activé (pince avec 2 doigts)</string>
     <string name="banner_manual_zoom_off">Zoom auto activé (adapte aux 4 bords)</string>
-    <string name="banner_zoom_reset">Zoom réinitialisé (100%)</string>
+    <string name="banner_zoom_reset" formatted="false">Zoom réinitialisé (100%)</string>
 
     <!-- Common actions & labels -->
     <string name="action_cancel">Annuler</string>
@@ -121,18 +123,9 @@
     <string name="sheet_audio_tracks">Pistes audio</string>
     <string name="sheet_no_extra_audio">Aucune piste audio supplémentaire détectée.</string>
     <string name="sheet_default">Par défaut</string>
-    <string name="sheet_view_details">Voir la fiche</string>
     <string name="sheet_manual_zoom_percent">Manuel (%1$d%%)</string>
-    <string name="sheet_tmdb_info">Infos film / épisode (TMDB)</string>
     <string name="sheet_audio_track">Piste audio</string>
     <string name="sheet_playback_speed">Vitesse de lecture</string>
-    <string name="sheet_pip_mode">Mode Picture-in-Picture</string>
-    <string name="sheet_floating_window">Fenêtre flottante</string>
-    <string name="sheet_bg_audio">Audio en arrière-plan</string>
-    <string name="sheet_bg_audio_sub">Écoute écran éteint</string>
-    <string name="sheet_auto_pip_title">PiP automatique en quittant</string>
-    <string name="sheet_auto_pip_on">Fenêtre flottante sur accueil</string>
-    <string name="sheet_auto_pip_off">Audio seul en arrière-plan</string>
     <string name="sheet_load_sub_file">Charger un fichier (.srt, .ass, .vtt)</string>
     <string name="sheet_sub_sync">Synchronisation</string>
     <string name="sheet_manual_zoom_pinch">Zoom manuel (pincement)</string>
@@ -141,19 +134,25 @@
     <string name="sheet_reset_zoom">Réinitialiser le zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normale (1x)</string>
     <string name="sheet_format_and_zoom">Format &amp; Zoom</string>
+    <string name="sheet_chapters">Chapitres</string>
+    <string name="sheet_chapters_count">%1$d chapitres</string>
+    <string name="sheet_no_chapters">Aucun chapitre détecté dans cette vidéo.</string>
     <string name="sheet_sleep_timer">Minuterie de veille</string>
     <string name="sheet_sleep_off">Désactivée</string>
     <string name="sheet_sleep_minutes">%1$d min</string>
     <string name="sheet_sleep_end_of_video">Fin de la vidéo</string>
     <string name="sheet_sleep_end_short">Fin</string>
+    <string name="sheet_sleep_custom_title">Durée personnalisée</string>
+    <string name="sheet_sleep_custom_apply">Appliquer (%1$s)</string>
     <string name="sheet_auto_next_episode">Épisode suivant auto</string>
     <string name="sheet_pip_short">PiP</string>
-    <string name="sheet_bg_audio_short">Audio fond</string>
+    <string name="sheet_bg_audio_short">Arrière-plan</string>
     <string name="sheet_auto_pip_compact">PiP auto</string>
     <string name="player_skip_intro">Passer l\'intro</string>
     <string name="player_next_episode_btn">Épisode suivant</string>
     <string name="banner_sleep_timer_off">Minuterie désactivée</string>
     <string name="banner_sleep_timer_minutes">Minuterie : %1$d min</string>
+    <string name="banner_sleep_timer_custom">Minuterie : %1$s</string>
     <string name="banner_sleep_timer_end">Pause à la fin de la vidéo</string>
 
     <!-- Player side panels -->
@@ -169,7 +168,7 @@
     <string name="bridge_title_tv">Serveur PC</string>
     <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
     <string name="bridge_desc_tv">Lance l\'application serveur sur le PC (même réseau local), sélectionne le PC ci-dessous puis saisis le code PIN affiché sur le PC.</string>
-    <string name="bridge_desc_phone">Lance Zakiev Bridge sur ton PC Windows (même Wi-Fi ou Tailscale), puis saisis le code PIN affiché dans sa fenêtre.</string>
+    <string name="bridge_desc_phone">Lance Zakiev Bridge sur ton PC Windows (même réseau local / Wi-Fi), puis saisis le code PIN affiché dans sa fenêtre.</string>
     <string name="bridge_download_btn">Télécharger Zakiev Bridge</string>
     <string name="bridge_searching_network">Recherche sur le réseau…</string>
     <string name="bridge_search_tv">Rechercher mon PC sur le réseau</string>
@@ -178,7 +177,7 @@
     <string name="bridge_detected_phone">PC détectés (touche pour pré-remplir l\'IP) :</string>
     <string name="cd_pin_required">PIN requis</string>
     <string name="bridge_ip_label">Adresse IP locale (ou HTTPS)</string>
-    <string name="bridge_pin_label_saved">Code PIN (laisser vide si inchangé ou resaisir)</string>
+    <string name="bridge_pin_label_saved">Code PIN (laisser vide si inchangé ou ressaisir)</string>
     <string name="bridge_pin_label_tv">Code PIN (affiché sur le PC)</string>
     <string name="bridge_pin_label_phone">Code PIN (affiché dans Zakiev Bridge)</string>
     <string name="cd_toggle_visibility">Afficher / masquer</string>
@@ -188,9 +187,10 @@
     <string name="duration_min_label">Min : %1$s</string>
     <string name="duration_max_label">Max : %1$s</string>
     <string name="duration_onboarding_title">Filtrer la durée des vidéos ?</string>
-    <string name="duration_onboarding_desc">Tu peux exclure automatiquement les vidéos trop courtes (TikTok, captures d\'écran, clips WhatsApp…) ou trop longues dans l\'onglet Téléphone :</string>
+    <string name="duration_onboarding_desc">Tu peux exclure automatiquement les vidéos trop courtes (TikTok, captures d\'écran, clips WhatsApp…) ou trop longues dans l\'onglet Appareil :</string>
     <string name="duration_onboarding_apply">Appliquer ce filtre</string>
     <string name="duration_onboarding_disable">Désactiver la fonctionnalité (tout afficher)</string>
+    <string name="duration_onboarding_skip">Ignorer pour l\'instant</string>
     <string name="duration_onboarding_hint">Rappel : tu pourras modifier ces durées ou activer/désactiver cette option à tout moment dans les Paramètres (⚙️).</string>
     <string name="settings_duration_title_tv">Filtre de durée (vidéos locales / USB)</string>
     <string name="settings_duration_title_phone">Filtre de durée (vidéos du téléphone)</string>
@@ -199,7 +199,6 @@
     <string name="settings_duration_disabled">Filtre de durée désactivé</string>
     <string name="settings_duration_enabled_sub">Désactiver pour afficher toutes les vidéos</string>
     <string name="settings_duration_disabled_sub">Activer pour masquer les vidéos hors plage</string>
-    <string name="settings_player_zoom_section">Lecteur vidéo (zoom au pincement)</string>
     <string name="settings_manual_zoom_on" formatted="false">ON : pincer permet de zoomer librement (100% à 400%).</string>
     <string name="settings_manual_zoom_off">OFF : pincer agrandit automatiquement sur les 4 bords (haut, bas, gauche, droite) sans bandes noires.</string>
     <string name="settings_tmdb_section">Métadonnées TMDB (%1$d fiches en cache)</string>
@@ -293,7 +292,7 @@
     <string name="lib_search_placeholder">Rechercher un film, série, dossier…</string>
     <string name="details_tmdb_not_found_file">Aucune fiche TMDB trouvée pour « %1$s ».</string>
     <string name="details_file_info">Fichier : %1$s (%2$s)</string>
-    <string name="perm_title">Accéder à tes films locaux</string>
+    <string name="perm_title">Accéder à tes vidéos locales</string>
     <string name="perm_desc">Autorise l\'accès aux vidéos pour afficher automatiquement tes dossiers MP4/MKV, ou ouvre directement un fichier manuellement.</string>
     <string name="perm_allow_btn">Autoriser</string>
     <string name="perm_pick_file_btn">Choisir un fichier</string>

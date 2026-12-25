@@ -172,10 +172,15 @@ object NetBounds {
                 (o0 == 100 && o1 in 64..127)
         }
         if (clean == "::1") return true
-        if (clean.contains(':') && IPV6_HEX_COLON_REGEX.matches(clean) &&
-            (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd"))
-        ) {
-            return true
+        if (clean.contains(':') && IPV6_HEX_COLON_REGEX.matches(clean)) {
+            val firstGroup = clean.substringBefore(':')
+            val firstWord = if (firstGroup.length == 4) firstGroup.toIntOrNull(16) else null
+            if (firstWord != null) {
+                // IPv6 ULA fc00::/7 (includes Tailscale fd7a::/16) or Link-Local fe80::/10
+                if ((firstWord and 0xFE00) == 0xFC00 || (firstWord and 0xFFC0) == 0xFE80) {
+                    return true
+                }
+            }
         }
         return false
     }
@@ -295,5 +300,18 @@ object NetBounds {
     fun stripQueryAndFragment(uriString: String): String {
         val cutQuery = uriString.substringBefore('?')
         return cutQuery.substringBefore('#')
+    }
+
+    /**
+     * Strips query/fragment ONLY for HTTP/HTTPS URLs so SAF content:// URIs carrying query IDs stay intact.
+     */
+    fun stripQueryAndFragmentIfHttp(uriString: String): String {
+        return if (uriString.startsWith("http://", ignoreCase = true) ||
+            uriString.startsWith("https://", ignoreCase = true)
+        ) {
+            stripQueryAndFragment(uriString)
+        } else {
+            uriString
+        }
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var hasStoragePermission by mutableStateOf(false)
     private var isPartialAccess by mutableStateOf(false)
     private var isTvDevice: Boolean = false
+    private var askedNotificationPermissionThisSession: Boolean = false
 
     private val app: ZakievApp
         get() = application as ZakievApp
@@ -68,6 +70,21 @@ class MainActivity : ComponentActivity() {
                     refreshPermissionState()
                     if (hasStoragePermission) {
                         viewModel.refreshLibrary()
+                    }
+                }
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { /* Best-effort: playback works even without notification permission */ }
+
+                fun maybeAskNotificationPermissionOnce() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !isTvDevice &&
+                        !askedNotificationPermissionThisSession &&
+                        !isGranted(Manifest.permission.POST_NOTIFICATIONS)
+                    ) {
+                        askedNotificationPermissionThisSession = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
@@ -115,6 +132,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onSetSource = { viewModel.setSource(it) },
                     onOpenVideo = { video ->
+                        maybeAskNotificationPermissionOnce()
                         launchPlayer(
                             uri = video.uri,
                             title = video.title,
@@ -126,6 +144,7 @@ class MainActivity : ComponentActivity() {
                     onOpenRemoteVideo = { remoteItem ->
                         val cfg = app.remoteServerClient.config.value
                         if (cfg.isConfigured && remoteItem.isAvailable) {
+                            maybeAskNotificationPermissionOnce()
                             val resolved = viewModel.resolveRemotePlaylist(remoteItem)
                             app.playerController.openRemoteMedia(
                                 item = remoteItem,
@@ -192,6 +211,9 @@ class MainActivity : ComponentActivity() {
                     onSaveDurationFilter = { enabled, minIdx, maxIdx ->
                         viewModel.saveDurationFilter(enabled, minIdx, maxIdx)
                     },
+                    onDismissDurationOnboarding = {
+                        viewModel.dismissDurationOnboarding()
+                    },
                     onClearTmdbCache = { viewModel.clearTmdbCache() },
                     onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
                     onResumeActivePlayer = {
@@ -215,6 +237,20 @@ class MainActivity : ComponentActivity() {
         refreshPermissionState()
         if (hasStoragePermission) {
             viewModel.refreshLibraryIfStale()
+        } else if (app.remoteServerClient.config.value.isConfigured) {
+            // TV and Bridge-only users still get automatic library refresh without local storage permission
+            viewModel.refreshRemoteLibrary(force = false)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!isTvDevice) {
+            requestedOrientation = if (newConfig.smallestScreenWidthDp >= 600) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
         }
     }
 

@@ -5,13 +5,13 @@ use crate::models::{
     MIN_CLIENT_API_VERSION,
 };
 use crate::security::{
-    is_private_lan_ip, is_reparse_point_from_meta, is_safe_video_file_cached, is_valid_host_header,
+    is_dangerous_reparse_point, is_private_lan_ip, is_safe_video_file_cached, is_valid_host_header,
     is_valid_item_id, unix_now_secs, validate_safe_local_path, verify_pin_argon2,
     write_bytes_atomic, write_bytes_atomic_ex, AuthRateLimiter, TokenManager,
 };
 use axum::{
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, Path as AxumPath, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -22,7 +22,7 @@ use bytes::{Bytes, BytesMut};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -37,10 +37,13 @@ const MAX_SUBTITLE_READ_BYTES: u64 = 5 * 1024 * 1024;
 const STREAM_CHUNK_SIZE: usize = 64 * 1024;
 const MAX_CONCURRENT_STREAMS: usize = 24;
 const MAX_CONCURRENT_ARGON2: usize = 4;
+const CLIENT_ACTIVITY_TTL_SECS: u64 = 240;
+const MAX_PROGRESS_MS: u64 = 48 * 3600 * 1000;
 
 pub struct AppState {
     pub data_dir: PathBuf,
     pub port: u16,
+    pub server_id: String,
     pub config: RwLock<ServerConfig>,
     pub cached_display_pin: RwLock<String>,
     pub cached_custom_tmdb_key: RwLock<String>,
@@ -54,8 +57,14 @@ pub struct AppState {
     pub stream_semaphore: Arc<Semaphore>,
     pub auth_semaphore: Arc<Semaphore>,
     pub tmdb_refresh_running: AtomicBool,
+    pub tmdb_work_lock: Mutex<()>,
     pub update_install_running: AtomicBool,
     pub lan_server_online: AtomicBool,
+    pub connected_clients: std::sync::Mutex<HashMap<IpAddr, Instant>>,
+    pub active_streams: std::sync::Mutex<HashMap<IpAddr, usize>>,
+    pub clients_ui_notify: Arc<Notify>,
+    pub first_client_authed: AtomicBool,
+    pub first_client_notify: Arc<Notify>,
     pub config_write_lock: Mutex<()>,
     pub catalog_write_lock: Mutex<()>,
     pub progress_write_lock: Mutex<()>,
@@ -65,22 +74,50 @@ pub struct AppState {
     pub progress_flush_notify: Arc<Notify>,
 }
 
+pub struct StreamClientGuard {
+    state: Arc<AppState>,
+    ip: IpAddr,
+}
+
+impl Drop for StreamClientGuard {
+    fn drop(&mut self) {
+        if let Ok(mut streams) = self.state.active_streams.lock() {
+            if let Some(count) = streams.get_mut(&self.ip) {
+                if *count <= 1 {
+                    streams.remove(&self.ip);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+        self.state.clients_ui_notify.notify_one();
+    }
+}
+
 impl AppState {
     pub fn load_or_init(data_dir: PathBuf) -> Self {
-        let mut config: ServerConfig = load_json_or_default(&data_dir.join("config.json"));
+        let config_path = data_dir.join("config.json");
+        let (mut config, config_ok) = load_json_resilient::<ServerConfig>(&config_path);
         let pin_was_created = config.ensure_pin_initialized();
-        let catalog_file: CatalogFile = load_json_or_default(&data_dir.join("catalog.json"));
-        let mut progress_file: ProgressFile = load_json_or_default(&data_dir.join("progress.json"));
+        let (identity_changed, hmac_secret) = config.ensure_identity_and_secret();
+        let (catalog_file, catalog_ok) =
+            load_json_resilient::<CatalogFile>(&data_dir.join("catalog.json"));
+        let (mut progress_file, progress_ok) =
+            load_json_resilient::<ProgressFile>(&data_dir.join("progress.json"));
 
-        // Prune orphaned progress records for items no longer in the catalog
-        let valid_ids: HashSet<&str> = catalog_file.items.iter().map(|i| i.id.as_str()).collect();
-        let before_prog = progress_file.records.len();
-        progress_file.records.retain(|k, _| valid_ids.contains(k.as_str()));
-        let pruned_progress = progress_file.records.len() < before_prog;
+        // Prune orphaned progress records ONLY if both catalog.json and progress.json loaded cleanly
+        let mut pruned_progress = false;
+        if catalog_ok && progress_ok {
+            let valid_ids: HashSet<&str> = catalog_file.items.iter().map(|i| i.id.as_str()).collect();
+            let before_prog = progress_file.records.len();
+            progress_file.records.retain(|k, _| valid_ids.contains(k.as_str()));
+            pruned_progress = progress_file.records.len() < before_prog;
+        }
 
-        if pin_was_created || !data_dir.join("config.json").exists() {
+        // Never overwrite an existing unreadable config.json with a freshly generated PIN
+        if config_ok && (pin_was_created || identity_changed || !config_path.exists()) {
             if let Ok(bytes) = serde_json::to_vec_pretty(&config) {
-                let _ = write_bytes_atomic(&data_dir.join("config.json"), &bytes);
+                let _ = write_bytes_atomic(&config_path, &bytes);
             }
         }
         if pruned_progress {
@@ -92,10 +129,13 @@ impl AppState {
         let display_pin = config.display_pin_for_local_ui();
         let custom_tmdb = config.custom_tmdb_key();
         let port = config.port;
+        let server_id = config.server_id.clone();
         let initial_total = catalog_file.items.len();
 
         let http_client = Client::builder()
             .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
             .build()
             .expect("Failed to initialize reqwest HTTP client");
@@ -103,6 +143,7 @@ impl AppState {
         Self {
             data_dir,
             port,
+            server_id,
             config: RwLock::new(config),
             cached_display_pin: RwLock::new(display_pin),
             cached_custom_tmdb_key: RwLock::new(custom_tmdb),
@@ -111,13 +152,19 @@ impl AppState {
             cached_stats: RwLock::new((initial_total, initial_total)),
             ts_magic_cache: Arc::new(std::sync::Mutex::new(HashMap::new())),
             http_client,
-            tokens: TokenManager::new(),
+            tokens: TokenManager::from_secret(hmac_secret),
             rate_limiter: AuthRateLimiter::new(),
             stream_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS)),
             auth_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ARGON2)),
             tmdb_refresh_running: AtomicBool::new(false),
+            tmdb_work_lock: Mutex::new(()),
             update_install_running: AtomicBool::new(false),
             lan_server_online: AtomicBool::new(false),
+            connected_clients: std::sync::Mutex::new(HashMap::new()),
+            active_streams: std::sync::Mutex::new(HashMap::new()),
+            clients_ui_notify: Arc::new(Notify::new()),
+            first_client_authed: AtomicBool::new(false),
+            first_client_notify: Arc::new(Notify::new()),
             config_write_lock: Mutex::new(()),
             catalog_write_lock: Mutex::new(()),
             progress_write_lock: Mutex::new(()),
@@ -126,6 +173,58 @@ impl AppState {
             progress_dirty: AtomicBool::new(false),
             progress_flush_notify: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn connected_client_count(&self) -> usize {
+        let now = Instant::now();
+        let cutoff = now.checked_sub(Duration::from_secs(CLIENT_ACTIVITY_TTL_SECS));
+        let mut unique: HashSet<IpAddr> = HashSet::new();
+        if let Ok(mut clients) = self.connected_clients.lock() {
+            if let Some(c) = cutoff {
+                clients.retain(|_, last| *last >= c);
+            }
+            for &ip in clients.keys() {
+                unique.insert(ip);
+            }
+        }
+        if let Ok(streams) = self.active_streams.lock() {
+            for (&ip, &cnt) in streams.iter() {
+                if cnt > 0 {
+                    unique.insert(ip);
+                }
+            }
+        }
+        unique.len()
+    }
+
+    pub fn touch_client(&self, ip: IpAddr) {
+        let inserted = if let Ok(mut clients) = self.connected_clients.lock() {
+            clients.insert(ip, Instant::now()).is_none()
+        } else {
+            false
+        };
+        if inserted {
+            self.clients_ui_notify.notify_one();
+        }
+    }
+
+    pub fn register_stream_client(self: &Arc<Self>, ip: IpAddr) -> StreamClientGuard {
+        self.touch_client(ip);
+        if let Ok(mut streams) = self.active_streams.lock() {
+            *streams.entry(ip).or_insert(0) += 1;
+        }
+        self.clients_ui_notify.notify_one();
+        StreamClientGuard {
+            state: self.clone(),
+            ip,
+        }
+    }
+
+    pub fn clear_connected_clients(&self) {
+        if let Ok(mut clients) = self.connected_clients.lock() {
+            clients.clear();
+        }
+        self.clients_ui_notify.notify_one();
     }
 
     pub async fn effective_tmdb_key(&self) -> String {
@@ -176,11 +275,44 @@ impl AppState {
     }
 }
 
-fn load_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+/// Resilient JSON loader with short retry loop (handles transient antivirus/update locks)
+/// and `.bak` fallback. Returns `(value, true)` when the file was cleanly read or genuinely absent,
+/// and `(Default, false)` when an existing file could not be read/parsed (preventing accidental overwrites).
+fn load_json_resilient<T: serde::de::DeserializeOwned + Default>(path: &Path) -> (T, bool) {
+    let bak_path = path
+        .file_name()
+        .map(|f| path.with_file_name(format!("{}.bak", f.to_string_lossy())));
+    let mut file_existed = false;
+
+    for attempt in 0..5u32 {
+        match std::fs::read_to_string(path) {
+            Ok(s) => {
+                file_existed = true;
+                if let Ok(parsed) = serde_json::from_str::<T>(s.trim_start_matches('\u{feff}')) {
+                    return (parsed, true);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                break;
+            }
+            Err(_) => {
+                file_existed = true;
+            }
+        }
+        if attempt + 1 < 5 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    if let Some(bak) = bak_path {
+        if let Ok(s) = std::fs::read_to_string(&bak) {
+            if let Ok(parsed) = serde_json::from_str::<T>(s.trim_start_matches('\u{feff}')) {
+                return (parsed, true);
+            }
+        }
+    }
+
+    (T::default(), !file_existed)
 }
 
 /// Strictly Data-Plane LAN Router:
@@ -208,12 +340,51 @@ async fn security_headers_and_host_guard(
     req: Request,
     next: Next,
 ) -> Response {
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        if !is_private_lan_ip(addr.ip()) {
+            return (
+                StatusCode::FORBIDDEN,
+                crate::i18n::pick6(
+                    "Accès réseau local uniquement",
+                    "Local network access only",
+                    "Solo acceso de red local",
+                    "Apenas acesso à rede local",
+                    "Nur lokaler Netzwerkzugriff",
+                    "Solo accesso dalla rete locale",
+                ),
+            )
+                .into_response();
+        }
+    }
+
     let expected_port = state.port;
     let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return (StatusCode::BAD_REQUEST, crate::i18n::pick("En-tête Host requis", "Host header required")).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            crate::i18n::pick6(
+                "En-tête Host requis",
+                "Host header required",
+                "Encabezado Host requerido",
+                "Cabeçalho Host obrigatório",
+                "Host-Header erforderlich",
+                "Intestazione Host obbligatoria",
+            ),
+        )
+            .into_response();
     };
     if !is_valid_host_header(host_val, expected_port) {
-        return (StatusCode::FORBIDDEN, crate::i18n::pick("Host non autorisé", "Host not allowed")).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            crate::i18n::pick6(
+                "Host non autorisé",
+                "Host not allowed",
+                "Host no permitido",
+                "Host não permitido",
+                "Host nicht zulässig",
+                "Host non consentito",
+            ),
+        )
+            .into_response();
     }
 
     let mut resp = next.run(req).await;
@@ -243,12 +414,34 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
 
 fn require_session(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     let Some(token) = extract_bearer_token(headers) else {
-        return Err((StatusCode::UNAUTHORIZED, crate::i18n::pick("Authentification requise", "Authentication required")).into_response());
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            crate::i18n::pick6(
+                "Authentification requise",
+                "Authentication required",
+                "Autenticación requerida",
+                "Autenticação obrigatória",
+                "Authentifizierung erforderlich",
+                "Autenticazione richiesta",
+            ),
+        )
+            .into_response());
     };
     if state.tokens.verify_session_token(token) {
         Ok(())
     } else {
-        Err((StatusCode::UNAUTHORIZED, crate::i18n::pick("Session expirée ou invalide", "Session expired or invalid")).into_response())
+        Err((
+            StatusCode::UNAUTHORIZED,
+            crate::i18n::pick6(
+                "Session expirée ou invalide",
+                "Session expired or invalid",
+                "Sesión expirada o no válida",
+                "Sessão expirada ou inválida",
+                "Sitzung abgelaufen oder ungültig",
+                "Sessione scaduta o non valida",
+            ),
+        )
+            .into_response())
     }
 }
 
@@ -259,6 +452,7 @@ struct PingResponse {
     version: &'static str,
     api_version: u32,
     min_client_api_version: u32,
+    server_id: String,
     server_name: String,
     requires_pin: bool,
     total_items: usize,
@@ -275,6 +469,7 @@ async fn ping_handler(State(state): State<Arc<AppState>>) -> Json<PingResponse> 
         version: BRIDGE_VERSION,
         api_version: BRIDGE_API_VERSION,
         min_client_api_version: MIN_CLIENT_API_VERSION,
+        server_id: state.server_id.clone(),
         server_name,
         requires_pin: true,
         total_items: total,
@@ -293,6 +488,8 @@ struct AuthRequest {
 struct AuthResponse {
     token: String,
     expires_in_secs: u64,
+    persistent_session: bool,
+    server_id: String,
 }
 
 async fn auth_handler(
@@ -301,30 +498,73 @@ async fn auth_handler(
     Json(req): Json<AuthRequest>,
 ) -> Response {
     let ip = addr.ip();
+    // Anti-burst lock (`SEC-H4`): allow at most 1 concurrent Argon2 attempt per IP and check lockout
+    let Some(_attempt_guard) = state.rate_limiter.try_begin_attempt(ip) else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            crate::i18n::pick6(
+                "Trop de tentatives PIN. Réessaie dans quelques instants.",
+                "Too many PIN attempts. Please try again shortly.",
+                "Demasiados intentos de PIN. Inténtalo de nuevo en unos instantes.",
+                "Muitas tentativas de PIN. Tente novamente em instantes.",
+                "Zu viele PIN-Versuche. Bitte versuche es gleich erneut.",
+                "Troppi tentativi PIN. Riprova tra qualche istante.",
+            ),
+        )
+            .into_response();
+    };
+
+    let _argon_permit = match state.auth_semaphore.clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::i18n::pick6(
+                    "Serveur occupé",
+                    "Server busy",
+                    "Servidor ocupado",
+                    "Servidor ocupado",
+                    "Server ausgelastet",
+                    "Server occupato",
+                ),
+            )
+                .into_response();
+        }
+    };
+
     if state.rate_limiter.is_locked(ip) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            crate::i18n::pick(
+            crate::i18n::pick6(
                 "Trop de tentatives PIN. Réessaie dans quelques instants.",
                 "Too many PIN attempts. Please try again shortly.",
+                "Demasiados intentos de PIN. Inténtalo de nuevo en unos instantes.",
+                "Muitas tentativas de PIN. Tente novamente em instantes.",
+                "Zu viele PIN-Versuche. Bitte versuche es gleich erneut.",
+                "Troppi tentativi PIN. Riprova tra qualche istante.",
             ),
         )
             .into_response();
     }
 
-    let _argon_permit = match state.auth_semaphore.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                crate::i18n::pick("Serveur occupé", "Server busy"),
-            )
-                .into_response()
-        }
-    };
-    let pin_hash = state.config.read().await.pin_hash.clone();
     let candidate = req.pin.trim().to_string();
+    if candidate.is_empty() || candidate.len() > 64 {
+        state.rate_limiter.record_failure(ip);
+        return (
+            StatusCode::UNAUTHORIZED,
+            crate::i18n::pick6(
+                "Code PIN incorrect",
+                "Incorrect PIN",
+                "Código PIN incorrecto",
+                "Código PIN incorreto",
+                "Falscher PIN-Code",
+                "Codice PIN errato",
+            ),
+        )
+            .into_response();
+    }
 
+    let pin_hash = state.config.read().await.pin_hash.clone();
     let verified = tokio::task::spawn_blocking(move || {
         !pin_hash.is_empty() && verify_pin_argon2(&candidate, &pin_hash)
     })
@@ -336,16 +576,29 @@ async fn auth_handler(
         state.rate_limiter.record_failure(ip);
         return (
             StatusCode::UNAUTHORIZED,
-            crate::i18n::pick("Code PIN incorrect", "Incorrect PIN"),
+            crate::i18n::pick6(
+                "Code PIN incorrect",
+                "Incorrect PIN",
+                "Código PIN incorrecto",
+                "Código PIN incorreto",
+                "Falscher PIN-Code",
+                "Codice PIN errato",
+            ),
         )
             .into_response();
     }
 
     state.rate_limiter.record_success(ip);
+    state.touch_client(ip);
+    if !state.first_client_authed.swap(true, Ordering::AcqRel) {
+        state.first_client_notify.notify_one();
+    }
     let token = state.tokens.issue_session_token();
     Json(AuthResponse {
         token,
-        expires_in_secs: 12 * 3600,
+        expires_in_secs: 0,
+        persistent_session: true,
+        server_id: state.server_id.clone(),
     })
     .into_response()
 }
@@ -354,6 +607,7 @@ async fn auth_handler(
 #[serde(rename_all = "camelCase")]
 struct LibraryResponse {
     server_name: String,
+    server_id: String,
     version: &'static str,
     api_version: u32,
     min_client_api_version: u32,
@@ -362,10 +616,14 @@ struct LibraryResponse {
 
 async fn library_handler(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(resp) = require_session(&state, &headers) {
         return resp;
+    }
+    if let Some(Extension(ConnectInfo(addr))) = peer {
+        state.touch_client(addr.ip());
     }
 
     let server_name = state.config.read().await.server_name.clone();
@@ -450,6 +708,7 @@ async fn library_handler(
 
     Json(LibraryResponse {
         server_name,
+        server_id: state.server_id.clone(),
         version: BRIDGE_VERSION,
         api_version: BRIDGE_API_VERSION,
         min_client_api_version: MIN_CLIENT_API_VERSION,
@@ -467,18 +726,44 @@ struct StreamTokenResponse {
 
 async fn stream_token_handler(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     if let Err(resp) = require_session(&state, &headers) {
         return resp;
     }
+    if let Some(Extension(ConnectInfo(addr))) = peer {
+        state.touch_client(addr.ip());
+    }
     if !is_valid_item_id(&id) {
-        return (StatusCode::BAD_REQUEST, "Identifiant invalide").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            crate::i18n::pick6(
+                "Identifiant invalide",
+                "Invalid identifier",
+                "Identificador no válido",
+                "Identificador inválido",
+                "Ungültige Kennung",
+                "Identificativo non valido",
+            ),
+        )
+            .into_response();
     }
     let exists = state.catalog.read().await.iter().any(|i| i.id == id);
     if !exists {
-        return (StatusCode::NOT_FOUND, "Média introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            crate::i18n::pick6(
+                "Média introuvable",
+                "Media not found",
+                "Archivo no encontrado",
+                "Mídia não encontrada",
+                "Medium nicht gefunden",
+                "File multimediale non trovato",
+            ),
+        )
+            .into_response();
     }
     let token = state.tokens.issue_stream_token(&id);
     Json(StreamTokenResponse {
@@ -540,12 +825,24 @@ fn mime_for_video_ext(ext: &str) -> &'static str {
 
 async fn stream_handler(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<StreamQuery>,
     headers: HeaderMap,
 ) -> Response {
     if !is_valid_item_id(&id) {
-        return (StatusCode::BAD_REQUEST, "Identifiant invalide").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            crate::i18n::pick6(
+                "Identifiant invalide",
+                "Invalid identifier",
+                "Identificador no válido",
+                "Identificador inválido",
+                "Ungültige Kennung",
+                "Identificativo non valido",
+            ),
+        )
+            .into_response();
     }
 
     let authed_header = extract_bearer_token(&headers)
@@ -560,14 +857,37 @@ async fn stream_handler(
     if !authed_header && !authed_stream_token {
         return (
             StatusCode::UNAUTHORIZED,
-            crate::i18n::pick("Jeton de lecture requis ou expiré", "Stream token required or expired"),
+            crate::i18n::pick6(
+                "Jeton de lecture requis ou expiré",
+                "Stream token required or expired",
+                "Token de reproducción requerido o expirado",
+                "Token de reprodução obrigatório ou expirado",
+                "Stream-Token erforderlich oder abgelaufen",
+                "Token di riproduzione richiesto o scaduto",
+            ),
         )
             .into_response();
     }
 
+    let peer_ip = peer.map(|Extension(ConnectInfo(addr))| addr.ip());
+    if let Some(ip) = peer_ip {
+        state.touch_client(ip);
+    }
+
     let item_opt = state.catalog.read().await.iter().find(|i| i.id == id).cloned();
     let Some(item) = item_opt else {
-        return (StatusCode::NOT_FOUND, crate::i18n::pick("Média introuvable", "Media not found")).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            crate::i18n::pick6(
+                "Média introuvable",
+                "Media not found",
+                "Archivo no encontrado",
+                "Mídia não encontrada",
+                "Medium nicht gefunden",
+                "File multimediale non trovato",
+            ),
+        )
+            .into_response();
     };
 
     let stream_permit = match state.stream_semaphore.clone().try_acquire_owned() {
@@ -575,9 +895,13 @@ async fn stream_handler(
         Err(_) => {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
-                crate::i18n::pick(
+                crate::i18n::pick6(
                     "Trop de flux vidéo simultanés sur Zakiev Bridge",
                     "Too many concurrent video streams on Zakiev Bridge",
+                    "Demasiadas transmisiones simultáneas en Zakiev Bridge",
+                    "Muitos fluxos de vídeo simultâneos no Zakiev Bridge",
+                    "Zu viele gleichzeitige Videostreams auf Zakiev Bridge",
+                    "Troppi flussi video simultanei su Zakiev Bridge",
                 ),
             )
                 .into_response();
@@ -594,18 +918,27 @@ async fn stream_handler(
     .await
     .unwrap_or(false);
     if !safe_check {
-        let drive = item
-            .drive_label
-            .unwrap_or_else(|| crate::i18n::pick("Disque externe", "External drive").to_string());
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            if crate::i18n::is_fr() {
-                format!("Fichier hors ligne ({drive} débranché sur le PC)")
-            } else {
-                format!("File offline ({drive} disconnected on PC)")
-            },
+        let drive = item.drive_label.unwrap_or_else(|| {
+            crate::i18n::pick6(
+                "Disque externe",
+                "External drive",
+                "Disco externo",
+                "Disco externo",
+                "Externes Laufwerk",
+                "Disco esterno",
+            )
+            .to_string()
+        });
+        let msg = crate::i18n::pick6(
+            "Fichier hors ligne ({drive} débranché sur le PC)",
+            "File offline ({drive} disconnected on PC)",
+            "Archivo sin conexión ({drive} desconectado en el PC)",
+            "Arquivo offline ({drive} desconectado no PC)",
+            "Datei offline ({drive} am PC getrennt)",
+            "File offline ({drive} scollegato dal PC)",
         )
-            .into_response();
+        .replace("{drive}", &drive);
+        return (StatusCode::SERVICE_UNAVAILABLE, msg).into_response();
     }
 
     let mut file = match File::open(&item.file_path).await {
@@ -613,7 +946,14 @@ async fn stream_handler(
         Err(_) => {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
-                crate::i18n::pick("Fichier inaccessible sur le PC", "File inaccessible on PC"),
+                crate::i18n::pick6(
+                    "Fichier inaccessible sur le PC",
+                    "File inaccessible on PC",
+                    "Archivo inaccesible en el PC",
+                    "Arquivo inacessível no PC",
+                    "Datei auf dem PC nicht erreichbar",
+                    "File inaccessibile sul PC",
+                ),
             )
                 .into_response();
         }
@@ -621,16 +961,24 @@ async fn stream_handler(
     let Ok(meta) = file.metadata().await else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            crate::i18n::pick("Erreur métadonnées fichier", "File metadata error"),
+            crate::i18n::pick6(
+                "Erreur métadonnées fichier",
+                "File metadata error",
+                "Error de metadatos del archivo",
+                "Erro nos metadados do arquivo",
+                "Fehler bei den Dateimetadaten",
+                "Errore metadati del file",
+            ),
         )
             .into_response();
     };
     let file_size = meta.len();
     let content_type = mime_for_video_ext(&item.extension);
+    let client_guard = peer_ip.map(|ip| state.register_stream_client(ip));
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         let Some((start, end)) = parse_byte_range(range_val, file_size) else {
-            let mut resp = (StatusCode::RANGE_NOT_SATISFIABLE, "Plage invalide").into_response();
+            let mut resp = (StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable").into_response();
             if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{file_size}")) {
                 resp.headers_mut().insert(header::CONTENT_RANGE, cr);
             }
@@ -638,15 +986,15 @@ async fn stream_handler(
         };
 
         let Some(chunk_len) = end.checked_sub(start).and_then(|d| d.checked_add(1)) else {
-            return (StatusCode::RANGE_NOT_SATISFIABLE, "Plage invalide").into_response();
+            return (StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable").into_response();
         };
 
         if file.seek(SeekFrom::Start(start)).await.is_err() {
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Seek impossible").into_response();
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Seek error").into_response();
         }
 
         let limited = file.take(chunk_len);
-        let stream = async_reader_stream(limited, stream_permit);
+        let stream = async_reader_stream(limited, stream_permit, client_guard);
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, content_type)
@@ -660,7 +1008,7 @@ async fn stream_handler(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let stream = async_reader_stream(file, stream_permit);
+    let stream = async_reader_stream(file, stream_permit, client_guard);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
@@ -673,11 +1021,12 @@ async fn stream_handler(
 fn async_reader_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     reader: R,
     permit: OwnedSemaphorePermit,
+    client_guard: Option<StreamClientGuard>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
     let initial_buf = BytesMut::with_capacity(STREAM_CHUNK_SIZE);
     futures_util::stream::unfold(
-        (Some(reader), initial_buf, permit),
-        |(mut reader_opt, mut buf, permit)| async move {
+        (Some(reader), initial_buf, permit, client_guard),
+        |(mut reader_opt, mut buf, permit, client_guard)| async move {
             let r = reader_opt.as_mut()?;
             buf.clear();
             if buf.capacity() < STREAM_CHUNK_SIZE {
@@ -687,11 +1036,11 @@ fn async_reader_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                 Ok(0) => None,
                 Ok(_) => {
                     let chunk = buf.split().freeze();
-                    Some((Ok(chunk), (reader_opt, buf, permit)))
+                    Some((Ok(chunk), (reader_opt, buf, permit, client_guard)))
                 }
                 Err(e) => {
                     // Drop the reader so the stream terminates cleanly on the next poll
-                    Some((Err(e), (None, buf, permit)))
+                    Some((Err(e), (None, buf, permit, client_guard)))
                 }
             }
         },
@@ -700,19 +1049,34 @@ fn async_reader_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
 
 async fn subtitle_handler(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     AxumPath((id, sub_index)): AxumPath<(String, usize)>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(resp) = require_session(&state, &headers) {
         return resp;
     }
+    if let Some(Extension(ConnectInfo(addr))) = peer {
+        state.touch_client(addr.ip());
+    }
     if !is_valid_item_id(&id) || sub_index > 32 {
-        return (StatusCode::BAD_REQUEST, "Paramètre invalide").into_response();
+        return (StatusCode::BAD_REQUEST, "Invalid parameter").into_response();
     }
 
     let item_opt = state.catalog.read().await.iter().find(|i| i.id == id).cloned();
     let Some(item) = item_opt else {
-        return (StatusCode::NOT_FOUND, "Média introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            crate::i18n::pick6(
+                "Média introuvable",
+                "Media not found",
+                "Archivo no encontrado",
+                "Mídia não encontrada",
+                "Medium nicht gefunden",
+                "File multimediale non trovato",
+            ),
+        )
+            .into_response();
     };
 
     let video_path = PathBuf::from(&item.file_path);
@@ -734,7 +1098,7 @@ async fn subtitle_handler(
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
             return SubCheck::NotFound;
         };
-        if is_reparse_point_from_meta(&meta) || !meta.is_file() {
+        if is_dangerous_reparse_point(&p, &meta) || !meta.is_file() {
             return SubCheck::Forbidden;
         }
         if meta.len() > MAX_SUBTITLE_READ_BYTES {
@@ -746,10 +1110,10 @@ async fn subtitle_handler(
     .unwrap_or(SubCheck::NotFound);
 
     let sub_path = match check_res {
-        SubCheck::NotFound => return (StatusCode::NOT_FOUND, "Sous-titre introuvable").into_response(),
-        SubCheck::Forbidden => return (StatusCode::FORBIDDEN, "Sous-titre refusé").into_response(),
+        SubCheck::NotFound => return (StatusCode::NOT_FOUND, "Subtitle not found").into_response(),
+        SubCheck::Forbidden => return (StatusCode::FORBIDDEN, "Subtitle forbidden").into_response(),
         SubCheck::TooLarge => {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "Sous-titre trop volumineux").into_response()
+            return (StatusCode::PAYLOAD_TOO_LARGE, "Subtitle too large").into_response()
         }
         SubCheck::Ok(p) => p,
     };
@@ -761,7 +1125,7 @@ async fn subtitle_handler(
             bytes,
         )
             .into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "Sous-titre inaccessible").into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "Subtitle unavailable").into_response(),
     }
 }
 
@@ -774,6 +1138,7 @@ struct SaveProgressRequest {
 
 async fn save_progress_handler(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
     Json(req): Json<SaveProgressRequest>,
@@ -781,14 +1146,23 @@ async fn save_progress_handler(
     if let Err(resp) = require_session(&state, &headers) {
         return resp;
     }
+    if let Some(Extension(ConnectInfo(addr))) = peer {
+        state.touch_client(addr.ip());
+    }
     if !is_valid_item_id(&id) {
-        return (StatusCode::BAD_REQUEST, "Identifiant invalide").into_response();
+        return (StatusCode::BAD_REQUEST, "Invalid identifier").into_response();
+    }
+    if req.position_ms > MAX_PROGRESS_MS
+        || req.duration_ms > MAX_PROGRESS_MS
+        || (req.duration_ms > 0 && req.position_ms > req.duration_ms.saturating_add(60_000))
+    {
+        return (StatusCode::BAD_REQUEST, "Invalid progress bounds").into_response();
     }
 
     // Security: reject unknown media IDs so progress.json cannot grow unboundedly
     let exists = state.catalog.read().await.iter().any(|i| i.id == id);
     if !exists {
-        return (StatusCode::NOT_FOUND, "Média inconnu").into_response();
+        return (StatusCode::NOT_FOUND, "Unknown media").into_response();
     }
 
     let is_reset = req.position_ms == 0;
@@ -903,6 +1277,7 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
             "version": BRIDGE_VERSION,
             "apiVersion": BRIDGE_API_VERSION,
             "minClientApiVersion": MIN_CLIENT_API_VERSION,
+            "serverId": state.server_id,
             "serverName": safe_name,
             "port": state.port,
             "requiresPin": true,

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
-    <string name="app_name_tv">ZK Player</string>
 
     <!-- Playback notification & actions -->
     <string name="notification_channel_name">Reproducción de vídeo y audio</string>
@@ -44,6 +43,7 @@
     <string name="external_drive_fallback">disco externo</string>
     <string name="track_audio_numbered">Pista de audio %1$d</string>
     <string name="track_subtitle_numbered">Subtítulos %1$d</string>
+    <string name="chapter_numbered">Capítulo %1$d</string>
     <string name="track_disabled">Desactivado</string>
 
     <!-- Remote server & connection errors -->
@@ -54,6 +54,8 @@
     <string name="server_err_unreachable_network">Zakiev Bridge no accesible. Asegúrate de que esté abierto en la misma red.</string>
     <string name="server_err_invalid_bridge_addr">Dirección de Zakiev Bridge no válida (se requiere IP local o HTTPS).</string>
     <string name="server_err_session_expired">Sesión caducada o PIN incorrecto.</string>
+    <string name="server_err_identity_changed">Otro servidor respondió en esta dirección. Vuelve a conectarte con tu PIN.</string>
+    <string name="server_err_client_update_required">Actualiza Zakiev Player para conectarte a esta versión de Zakiev Bridge.</string>
     <string name="server_err_too_many_requests">Demasiadas solicitudes. Inténtalo de nuevo en unos segundos.</string>
     <string name="server_err_invalid_url_hint">Dirección no válida. Usa una IP local (ej. 192.168.1.42:8765) o HTTPS.</string>
     <string name="server_err_cannot_reach">No se pudo conectar con Zakiev Bridge en %1$s</string>
@@ -80,7 +82,7 @@
     <string name="banner_scale_mode">Formato: %1$s</string>
     <string name="banner_manual_zoom_on">Zoom manual activado (pellizca con 2 dedos)</string>
     <string name="banner_manual_zoom_off">Zoom automático activado (ajusta a los 4 bordes)</string>
-    <string name="banner_zoom_reset">Zoom restablecido (100%)</string>
+    <string name="banner_zoom_reset" formatted="false">Zoom restablecido (100%)</string>
 
     <!-- Common actions & labels -->
     <string name="action_cancel">Cancelar</string>
@@ -121,18 +123,9 @@
     <string name="sheet_audio_tracks">Pistas de audio</string>
     <string name="sheet_no_extra_audio">No se detectaron pistas de audio adicionales.</string>
     <string name="sheet_default">Predeterminado</string>
-    <string name="sheet_view_details">Ver ficha</string>
     <string name="sheet_manual_zoom_percent">Manual (%1$d%%)</string>
-    <string name="sheet_tmdb_info">Info película / episodio (TMDB)</string>
     <string name="sheet_audio_track">Pista de audio</string>
     <string name="sheet_playback_speed">Velocidad de reproducción</string>
-    <string name="sheet_pip_mode">Modo Picture-in-Picture</string>
-    <string name="sheet_floating_window">Ventana flotante</string>
-    <string name="sheet_bg_audio">Audio en segundo plano</string>
-    <string name="sheet_bg_audio_sub">Escuchar con pantalla apagada</string>
-    <string name="sheet_auto_pip_title">PiP automático al salir</string>
-    <string name="sheet_auto_pip_on">Ventana flotante al volver al inicio</string>
-    <string name="sheet_auto_pip_off">Solo audio en segundo plano</string>
     <string name="sheet_load_sub_file">Cargar archivo (.srt, .ass, .vtt)</string>
     <string name="sheet_sub_sync">Sincronización</string>
     <string name="sheet_manual_zoom_pinch">Zoom manual (pellizco)</string>
@@ -141,11 +134,16 @@
     <string name="sheet_reset_zoom">Restablecer zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normal (1x)</string>
     <string name="sheet_format_and_zoom">Formato y zoom</string>
-    <string name="sheet_sleep_timer">Temporizador</string>
+    <string name="sheet_chapters">Capítulos</string>
+    <string name="sheet_chapters_count">%1$d capítulos</string>
+    <string name="sheet_no_chapters">No se detectaron capítulos en este vídeo.</string>
+    <string name="sheet_sleep_timer">Temporizador de apagado</string>
     <string name="sheet_sleep_off">Desactivado</string>
     <string name="sheet_sleep_minutes">%1$d min</string>
     <string name="sheet_sleep_end_of_video">Fin del vídeo</string>
     <string name="sheet_sleep_end_short">Fin</string>
+    <string name="sheet_sleep_custom_title">Duración personalizada</string>
+    <string name="sheet_sleep_custom_apply">Aplicar (%1$s)</string>
     <string name="sheet_auto_next_episode">Siguiente episodio auto</string>
     <string name="sheet_pip_short">PiP</string>
     <string name="sheet_bg_audio_short">Segundo plano</string>
@@ -154,6 +152,7 @@
     <string name="player_next_episode_btn">Siguiente episodio</string>
     <string name="banner_sleep_timer_off">Temporizador desactivado</string>
     <string name="banner_sleep_timer_minutes">Temporizador: %1$d min</string>
+    <string name="banner_sleep_timer_custom">Temporizador: %1$s</string>
     <string name="banner_sleep_timer_end">Pausa al final del vídeo</string>
 
     <!-- Player side panels -->
@@ -169,7 +168,7 @@
     <string name="bridge_title_tv">Servidor PC</string>
     <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
     <string name="bridge_desc_tv">Abre la aplicación servidor en tu PC (misma red local), selecciona el PC abajo e introduce el código PIN que aparece en el PC.</string>
-    <string name="bridge_desc_phone">Abre Zakiev Bridge en tu PC Windows (mismo Wi-Fi o Tailscale) e introduce el código PIN que aparece en su ventana.</string>
+    <string name="bridge_desc_phone">Abre Zakiev Bridge en tu PC Windows (misma red local / Wi-Fi) e introduce el código PIN que aparece en su ventana.</string>
     <string name="bridge_download_btn">Descargar Zakiev Bridge</string>
     <string name="bridge_searching_network">Buscando en la red…</string>
     <string name="bridge_search_tv">Buscar mi PC en la red</string>
@@ -191,6 +190,7 @@
     <string name="duration_onboarding_desc">Puedes ocultar automáticamente los vídeos demasiado cortos (Reels, capturas de pantalla, clips de WhatsApp…) o demasiado largos en la pestaña Dispositivo:</string>
     <string name="duration_onboarding_apply">Aplicar este filtro</string>
     <string name="duration_onboarding_disable">Desactivar filtro (mostrar todo)</string>
+    <string name="duration_onboarding_skip">Omitir por ahora</string>
     <string name="duration_onboarding_hint">Recuerda: puedes cambiar estos límites o activar/desactivar esta opción cuando quieras en Ajustes (⚙️).</string>
     <string name="settings_duration_title_tv">Filtro de duración (vídeos locales / USB)</string>
     <string name="settings_duration_title_phone">Filtro de duración (vídeos del dispositivo)</string>
@@ -199,7 +199,6 @@
     <string name="settings_duration_disabled">Filtro de duración desactivado</string>
     <string name="settings_duration_enabled_sub">Desactivar para mostrar todos los vídeos</string>
     <string name="settings_duration_disabled_sub">Activar para ocultar vídeos fuera de este rango</string>
-    <string name="settings_player_zoom_section">Reproductor de vídeo (zoom con pellizco)</string>
     <string name="settings_manual_zoom_on" formatted="false">ON: pellizca para hacer zoom libremente (100% a 400%).</string>
     <string name="settings_manual_zoom_off">OFF: pellizca para rellenar los 4 bordes automáticamente (arriba, abajo, izquierda, derecha) sin franjas negras.</string>
     <string name="settings_tmdb_section">Metadatos TMDB (%1$d fichas en caché)</string>
@@ -320,7 +319,7 @@
     <string name="audio_lang_pt">Portugués (PT)</string>
     <string name="audio_lang_de">Alemán (DE)</string>
     <string name="audio_lang_it">Italiano (IT)</string>
-    <string name="audio_lang_ja">Japonés / VO (JA)</string>
+    <string name="audio_lang_ja">Japonés (JA)</string>
     <string name="audio_lang_default">Predeterminado del archivo</string>
 
     <!-- Interface language, playback, sorting & watch controls -->

@@ -20,14 +20,14 @@ use crate::mpv_engine::{
     PlayerCallbackEvent,
 };
 use crate::security::{
-    dpapi_protect_base64, generate_random_pin_6, hash_pin_argon2, is_reparse_point_from_meta,
+    dpapi_protect_base64, generate_random_pin_6, hash_pin_argon2, is_dangerous_reparse_point,
     is_reparse_point_or_symlink, is_safe_video_file_cached, open_external_https_url, unix_now_secs,
     validate_safe_local_path,
 };
 use crate::tmdb::{
-    extract_ancestor_folders, fetch_movie_by_id, fetch_tmdb_auto_cached, fetch_tv_by_id,
-    fetch_tv_by_id_cached, parse_media_query_with_ancestors, search_tmdb_multi, strip_extension,
-    TmdbBatchCache,
+    expand_common_abbreviations, extract_ancestor_folders, fetch_movie_by_id,
+    fetch_tmdb_auto_cached, fetch_tv_by_id, fetch_tv_by_id_cached, normalize_for_match,
+    parse_media_query_with_ancestors, search_tmdb_multi, strip_extension, TmdbBatchCache,
 };
 use crate::updater::{check_github_update, cleanup_old_binary_if_present, download_and_apply_update};
 use serde::Deserialize;
@@ -71,6 +71,7 @@ enum UiEvent {
     PushPlayerJson(String),
     OpenPlayback(PlaybackOpenRequest),
     ClosePlayback,
+    ExternalSubtitlePicked(PathBuf),
     PlayerCmd(PlayerIpcCommand),
     SyncPlayerGeometry,
     TrayRestore,
@@ -89,6 +90,8 @@ enum IpcCommand {
     MarkWatched { id: String },
     ResetProgress { id: String },
     RegeneratePin,
+    RevokeAllSessions,
+    SetCompactHeader { compact: bool },
     SaveSettings {
         #[serde(rename = "serverName", default)]
         server_name: String,
@@ -161,6 +164,7 @@ enum PlayerIpcCommand {
     },
     ResetSubDelay,
     SkipIntro,
+    JumpChapter { secs: f64 },
     SetAutoPlayNext { enabled: bool },
     SetAspectMode { mode: String },
     ToggleFullscreen,
@@ -198,6 +202,334 @@ fn push_player_event(proxy: &EventLoopProxy<UiEvent>, value: serde_json::Value) 
     if let Ok(json_str) = serde_json::to_string(&value) {
         let _ = proxy.send_event(UiEvent::PushPlayerJson(json_str));
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SavedPlacement {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    maximized: bool,
+}
+
+#[cfg(target_os = "windows")]
+mod win_instance {
+    use super::SavedPlacement;
+    use std::ptr;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, FindWindowW, GetWindowPlacement, PeekMessageW, PostMessageW,
+        RegisterWindowMessageW, SetWindowPlacement, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
+        SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WPF_RESTORETOMAXIMIZED,
+    };
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Hardens Windows DLL search order for all dynamically loaded DLLs to System32 (`SEC-H2`).
+    pub fn harden_dll_search_order() {
+        unsafe {
+            let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        }
+    }
+
+    /// Waits up to 10s for the previous Zakiev Bridge process to finish flushing state & releasing sockets
+    /// when launched by the self-updater with `--wait-pid <pid>` (`CRASH-B2`).
+    pub fn wait_for_previous_pid_if_requested() {
+        let mut args = std::env::args().skip(1);
+        let mut target_pid: Option<u32> = None;
+        while let Some(arg) = args.next() {
+            if arg == "--wait-pid" {
+                if let Some(pid_str) = args.next() {
+                    target_pid = pid_str.parse::<u32>().ok();
+                }
+                break;
+            }
+        }
+        let Some(pid) = target_pid else {
+            return;
+        };
+        if pid == 0 || pid == std::process::id() {
+            return;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !h.is_null() {
+                let _ = WaitForSingleObject(h, 10_000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+
+    pub struct SingleInstanceGuard {
+        handle: HANDLE,
+    }
+
+    impl SingleInstanceGuard {
+        /// Acquires the single-instance Windows Mutex. If another instance is already running,
+        /// signals it to restore its window from the System Tray and returns `None`.
+        pub fn acquire(is_update_restart: bool) -> Option<Self> {
+            let mutex_name = to_wide("Local\\ZakievBridge_SingleInstance");
+            let max_attempts = if is_update_restart { 40 } else { 1 };
+            for attempt in 0..max_attempts {
+                let h = unsafe { CreateMutexW(ptr::null(), 0, mutex_name.as_ptr()) };
+                if h.is_null() {
+                    return Some(Self {
+                        handle: ptr::null_mut(),
+                    });
+                }
+                let err = unsafe { GetLastError() };
+                if err != ERROR_ALREADY_EXISTS {
+                    return Some(Self { handle: h });
+                }
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+                if attempt + 1 < max_attempts {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+
+            // Another instance is alive -> ask it to come to the foreground
+            let class_name = to_wide("ZakievTrayMsgClass");
+            let msg_name = to_wide("ZakievBridgeRestoreWindow");
+            unsafe {
+                let existing_hwnd = FindWindowW(class_name.as_ptr(), ptr::null());
+                if !existing_hwnd.is_null() {
+                    let restore_msg = RegisterWindowMessageW(msg_name.as_ptr());
+                    if restore_msg != 0 {
+                        let _ = PostMessageW(existing_hwnd, restore_msg, 0, 0);
+                    }
+                }
+            }
+            None
+        }
+
+        pub fn release(&mut self) {
+            if !self.handle.is_null() {
+                unsafe {
+                    let _ = CloseHandle(self.handle);
+                }
+                self.handle = ptr::null_mut();
+            }
+        }
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    pub fn capture_window_placement(hwnd: isize) -> Option<SavedPlacement> {
+        if hwnd == 0 {
+            return None;
+        }
+        let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        let ok = unsafe { GetWindowPlacement(hwnd as HWND, &mut wp) };
+        if ok == 0 {
+            return None;
+        }
+        let rc = wp.rcNormalPosition;
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        if w < 640 || h < 420 || w > 16384 || h > 16384 {
+            return None;
+        }
+        let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32
+            || (wp.showCmd == SW_SHOWMINIMIZED as u32
+                && (wp.flags & WPF_RESTORETOMAXIMIZED) != 0);
+        Some(SavedPlacement {
+            x: rc.left,
+            y: rc.top,
+            width: w as u32,
+            height: h as u32,
+            maximized,
+        })
+    }
+
+    pub fn apply_window_placement(
+        hwnd: isize,
+        saved: Option<SavedPlacement>,
+        want_maximized_default: bool,
+        show: bool,
+    ) {
+        if hwnd == 0 {
+            return;
+        }
+        if let Some(p) = saved {
+            if p.width >= 640 && p.height >= 420 {
+                let rc = RECT {
+                    left: p.x,
+                    top: p.y,
+                    right: p.x.saturating_add(p.width as i32),
+                    bottom: p.y.saturating_add(p.height as i32),
+                };
+                // Guard against disconnected secondary monitors
+                let mon = unsafe { MonitorFromRect(&rc, MONITOR_DEFAULTTONULL) };
+                if !mon.is_null() {
+                    let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+                    wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+                    wp.rcNormalPosition = rc;
+                    wp.showCmd = if !show {
+                        SW_HIDE as u32
+                    } else if p.maximized {
+                        SW_SHOWMAXIMIZED as u32
+                    } else {
+                        SW_SHOWNORMAL as u32
+                    };
+                    unsafe {
+                        let _ = SetWindowPlacement(hwnd as HWND, &wp);
+                    }
+                    return;
+                }
+            }
+        }
+        if show {
+            let cmd = if want_maximized_default {
+                SW_SHOWMAXIMIZED
+            } else {
+                SW_SHOWNORMAL
+            };
+            unsafe {
+                let _ = ShowWindow(hwnd as HWND, cmd);
+            }
+        }
+    }
+
+    pub fn pump_pending_messages() {
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_instance {
+    use super::SavedPlacement;
+
+    pub fn harden_dll_search_order() {}
+    pub fn wait_for_previous_pid_if_requested() {}
+
+    pub struct SingleInstanceGuard;
+    impl SingleInstanceGuard {
+        pub fn acquire(_is_update_restart: bool) -> Option<Self> {
+            Some(Self)
+        }
+        pub fn release(&mut self) {}
+    }
+
+    pub fn capture_window_placement(_hwnd: isize) -> Option<SavedPlacement> {
+        None
+    }
+    pub fn apply_window_placement(
+        _hwnd: isize,
+        _saved: Option<SavedPlacement>,
+        _want_maximized_default: bool,
+        _show: bool,
+    ) {
+    }
+    pub fn pump_pending_messages() {}
+}
+
+/// Drops `MpvPlayer` on a helper thread while pumping Win32 messages on the UI thread for up to 2.5s
+/// so libmpv's D3D11 VO `DestroyWindow` cannot deadlock the main thread (`CRASH-B1`).
+fn drop_mpv_player_safely(player: MpvPlayer) {
+    let done = Arc::new(AtomicBool::new(false));
+    let done_bg = done.clone();
+    std::thread::spawn(move || {
+        player.stop();
+        drop(player);
+        done_bg.store(true, Ordering::Release);
+    });
+    let deadline = std::time::Instant::now() + Duration::from_millis(2500);
+    while !done.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        win_instance::pump_pending_messages();
+        std::thread::sleep(Duration::from_millis(12));
+    }
+}
+
+fn persist_active_playback_sync(
+    player: &MpvPlayer,
+    current_playing_id: &Arc<std::sync::Mutex<Option<String>>>,
+    state: &Arc<AppState>,
+    rt: &Arc<tokio::runtime::Runtime>,
+) {
+    let active_id = current_playing_id.lock().ok().and_then(|mut g| g.take());
+    if let Some(item_id) = active_id {
+        if player.is_file_ready() {
+            let snap = player.current_snapshot();
+            if snap.duration_secs > 1.0 {
+                let rec = ProgressRecord {
+                    position_ms: (snap.position_secs.max(0.0) * 1000.0) as u64,
+                    duration_ms: (snap.duration_secs.max(0.0) * 1000.0) as u64,
+                    updated_at: unix_now_secs(),
+                };
+                rt.block_on(async {
+                    {
+                        let mut map = state.progress.write().await;
+                        map.insert(item_id.clone(), rec.clone());
+                    }
+                    if let Ok(mut pending) = state.progress_pending_ui.lock() {
+                        pending.insert(item_id, rec);
+                    }
+                    state.progress_ui_notify.notify_one();
+                    state.progress_dirty.store(true, Ordering::Release);
+                });
+            }
+        }
+    }
+}
+
+fn save_placement_to_config_sync(
+    placement: Option<SavedPlacement>,
+    state: &Arc<AppState>,
+    rt: &Arc<tokio::runtime::Runtime>,
+) {
+    let Some(p) = placement else {
+        return;
+    };
+    rt.block_on(async {
+        let changed = {
+            let mut cfg = state.config.write().await;
+            let same = cfg.window_x == Some(p.x)
+                && cfg.window_y == Some(p.y)
+                && cfg.window_width == Some(p.width)
+                && cfg.window_height == Some(p.height)
+                && cfg.window_maximized == p.maximized;
+            if !same {
+                cfg.window_x = Some(p.x);
+                cfg.window_y = Some(p.y);
+                cfg.window_width = Some(p.width);
+                cfg.window_height = Some(p.height);
+                cfg.window_maximized = p.maximized;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            state.save_config().await;
+        }
+    });
 }
 
 #[cfg(target_os = "windows")]
@@ -503,6 +835,7 @@ mod win_tray {
 
     static TRAY_PROXY: OnceLock<EventLoopProxy<UiEvent>> = OnceLock::new();
     static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+    static RESTORE_WINDOW_MSG: AtomicU32 = AtomicU32::new(0);
     static BALLOON_SHOWN_ONCE: AtomicBool = AtomicBool::new(false);
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -558,6 +891,13 @@ mod win_tray {
         let taskbar_msg = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
         if taskbar_msg != 0 && msg == taskbar_msg {
             add_icon(hwnd);
+            return 0;
+        }
+        let restore_msg = RESTORE_WINDOW_MSG.load(Ordering::Relaxed);
+        if restore_msg != 0 && msg == restore_msg {
+            if let Some(px) = TRAY_PROXY.get() {
+                let _ = px.send_event(UiEvent::TrayRestore);
+            }
             return 0;
         }
 
@@ -635,6 +975,8 @@ mod win_tray {
             unsafe {
                 let tb_name = to_wide("TaskbarCreated");
                 TASKBAR_CREATED_MSG.store(RegisterWindowMessageW(tb_name.as_ptr()), Ordering::Relaxed);
+                let rs_name = to_wide("ZakievBridgeRestoreWindow");
+                RESTORE_WINDOW_MSG.store(RegisterWindowMessageW(rs_name.as_ptr()), Ordering::Relaxed);
 
                 let hinstance = GetModuleHandleW(ptr::null());
                 let class_name = to_wide("ZakievTrayMsgClass");
@@ -754,7 +1096,15 @@ fn series_group_key_for_item(item: &MediaItem) -> Option<(String, Option<i32>, O
             let key = if m.tmdb_id > 0 {
                 format!("tv:{}", m.tmdb_id)
             } else {
-                format!("title:{}", m.title.trim().to_ascii_lowercase())
+                let norm = expand_common_abbreviations(&normalize_for_match(&m.title));
+                format!(
+                    "title:{}",
+                    if norm.is_empty() {
+                        m.title.trim().to_lowercase()
+                    } else {
+                        norm
+                    }
+                )
             };
             return Some((key, m.season_number, m.episode_number));
         }
@@ -767,8 +1117,16 @@ fn series_group_key_for_item(item: &MediaItem) -> Option<(String, Option<i32>, O
         gp.as_deref(),
     );
     if parsed.is_episode() {
+        let norm = expand_common_abbreviations(&normalize_for_match(&parsed.clean_title));
         return Some((
-            format!("title:{}", parsed.clean_title.trim().to_ascii_lowercase()),
+            format!(
+                "title:{}",
+                if norm.is_empty() {
+                    parsed.clean_title.trim().to_lowercase()
+                } else {
+                    norm
+                }
+            ),
             parsed.season,
             parsed.episode,
         ));
@@ -792,9 +1150,13 @@ async fn prepare_playback_request(
 
     tokio::task::spawn_blocking(move || {
         let Some(target) = items.iter().find(|i| i.id == target_id).cloned() else {
-            return Err(i18n::pick(
+            return Err(i18n::pick6(
                 "Média introuvable dans le catalogue.",
                 "Media not found in library.",
+                "Archivo no encontrado en la biblioteca.",
+                "Mídia não encontrada na biblioteca.",
+                "Medium in der Bibliothek nicht gefunden.",
+                "File multimediale non trovato nella libreria.",
             )
             .to_string());
         };
@@ -811,11 +1173,15 @@ async fn prepare_playback_request(
                 .as_deref()
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default();
-            return Err(if i18n::is_fr() {
-                format!("Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie.")
-            } else {
-                format!("This file is currently offline{drive}. Reconnect the drive and try again.")
-            });
+            return Err(i18n::pick6(
+                "Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie.",
+                "This file is currently offline{drive}. Reconnect the drive and try again.",
+                "Este archivo está sin conexión{drive}. Vuelve a conectar el disco e inténtalo de nuevo.",
+                "Este arquivo está offline{drive}. Reconecte o disco e tente novamente.",
+                "Diese Datei ist derzeit offline{drive}. Schließe das Laufwerk wieder an und versuche es erneut.",
+                "Questo file è attualmente offline{drive}. Ricollega il disco e riprova.",
+            )
+            .replace("{drive}", &drive));
         }
 
         let ext_subs: Vec<String> = find_sibling_subtitles(target_path)
@@ -829,7 +1195,7 @@ async fn prepare_playback_request(
         } else {
             progress.get(&target.id).and_then(|rec| {
                 if rec.position_ms > 5_000
-                    && (rec.duration_ms == 0 || rec.position_ms * 100 < rec.duration_ms * 94)
+                    && (rec.duration_ms == 0 || rec.position_ms.saturating_mul(100) < rec.duration_ms.saturating_mul(95))
                 {
                     Some(rec.position_ms as f64 / 1000.0)
                 } else {
@@ -935,9 +1301,13 @@ async fn prepare_playback_request(
             }
         });
         let payload_json = serde_json::to_string(&payload).map_err(|_| {
-            i18n::pick(
+            i18n::pick6(
                 "Erreur de sérialisation des métadonnées lecteur.",
                 "Failed to serialize player metadata.",
+                "Error al serializar metadatos del reproductor.",
+                "Falha ao serializar metadados do player.",
+                "Fehler beim Serialisieren der Player-Metadaten.",
+                "Errore nella serializzazione dei metadati del lettore.",
             )
             .to_string()
         })?;
@@ -953,22 +1323,111 @@ async fn prepare_playback_request(
     })
     .await
     .map_err(|_| {
-        i18n::pick(
+        i18n::pick6(
             "Erreur interne lors de la préparation de la lecture.",
             "Internal error while preparing playback.",
+            "Error interno al preparar la reproducción.",
+            "Erro interno ao preparar a reprodução.",
+            "Interner Fehler beim Vorbereiten der Wiedergabe.",
+            "Errore interno durante la preparazione della riproduzione.",
         )
         .to_string()
     })?
 }
 
+#[cfg(target_os = "windows")]
+fn enumerate_windows_lan_ipv4s() -> Vec<std::net::Ipv4Addr> {
+    use std::net::Ipv4Addr;
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let flags = GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER
+        | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u8> = vec![0u8; size as usize];
+
+    for _ in 0..3 {
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+        if rc == ERROR_BUFFER_OVERFLOW {
+            buf.resize(size as usize, 0);
+            continue;
+        }
+        if rc != NO_ERROR {
+            return Vec::new();
+        }
+        let mut private_lan = Vec::new();
+        let mut cgnat = Vec::new();
+        let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !cur.is_null() {
+            let adapter = unsafe { &*cur };
+            // IfOperStatusUp == 1, skip software loopback (IF_TYPE_SOFTWARE_LOOPBACK == 24)
+            if adapter.OperStatus == 1 && adapter.IfType != 24 {
+                let mut uni = adapter.FirstUnicastAddress;
+                while !uni.is_null() {
+                    let ua = unsafe { &*uni };
+                    if !ua.Address.lpSockaddr.is_null() {
+                        let sa = unsafe { &*(ua.Address.lpSockaddr as *const SOCKADDR_IN) };
+                        if sa.sin_family == AF_INET {
+                            let octets = unsafe { sa.sin_addr.S_un.S_un_b };
+                            let ip = Ipv4Addr::new(octets.s_b1, octets.s_b2, octets.s_b3, octets.s_b4);
+                            if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                                if ip.is_private() {
+                                    if !private_lan.contains(&ip) {
+                                        private_lan.push(ip);
+                                    }
+                                } else {
+                                    let [a, b, _, _] = ip.octets();
+                                    if a == 100 && (64..=127).contains(&b) && !cgnat.contains(&ip) {
+                                        cgnat.push(ip);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    uni = ua.Next;
+                }
+            }
+            cur = adapter.Next;
+        }
+        private_lan.extend(cgnat);
+        return private_lan;
+    }
+    Vec::new()
+}
+
 fn detect_local_lan_ips(port: u16) -> Vec<String> {
     let mut urls = Vec::new();
+    // Primary route via UDP socket first (best default gateway interface)
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
             if let Ok(addr) = sock.local_addr() {
                 if !addr.ip().is_loopback() {
                     urls.push(format!("http://{}:{port}", addr.ip()));
                 }
+            }
+        }
+    }
+    // Add all active Windows LAN adapters so offline LANs (no internet) still detect their real IP
+    #[cfg(target_os = "windows")]
+    {
+        for ip in enumerate_windows_lan_ipv4s() {
+            let candidate = format!("http://{ip}:{port}");
+            if !urls.contains(&candidate) {
+                urls.push(candidate);
             }
         }
     }
@@ -986,6 +1445,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         auto_play_next_episode,
         minimize_to_tray,
         launch_at_startup,
+        compact_header_mode,
     ) = {
         let cfg = state.config.read().await;
         (
@@ -995,6 +1455,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
             cfg.auto_play_next_episode,
             cfg.minimize_to_tray,
             cfg.launch_at_startup,
+            cfg.compact_header_mode,
         )
     };
     let display_pin = state.cached_display_pin.read().await.clone();
@@ -1074,6 +1535,8 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "port": state.port,
         "lanOnline": state.lan_server_online.load(Ordering::Acquire),
         "lanUrls": detect_local_lan_ips(state.port),
+        "connectedClients": state.connected_client_count(),
+        "compactHeaderMode": compact_header_mode,
         "pin": display_pin,
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
         "hasCustomTmdb": has_custom_tmdb,
@@ -1087,10 +1550,16 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
     })
 }
 
+fn normalize_excluded_path(p: &str) -> String {
+    p.trim().to_ascii_lowercase().replace('/', "\\")
+}
+
 fn collect_safe_videos_recursive(
     dir: &Path,
     depth: usize,
     ancestor_cache: &mut HashMap<PathBuf, bool>,
+    skip_ids: &HashSet<String>,
+    excluded_paths: &HashSet<String>,
     out: &mut Vec<(PathBuf, u64)>,
 ) {
     if depth > MAX_SCAN_DEPTH || out.len() >= MAX_IMPORT_FILES {
@@ -1111,12 +1580,17 @@ fn collect_safe_videos_recursive(
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
             continue;
         };
-        if is_reparse_point_from_meta(&meta) {
+        if is_dangerous_reparse_point(&p, &meta) {
             continue;
         }
         if meta.is_dir() {
-            collect_safe_videos_recursive(&p, depth + 1, ancestor_cache, out);
+            collect_safe_videos_recursive(&p, depth + 1, ancestor_cache, skip_ids, excluded_paths, out);
         } else if meta.is_file() {
+            let path_str = p.to_string_lossy();
+            let id = stable_id_for_path(&path_str);
+            if skip_ids.contains(&id) || excluded_paths.contains(&normalize_excluded_path(&path_str)) {
+                continue;
+            }
             if let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_string()) {
                 if is_video_extension(&ext)
                     && is_safe_video_file_cached(&p, &ext, Some(ancestor_cache), None)
@@ -1134,7 +1608,28 @@ async fn import_paths(
     proxy: EventLoopProxy<UiEvent>,
     raw_paths: Vec<PathBuf>,
     silent_if_empty: bool,
+    respect_exclusions: bool,
 ) -> bool {
+    let skip_ids: HashSet<String> = state
+        .catalog
+        .read()
+        .await
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    let excluded_paths: HashSet<String> = if respect_exclusions {
+        state
+            .config
+            .read()
+            .await
+            .excluded_paths
+            .iter()
+            .map(|s| normalize_excluded_path(s))
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
     let (video_paths, folder_paths) = tokio::task::spawn_blocking(move || {
         let mut videos: Vec<(PathBuf, u64)> = Vec::new();
         let mut folders = Vec::new();
@@ -1146,13 +1641,27 @@ async fn import_paths(
             let Ok(meta) = std::fs::symlink_metadata(&p) else {
                 continue;
             };
-            if is_reparse_point_from_meta(&meta) {
+            if is_dangerous_reparse_point(&p, &meta) {
                 continue;
             }
             if meta.is_dir() {
                 folders.push(p.to_string_lossy().to_string());
-                collect_safe_videos_recursive(&p, 0, &mut ancestor_cache, &mut videos);
+                collect_safe_videos_recursive(
+                    &p,
+                    0,
+                    &mut ancestor_cache,
+                    &skip_ids,
+                    &excluded_paths,
+                    &mut videos,
+                );
             } else if meta.is_file() {
+                let path_str = p.to_string_lossy();
+                let id = stable_id_for_path(&path_str);
+                if skip_ids.contains(&id)
+                    || excluded_paths.contains(&normalize_excluded_path(&path_str))
+                {
+                    continue;
+                }
                 if let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_string()) {
                     if is_video_extension(&ext)
                         && is_safe_video_file_cached(&p, &ext, Some(&mut ancestor_cache), None)
@@ -1167,15 +1676,32 @@ async fn import_paths(
     .await
     .unwrap_or_default();
 
-    if !folder_paths.is_empty() {
+    // Update watched folders (and clear re-added explicit paths from excluded_paths)
+    {
         let mut cfg = state.config.write().await;
-        for f in folder_paths {
-            if !cfg.watched_folders.iter().any(|w| w.eq_ignore_ascii_case(&f)) {
-                cfg.watched_folders.push(f);
+        let mut cfg_changed = false;
+        for f in &folder_paths {
+            if !cfg.watched_folders.iter().any(|w| w.eq_ignore_ascii_case(f)) {
+                cfg.watched_folders.push(f.clone());
+                cfg_changed = true;
+            }
+        }
+        if !respect_exclusions && !cfg.excluded_paths.is_empty() {
+            let added_norms: HashSet<String> = video_paths
+                .iter()
+                .map(|(p, _)| normalize_excluded_path(&p.to_string_lossy()))
+                .collect();
+            let before = cfg.excluded_paths.len();
+            cfg.excluded_paths
+                .retain(|e| !added_norms.contains(&normalize_excluded_path(e)));
+            if cfg.excluded_paths.len() != before {
+                cfg_changed = true;
             }
         }
         drop(cfg);
-        state.save_config().await;
+        if cfg_changed {
+            state.save_config().await;
+        }
     }
 
     let mut added_count = 0usize;
@@ -1230,25 +1756,26 @@ async fn import_paths(
             &proxy,
             serde_json::json!({
                 "type": "toast",
-                "message": if i18n::is_fr() {
-                    format!("{added_count} vidéo(s) liée(s) sans copie. Recherche TMDB en cours...")
-                } else {
-                    format!("{added_count} video(s) linked without copying. Fetching TMDB metadata...")
-                }
+                "message": i18n::pick6(
+                    "{n} vidéo(s) liée(s) sans copie. Recherche TMDB en cours...",
+                    "{n} video(s) linked without copying. Fetching TMDB metadata...",
+                    "{n} vídeo(s) vinculado(s) sin copiar. Obteniendo datos de TMDB...",
+                    "{n} vídeo(s) vinculado(s) sem copiar. Buscando dados do TMDB...",
+                    "{n} Video(s) ohne Kopieren verknüpft. TMDB-Daten werden geladen...",
+                    "{n} video collegati senza copiare. Recupero metadati TMDB...",
+                )
+                .replace("{n}", &added_count.to_string())
             }),
         );
         push_event(&proxy, build_ui_state_payload(&state).await);
 
         let api_key = state.effective_tmdb_key().await;
-        if !api_key.is_empty()
-            && state
-                .tmdb_refresh_running
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-        {
+        if !api_key.is_empty() {
+            // Queue behind tmdb_work_lock instead of dropping concurrent imports (`BUG-B12`)
             let st_bg = state.clone();
             let px_bg = proxy.clone();
             tokio::spawn(async move {
+                let _work_guard = st_bg.tmdb_work_lock.lock().await;
                 let mut cache = TmdbBatchCache::default();
                 let mut changed = false;
                 for (id, file_name, folder_name, grandparent_opt) in newly_added_ids {
@@ -1273,7 +1800,6 @@ async fn import_paths(
                     st_bg.save_catalog().await;
                     push_event(&px_bg, build_ui_state_payload(&st_bg).await);
                 }
-                st_bg.tmdb_refresh_running.store(false, Ordering::SeqCst);
             });
         }
         true
@@ -1283,9 +1809,13 @@ async fn import_paths(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": i18n::pick(
+                    "message": i18n::pick6(
                         "Aucune nouvelle vidéo compatible trouvée (fichiers déjà liés ou non vidéo).",
-                        "No new compatible videos found (already linked or unsupported files)."
+                        "No new compatible videos found (already linked or unsupported files).",
+                        "No se encontraron nuevos vídeos compatibles (ya vinculados o no compatibles).",
+                        "Nenhum novo vídeo compatível encontrado (já vinculado ou não suportado).",
+                        "Keine neuen kompatiblen Videos gefunden (bereits verknüpft oder nicht unterstützt).",
+                        "Nessun nuovo video compatibile trovato (già collegato o non supportato)."
                     )
                 }),
             );
@@ -1301,6 +1831,7 @@ async fn handle_ipc_command(
     latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>>,
     engine_install_running: Arc<AtomicBool>,
     minimize_to_tray_flag: Arc<AtomicBool>,
+    live_placement: Arc<std::sync::Mutex<Option<SavedPlacement>>>,
 ) {
     match cmd {
         IpcCommand::Init => {
@@ -1318,12 +1849,16 @@ async fn handle_ipc_command(
         IpcCommand::PickFiles => {
             let picked = tokio::task::spawn_blocking(|| {
                 rfd::FileDialog::new()
-                    .set_title(i18n::pick(
+                    .set_title(i18n::pick6(
                         "Sélectionner des vidéos — Zakiev Bridge",
                         "Select videos — Zakiev Bridge",
+                        "Seleccionar vídeos — Zakiev Bridge",
+                        "Selecionar vídeos — Zakiev Bridge",
+                        "Videos auswählen — Zakiev Bridge",
+                        "Seleziona video — Zakiev Bridge",
                     ))
                     .add_filter(
-                        i18n::pick("Vidéos", "Videos"),
+                        i18n::pick6("Vidéos", "Videos", "Vídeos", "Vídeos", "Videos", "Video"),
                         &["mp4", "mkv", "m4v", "webm", "avi", "mov", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg"],
                     )
                     .pick_files()
@@ -1332,15 +1867,19 @@ async fn handle_ipc_command(
             .await
             .unwrap_or_default();
             if !picked.is_empty() {
-                import_paths(state, proxy, picked, false).await;
+                import_paths(state, proxy, picked, false, false).await;
             }
         }
         IpcCommand::PickFolder => {
             let picked = tokio::task::spawn_blocking(|| {
                 rfd::FileDialog::new()
-                    .set_title(i18n::pick(
+                    .set_title(i18n::pick6(
                         "Sélectionner un dossier de films ou séries — Zakiev Bridge",
                         "Select a movies or series folder — Zakiev Bridge",
+                        "Seleccionar carpeta de películas o series — Zakiev Bridge",
+                        "Selecionar pasta de filmes ou séries — Zakiev Bridge",
+                        "Film- oder Serienordner auswählen — Zakiev Bridge",
+                        "Seleziona una cartella di film o serie — Zakiev Bridge",
                     ))
                     .pick_folder()
             })
@@ -1348,7 +1887,7 @@ async fn handle_ipc_command(
             .ok()
             .flatten();
             if let Some(dir) = picked {
-                import_paths(state, proxy, vec![dir], false).await;
+                import_paths(state, proxy, vec![dir], false, false).await;
             }
         }
         IpcCommand::Rescan => {
@@ -1361,7 +1900,7 @@ async fn handle_ipc_command(
                 .map(PathBuf::from)
                 .collect();
             let already_pushed = if !folders.is_empty() {
-                import_paths(state.clone(), proxy.clone(), folders, true).await
+                import_paths(state.clone(), proxy.clone(), folders, true, true).await
             } else {
                 false
             };
@@ -1372,21 +1911,38 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": i18n::pick(
+                    "message": i18n::pick6(
                         "Bibliothèque et disques externes actualisés.",
-                        "Library and external drives refreshed."
+                        "Library and external drives refreshed.",
+                        "Biblioteca y discos externos actualizados.",
+                        "Biblioteca e discos externos atualizados.",
+                        "Bibliothek und externe Laufwerke aktualisiert.",
+                        "Libreria e dischi esterni aggiornati."
                     )
                 }),
             );
         }
         IpcCommand::RemoveItem { id } => {
-            let removed = {
+            let removed_path = {
                 let mut cat = state.catalog.write().await;
-                let before = cat.len();
-                cat.retain(|i| i.id != id);
-                cat.len() < before
+                let found_path = cat.iter().find(|i| i.id == id).map(|i| i.file_path.clone());
+                if found_path.is_some() {
+                    cat.retain(|i| i.id != id);
+                }
+                found_path
             };
-            if removed {
+            if let Some(path_str) = removed_path {
+                let norm = normalize_excluded_path(&path_str);
+                {
+                    let mut cfg = state.config.write().await;
+                    if !cfg.excluded_paths.iter().any(|e| normalize_excluded_path(e) == norm) {
+                        if cfg.excluded_paths.len() >= 5000 {
+                            cfg.excluded_paths.remove(0);
+                        }
+                        cfg.excluded_paths.push(norm);
+                    }
+                }
+                state.save_config().await;
                 let prog_removed = {
                     let mut prog = state.progress.write().await;
                     prog.remove(&id).is_some()
@@ -1501,31 +2057,90 @@ async fn handle_ipc_command(
             );
         }
         IpcCommand::RegeneratePin => {
-            // Compute Argon2id + DPAPI off the config write lock
+            // Compute Argon2id + DPAPI off the config write lock, and rotate HMAC secret to disconnect old sessions
             let pin_for_task = generate_random_pin_6();
+            let new_secret = state.tokens.rotate_secret();
             let computed = tokio::task::spawn_blocking(move || {
                 let hash = hash_pin_argon2(&pin_for_task)?;
                 let dpapi = dpapi_protect_base64(&pin_for_task)?;
-                Ok::<(String, String, String), String>((pin_for_task, hash, dpapi))
+                Ok::<(String, String, String, [u8; 32]), String>((
+                    pin_for_task,
+                    hash,
+                    dpapi,
+                    new_secret,
+                ))
             })
             .await;
-            if let Ok(Ok((raw_pin, pin_hash, pin_dpapi))) = computed {
+            if let Ok(Ok((raw_pin, pin_hash, pin_dpapi, secret))) = computed {
                 {
                     let mut cfg = state.config.write().await;
                     cfg.pin_hash = pin_hash;
                     cfg.pin_dpapi = pin_dpapi;
+                    let _ = cfg.set_hmac_secret(&secret);
                 }
                 *state.cached_display_pin.write().await = raw_pin;
+                state.clear_connected_clients();
                 state.save_config().await;
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick("Nouveau code PIN généré !", "New PIN generated!")
+                        "message": i18n::pick6(
+                            "Nouveau code PIN généré et sessions révoquées.",
+                            "New PIN generated and sessions revoked.",
+                            "Nuevo código PIN generado y sesiones revocadas.",
+                            "Novo código PIN gerado e sessões revogadas.",
+                            "Neue PIN erstellt und Sitzungen widerrufen.",
+                            "Nuovo codice PIN generato e sessioni revocate."
+                        )
                     }),
                 );
             }
+        }
+        IpcCommand::RevokeAllSessions => {
+            let new_secret = state.tokens.rotate_secret();
+            {
+                let mut cfg = state.config.write().await;
+                let _ = cfg.set_hmac_secret(&new_secret);
+            }
+            state.clear_connected_clients();
+            state.save_config().await;
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "clients_update",
+                    "connectedClients": state.connected_client_count(),
+                }),
+            );
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "toast",
+                    "message": i18n::pick6(
+                        "Tous les appareils ont été déconnectés.",
+                        "All devices have been disconnected.",
+                        "Todos los dispositivos han sido desconectados.",
+                        "Todos os dispositivos foram desconectados.",
+                        "Alle Geräte wurden getrennt.",
+                        "Tutti i dispositivi sono stati disconnessi."
+                    )
+                }),
+            );
+        }
+        IpcCommand::SetCompactHeader { compact } => {
+            {
+                let mut cfg = state.config.write().await;
+                cfg.compact_header_mode = Some(compact);
+            }
+            state.save_config().await;
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "header_update",
+                    "compactHeaderMode": compact,
+                }),
+            );
         }
         IpcCommand::SaveSettings {
             server_name,
@@ -1543,14 +2158,14 @@ async fn handle_ipc_command(
             // Validate & compute heavy Argon2id / DPAPI operations BEFORE taking any write lock
             let prepared = tokio::task::spawn_blocking(move || {
                 let pin_update = if !pin_trim.is_empty() {
-                    if pin_trim.len() < 4 || pin_trim.len() > 32 {
+                    if pin_trim.len() < 6 || pin_trim.len() > 32 {
                         return Err(i18n::pick6(
-                            "Le code PIN doit contenir entre 4 et 32 caractères.",
-                            "PIN must be between 4 and 32 characters.",
-                            "El código PIN debe tener entre 4 y 32 caracteres.",
-                            "O código PIN deve ter entre 4 e 32 caracteres.",
-                            "Der PIN-Code muss zwischen 4 und 32 Zeichen lang sein.",
-                            "Il codice PIN deve avere tra 4 e 32 caratteri.",
+                            "Le code PIN doit contenir entre 6 et 32 caractères.",
+                            "PIN must be between 6 and 32 characters.",
+                            "El código PIN debe tener entre 6 y 32 caracteres.",
+                            "O código PIN deve ter entre 6 e 32 caracteres.",
+                            "Der PIN-Code muss zwischen 6 und 32 Zeichen lang sein.",
+                            "Il codice PIN deve avere tra 6 e 32 caratteri.",
                         )
                         .to_string());
                     }
@@ -1584,6 +2199,11 @@ async fn handle_ipc_command(
                             startup_err = Some(e);
                         }
                     }
+                    let rotated_secret = if pin_update.is_some() {
+                        Some(state.tokens.rotate_secret())
+                    } else {
+                        None
+                    };
 
                     let (effective_auto_next, lang_updated) = {
                         let mut cfg = state.config.write().await;
@@ -1594,6 +2214,9 @@ async fn handle_ipc_command(
                         if let Some((_, ref hash, ref dpapi)) = pin_update {
                             cfg.pin_hash = hash.clone();
                             cfg.pin_dpapi = dpapi.clone();
+                        }
+                        if let Some(ref sec) = rotated_secret {
+                            let _ = cfg.set_hmac_secret(sec);
                         }
                         if let Some((_, ref dpapi)) = tmdb_update {
                             cfg.tmdb_api_key_dpapi = dpapi.clone();
@@ -1627,6 +2250,7 @@ async fn handle_ipc_command(
                     };
                     if let Some((raw_pin, _, _)) = pin_update {
                         *state.cached_display_pin.write().await = raw_pin;
+                        state.clear_connected_clients();
                     }
                     if let Some((raw_tmdb, _)) = tmdb_update {
                         *state.cached_custom_tmdb_key.write().await = raw_tmdb;
@@ -1669,9 +2293,13 @@ async fn handle_ipc_command(
                         &proxy,
                         serde_json::json!({
                             "type": "toast",
-                            "message": i18n::pick(
+                            "message": i18n::pick6(
                                 "Erreur lors de l'enregistrement des paramètres.",
-                                "Failed to save settings."
+                                "Failed to save settings.",
+                                "Error al guardar los ajustes.",
+                                "Erro ao salvar as configurações.",
+                                "Fehler beim Speichern der Einstellungen.",
+                                "Errore durante il salvataggio delle impostazioni."
                             )
                         }),
                     );
@@ -1712,7 +2340,14 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick("Fiche TMDB mise à jour !", "TMDB entry updated!")
+                        "message": i18n::pick6(
+                            "Fiche TMDB mise à jour !",
+                            "TMDB entry updated!",
+                            "¡Ficha de TMDB actualizada!",
+                            "Ficha do TMDB atualizada!",
+                            "TMDB-Eintrag aktualisiert!",
+                            "Scheda TMDB aggiornata!"
+                        )
                     }),
                 );
             } else {
@@ -1720,9 +2355,13 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Impossible de récupérer cette fiche TMDB.",
-                            "Unable to fetch this TMDB entry."
+                            "Unable to fetch this TMDB entry.",
+                            "No se pudo obtener esta ficha de TMDB.",
+                            "Não foi possível obter esta ficha do TMDB.",
+                            "TMDB-Eintrag konnte nicht geladen werden.",
+                            "Impossibile recuperare questa scheda TMDB."
                         )
                     }),
                 );
@@ -1738,9 +2377,13 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Configure une clé TMDB dans Paramètres.",
-                            "Configure a TMDB API key in Settings."
+                            "Configure a TMDB API key in Settings.",
+                            "Configura una clave API de TMDB en Ajustes.",
+                            "Configure uma chave API do TMDB em Configurações.",
+                            "Konfiguriere einen TMDB-API-Schlüssel in den Einstellungen.",
+                            "Configura una chiave API TMDB nelle Impostazioni."
                         )
                     }),
                 );
@@ -1779,11 +2422,15 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": if i18n::is_fr() {
-                        format!("Mise à jour TMDB de {} épisode(s)...", targets.len())
-                    } else {
-                        format!("Updating TMDB metadata for {} episode(s)...", targets.len())
-                    }
+                    "message": i18n::pick6(
+                        "Mise à jour TMDB de {n} épisode(s)...",
+                        "Updating TMDB metadata for {n} episode(s)...",
+                        "Actualizando metadatos TMDB de {n} episodio(s)...",
+                        "Atualizando metadados TMDB de {n} episódio(s)...",
+                        "TMDB-Daten für {n} Folge(n) werden aktualisiert...",
+                        "Aggiornamento metadati TMDB per {n} episodio/i..."
+                    )
+                    .replace("{n}", &targets.len().to_string())
                 }),
             );
             let mut cache = TmdbBatchCache::default();
@@ -1814,11 +2461,15 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": if i18n::is_fr() {
-                        format!("Série mise à jour ({updated_count} épisode(s)).")
-                    } else {
-                        format!("Series updated ({updated_count} episode(s)).")
-                    }
+                    "message": i18n::pick6(
+                        "Série mise à jour ({n} épisode(s)).",
+                        "Series updated ({n} episode(s)).",
+                        "Serie actualizada ({n} episodio(s)).",
+                        "Série atualizada ({n} episódio(s)).",
+                        "Serie aktualisiert ({n} Folge(n)).",
+                        "Serie aggiornata ({n} episodio/i)."
+                    )
+                    .replace("{n}", &updated_count.to_string())
                 }),
             );
         }
@@ -1833,14 +2484,19 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Recherche TMDB déjà en cours...",
-                            "TMDB scan already in progress..."
+                            "TMDB scan already in progress...",
+                            "Búsqueda de TMDB ya en curso...",
+                            "Busca do TMDB já em andamento...",
+                            "TMDB-Suche läuft bereits...",
+                            "Scansione TMDB già in corso..."
                         )
                     }),
                 );
                 return;
             }
+            let _work_guard = state.tmdb_work_lock.lock().await;
             let api_key = state.effective_tmdb_key().await;
             if api_key.is_empty() {
                 state.tmdb_refresh_running.store(false, Ordering::SeqCst);
@@ -1848,9 +2504,13 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Configure une clé TMDB dans Paramètres.",
-                            "Configure a TMDB API key in Settings."
+                            "Configure a TMDB API key in Settings.",
+                            "Configura una clave API de TMDB en Ajustes.",
+                            "Configure uma chave API do TMDB em Configurações.",
+                            "Konfiguriere einen TMDB-API-Schlüssel in den Einstellungen.",
+                            "Configura una chiave API TMDB nelle Impostazioni."
                         )
                     }),
                 );
@@ -1878,33 +2538,39 @@ async fn handle_ipc_command(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick(
+                        "message": i18n::pick6(
                             "Tous tes médias ont déjà leur fiche TMDB !",
-                            "All your media already have TMDB metadata!"
+                            "All your media already have TMDB metadata!",
+                            "¡Todos tus archivos ya tienen ficha de TMDB!",
+                            "Todas as suas mídias já têm dados do TMDB!",
+                            "Alle Medien haben bereits TMDB-Metadaten!",
+                            "Tutti i tuoi file hanno già i metadati TMDB!"
                         )
                     }),
                 );
                 return;
             }
-            push_event(
-                &proxy,
-                serde_json::json!({
-                    "type": "toast",
-                    "message": if i18n::is_fr() {
-                        format!(
-                            "{} TMDB pour {} média(s)...",
-                            if force_all { "Ré-analyse" } else { "Recherche" },
-                            targets.len()
-                        )
-                    } else {
-                        format!(
-                            "{} TMDB metadata for {} item(s)...",
-                            if force_all { "Re-scanning" } else { "Fetching" },
-                            targets.len()
-                        )
-                    }
-                }),
-            );
+            let start_msg = if force_all {
+                i18n::pick6(
+                    "Ré-analyse TMDB pour {n} média(s)...",
+                    "Re-scanning TMDB metadata for {n} item(s)...",
+                    "Reanalizando metadatos TMDB para {n} archivo(s)...",
+                    "Reanalisando metadados TMDB para {n} item(ns)...",
+                    "TMDB-Metadaten für {n} Element(e) werden neu geprüft...",
+                    "Nuova scansione TMDB per {n} elemento/i...",
+                )
+            } else {
+                i18n::pick6(
+                    "Recherche TMDB pour {n} média(s)...",
+                    "Fetching TMDB metadata for {n} item(s)...",
+                    "Buscando metadatos TMDB para {n} archivo(s)...",
+                    "Buscando metadados TMDB para {n} item(ns)...",
+                    "TMDB-Metadaten für {n} Element(e) werden geladen...",
+                    "Ricerca metadati TMDB per {n} elemento/i...",
+                )
+            }
+            .replace("{n}", &targets.len().to_string());
+            push_event(&proxy, serde_json::json!({ "type": "toast", "message": start_msg }));
             let mut cache = TmdbBatchCache::default();
             let mut updated_count = 0usize;
             for (id, file_name, folder_name, gp) in targets {
@@ -1934,11 +2600,15 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({
                     "type": "toast",
-                    "message": if i18n::is_fr() {
-                        format!("{updated_count} fiche(s) TMDB mise(s) à jour.")
-                    } else {
-                        format!("{updated_count} TMDB entry(ies) updated.")
-                    }
+                    "message": i18n::pick6(
+                        "{n} fiche(s) TMDB mise(s) à jour.",
+                        "{n} TMDB entry(ies) updated.",
+                        "{n} ficha(s) TMDB actualizada(s).",
+                        "{n} ficha(s) TMDB atualizada(s).",
+                        "{n} TMDB-Eintrag/Einträge aktualisiert.",
+                        "{n} scheda/e TMDB aggiornata/e."
+                    )
+                    .replace("{n}", &updated_count.to_string())
                 }),
             );
         }
@@ -1954,6 +2624,27 @@ async fn handle_ipc_command(
                 .is_err()
             {
                 return;
+            }
+            // Persist current window placement & flush pending state BEFORE spawning the new binary (`CRASH-B2`)
+            if let Some(p) = live_placement.lock().ok().and_then(|g| *g) {
+                {
+                    let mut cfg = state.config.write().await;
+                    cfg.window_x = Some(p.x);
+                    cfg.window_y = Some(p.y);
+                    cfg.window_width = Some(p.width);
+                    cfg.window_height = Some(p.height);
+                    cfg.window_maximized = p.maximized;
+                }
+                state.save_config().await;
+            }
+            if state.progress_dirty.swap(false, Ordering::AcqRel) {
+                state.save_progress(true).await;
+            }
+            // Ensure no concurrent config/catalog/progress writes are in flight before spawning updated exe
+            {
+                let _c1 = state.config_write_lock.lock().await;
+                let _c2 = state.catalog_write_lock.lock().await;
+                let _c3 = state.progress_write_lock.lock().await;
             }
             let info_opt = latest_update.read().await.clone();
             let info = match info_opt {
@@ -2064,7 +2755,17 @@ async fn handle_ipc_command(
                             .filter(|s| !s.is_empty())
                             .unwrap_or_else(|| i.title.clone())
                     })
-                    .unwrap_or_else(|| i18n::pick("cette vidéo", "this video").to_string());
+                    .unwrap_or_else(|| {
+                        i18n::pick6(
+                            "cette vidéo",
+                            "this video",
+                            "este vídeo",
+                            "este vídeo",
+                            "dieses Video",
+                            "questo video",
+                        )
+                        .to_string()
+                    });
                 push_event(
                     &proxy,
                     serde_json::json!({
@@ -2095,15 +2796,35 @@ async fn handle_ipc_command(
 }
 
 fn main() {
+    win_instance::harden_dll_search_order();
+    win_instance::wait_for_previous_pid_if_requested();
+
+    let is_update_restart = std::env::args().any(|a| a == "--cleanup-old");
+    let Some(mut single_instance_guard) = win_instance::SingleInstanceGuard::acquire(is_update_restart) else {
+        return;
+    };
+
     cleanup_old_binary_if_present();
 
     let state = Arc::new(AppState::load_or_init(data_dir()));
-    let (init_ui_lang, init_min_to_tray, init_launch_startup) = {
+    let (init_ui_lang, init_min_to_tray, init_launch_startup, saved_placement, want_maximized_default) = {
         let cfg = state.config.blocking_read();
+        let placement = match (cfg.window_x, cfg.window_y, cfg.window_width, cfg.window_height) {
+            (Some(x), Some(y), Some(w), Some(h)) => Some(SavedPlacement {
+                x,
+                y,
+                width: w,
+                height: h,
+                maximized: cfg.window_maximized,
+            }),
+            _ => None,
+        };
         (
             cfg.ui_language.clone(),
             cfg.minimize_to_tray,
             cfg.launch_at_startup,
+            placement,
+            cfg.window_maximized,
         )
     };
     i18n::set_override_code(&init_ui_lang);
@@ -2229,11 +2950,57 @@ fn main() {
         });
     }
 
+    // Lightweight connected-clients count updater (RAM-only, pushes only when count changes)
+    {
+        let st_cli = state.clone();
+        let px_cli = proxy.clone();
+        rt.spawn(async move {
+            let mut last_count = usize::MAX;
+            loop {
+                tokio::select! {
+                    _ = st_cli.clients_ui_notify.notified() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                }
+                let count = st_cli.connected_client_count();
+                if count != last_count {
+                    last_count = count;
+                    push_event(
+                        &px_cli,
+                        serde_json::json!({
+                            "type": "clients_update",
+                            "connectedClients": count,
+                        }),
+                    );
+                }
+            }
+        });
+    }
+
+    // Auto-collapse top banner on first successful client pairing (when user hasn't pinned a mode)
+    {
+        let st_auto = state.clone();
+        let px_auto = proxy.clone();
+        rt.spawn(async move {
+            st_auto.first_client_notify.notified().await;
+            let is_auto_mode = st_auto.config.read().await.compact_header_mode.is_none();
+            if is_auto_mode {
+                push_event(
+                    &px_auto,
+                    serde_json::json!({
+                        "type": "clients_update",
+                        "connectedClients": st_auto.connected_client_count(),
+                        "autoCollapse": true,
+                    }),
+                );
+            }
+        });
+    }
+
     let window = WindowBuilder::new()
         .with_title("Zakiev Bridge")
         .with_inner_size(LogicalSize::new(1040.0, 740.0))
         .with_min_inner_size(LogicalSize::new(760.0, 540.0))
-        .with_visible(!start_minimized)
+        .with_visible(false)
         .build(&event_loop)
         .expect("Failed to create Zakiev Bridge window");
 
@@ -2243,6 +3010,28 @@ fn main() {
     let main_hwnd: isize = window.hwnd();
     #[cfg(not(target_os = "windows"))]
     let main_hwnd: isize = 0;
+
+    let mut initial_placement_applied = false;
+    if !start_minimized {
+        win_instance::apply_window_placement(
+            main_hwnd,
+            saved_placement,
+            want_maximized_default,
+            true,
+        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            if want_maximized_default {
+                window.set_maximized(true);
+            }
+            window.set_visible(true);
+        }
+        initial_placement_applied = true;
+    }
+
+    let live_placement: Arc<std::sync::Mutex<Option<SavedPlacement>>> =
+        Arc::new(std::sync::Mutex::new(saved_placement));
+    let live_placement_ipc = live_placement.clone();
 
     let video_hwnd = win_video_host::create_video_host_hwnd(main_hwnd);
 
@@ -2320,6 +3109,7 @@ fn main() {
             }
         })
         .with_navigation_handler(|url| is_allowed_webview_url(&url))
+        .with_new_window_req_handler(|_| false)
         .with_devtools(cfg!(debug_assertions))
         .with_ipc_handler(move |msg| {
             let origin_uri = msg.uri().to_string();
@@ -2333,8 +3123,9 @@ fn main() {
                 let upd = upd_ipc.clone();
                 let eng = eng_ipc.clone();
                 let tray_f = tray_flag_ipc.clone();
+                let lp = live_placement_ipc.clone();
                 rt_ipc.spawn(async move {
-                    handle_ipc_command(cmd, st, px, upd, eng, tray_f).await;
+                    handle_ipc_command(cmd, st, px, upd, eng, tray_f, lp).await;
                 });
             }
         })
@@ -2358,7 +3149,7 @@ fn main() {
                         let st = st_dnd.clone();
                         let px = px_dnd.clone();
                         rt_dnd.spawn(async move {
-                            import_paths(st, px, paths, false).await;
+                            import_paths(st, px, paths, false, false).await;
                         });
                     }
                 }
@@ -2394,6 +3185,7 @@ fn main() {
             }
         })
         .with_navigation_handler(|url| is_allowed_player_webview_url(&url))
+        .with_new_window_req_handler(|_| false)
         .with_devtools(cfg!(debug_assertions))
         .with_ipc_handler(move |msg| {
             let origin_uri = msg.uri().to_string();
@@ -2428,6 +3220,15 @@ fn main() {
                     return;
                 }
                 if window_id == main_window_id {
+                    let captured = win_instance::capture_window_placement(main_hwnd)
+                        .or_else(|| live_placement.lock().ok().and_then(|g| *g));
+                    if let Some(p) = captured {
+                        if let Ok(mut lp) = live_placement.lock() {
+                            *lp = Some(p);
+                        }
+                    }
+                    save_placement_to_config_sync(captured, &st_exit, &rt_exit);
+
                     if tray_flag_close.load(Ordering::Acquire) {
                         window.set_visible(false);
                         tray_icon.notify_minimized_once();
@@ -2435,20 +3236,32 @@ fn main() {
                     }
                     tray_icon.destroy();
                     if let Some(p) = mpv_player.take() {
-                        p.stop();
-                        drop(p);
+                        persist_active_playback_sync(&p, &current_playing_id, &st_exit, &rt_exit);
+                        drop_mpv_player_safely(p);
                     }
                     win_video_host::destroy_hwnd(video_hwnd);
                     if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
                         rt_exit.block_on(st_exit.save_progress(true));
                     }
+                    single_instance_guard.release();
                     *control_flow = ControlFlow::Exit;
                 }
             }
             Event::UserEvent(UiEvent::TrayRestore) => {
-                window.set_visible(true);
-                if window.is_minimized() {
-                    window.set_minimized(false);
+                if !initial_placement_applied {
+                    let restore_p = live_placement.lock().ok().and_then(|g| *g);
+                    win_instance::apply_window_placement(
+                        main_hwnd,
+                        restore_p,
+                        want_maximized_default,
+                        true,
+                    );
+                    initial_placement_applied = true;
+                } else {
+                    window.set_visible(true);
+                    if window.is_minimized() {
+                        window.set_minimized(false);
+                    }
                 }
                 window.set_focus();
                 win_tray::bring_to_front(main_hwnd);
@@ -2460,23 +3273,55 @@ fn main() {
                         true,
                         false,
                     );
+                    overlay_window.set_focus();
+                    let _ = overlay_webview.focus();
                 }
             }
             Event::UserEvent(UiEvent::TrayQuit) => {
+                let captured = if !player_active && window.is_visible() && !window.is_minimized() {
+                    win_instance::capture_window_placement(main_hwnd)
+                        .or_else(|| live_placement.lock().ok().and_then(|g| *g))
+                } else {
+                    live_placement.lock().ok().and_then(|g| *g)
+                };
+                save_placement_to_config_sync(captured, &st_exit, &rt_exit);
                 tray_icon.destroy();
                 if let Some(p) = mpv_player.take() {
-                    p.stop();
-                    drop(p);
+                    persist_active_playback_sync(&p, &current_playing_id, &st_exit, &rt_exit);
+                    drop_mpv_player_safely(p);
                 }
                 win_video_host::destroy_hwnd(video_hwnd);
                 if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
                     rt_exit.block_on(st_exit.save_progress(true));
                 }
+                single_instance_guard.release();
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
                 window_id,
-                event: WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(true),
+                event: WindowEvent::Moved(_) | WindowEvent::Resized(_),
+                ..
+            } if window_id == main_window_id => {
+                if !player_active && window.is_visible() && !window.is_minimized() {
+                    if let Some(p) = win_instance::capture_window_placement(main_hwnd) {
+                        if let Ok(mut lp) = live_placement.lock() {
+                            *lp = Some(p);
+                        }
+                    }
+                }
+                if player_active {
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        true,
+                        window.is_minimized(),
+                    );
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(true),
                 ..
             } if window_id == main_window_id => {
                 if player_active {
@@ -2487,6 +3332,8 @@ fn main() {
                         true,
                         window.is_minimized(),
                     );
+                    overlay_window.set_focus();
+                    let _ = overlay_webview.focus();
                 }
             }
             Event::UserEvent(UiEvent::SyncPlayerGeometry) => {
@@ -2515,9 +3362,13 @@ fn main() {
                         &px_player,
                         serde_json::json!({
                             "type": "toast",
-                            "message": i18n::pick(
+                            "message": i18n::pick6(
                                 "Moteur vidéo libmpv introuvable. Réessaie l'installation.",
-                                "libmpv video engine not found. Please retry installation."
+                                "libmpv video engine not found. Please retry installation.",
+                                "Motor de vídeo libmpv no encontrado. Intenta instalarlo de nuevo.",
+                                "Motor de vídeo libmpv não encontrado. Tente instalar novamente.",
+                                "libmpv-Video-Engine nicht gefunden. Bitte erneut installieren.",
+                                "Motore video libmpv non trovato. Riprova l'installazione."
                             )
                         }),
                     );
@@ -2604,6 +3455,7 @@ fn main() {
                         }
                         Err(err) => {
                             player_active = false;
+                            window.set_decorations(true);
                             win_video_host::sync_video_and_overlay(
                                 main_hwnd,
                                 video_hwnd,
@@ -2663,32 +3515,13 @@ fn main() {
                 if !player_active {
                     return;
                 }
-                if let Some(ref player) = mpv_player {
-                    let snap = player.current_snapshot();
-                    let active_id = current_playing_id.lock().ok().and_then(|mut g| g.take());
-                    if let Some(item_id) = active_id {
-                        if snap.duration_secs > 1.0 {
-                            let rec = ProgressRecord {
-                                position_ms: (snap.position_secs.max(0.0) * 1000.0) as u64,
-                                duration_ms: (snap.duration_secs.max(0.0) * 1000.0) as u64,
-                                updated_at: unix_now_secs(),
-                            };
-                            let st_w = st_player.clone();
-                            rt_player.spawn(async move {
-                                {
-                                    let mut map = st_w.progress.write().await;
-                                    map.insert(item_id.clone(), rec.clone());
-                                }
-                                if let Ok(mut pending) = st_w.progress_pending_ui.lock() {
-                                    pending.insert(item_id, rec);
-                                }
-                                st_w.progress_ui_notify.notify_one();
-                                st_w.progress_dirty.store(true, Ordering::Release);
-                                st_w.progress_flush_notify.notify_one();
-                            });
-                        }
+                // Persist final position and release libmpv immediately (0 VRAM / 0 CPU in library & tray, P2-M10)
+                if let Some(player) = mpv_player.take() {
+                    persist_active_playback_sync(&player, &current_playing_id, &st_player, &rt_player);
+                    if st_player.progress_dirty.load(Ordering::Acquire) {
+                        st_player.progress_flush_notify.notify_one();
                     }
-                    player.stop();
+                    drop_mpv_player_safely(player);
                 }
 
                 player_active = false;
@@ -2709,6 +3542,13 @@ fn main() {
                 let _ = webview.set_visible(true);
                 window.set_focus();
                 let _ = webview.focus();
+            }
+            Event::UserEvent(UiEvent::ExternalSubtitlePicked(path)) => {
+                if let Some(ref p) = mpv_player {
+                    if validate_safe_local_path(&path).is_ok() {
+                        let _ = p.add_external_subtitle(&path.to_string_lossy());
+                    }
+                }
             }
             Event::UserEvent(UiEvent::PlayerCmd(cmd)) => match cmd {
                 PlayerIpcCommand::Ready => {
@@ -2775,23 +3615,39 @@ fn main() {
                     }
                 }
                 PlayerIpcCommand::PickExternalSubtitle => {
-                    if let Some(ref p) = mpv_player {
-                        let picked = rfd::FileDialog::new()
-                            .set_title(i18n::pick(
-                                "Charger un fichier de sous-titres — Zakiev Bridge",
-                                "Load subtitle file — Zakiev Bridge",
-                            ))
-                            .add_filter(
-                                i18n::pick("Sous-titres", "Subtitles"),
-                                &["srt", "ass", "ssa", "vtt", "sub"],
-                            )
-                            .pick_file();
+                    // Run native file dialog off the UI thread (`BUG-B7`)
+                    let px_sub = px_player.clone();
+                    rt_player.spawn(async move {
+                        let picked = tokio::task::spawn_blocking(|| {
+                            rfd::FileDialog::new()
+                                .set_title(i18n::pick6(
+                                    "Charger un fichier de sous-titres — Zakiev Bridge",
+                                    "Load subtitle file — Zakiev Bridge",
+                                    "Cargar archivo de subtítulos — Zakiev Bridge",
+                                    "Carregar arquivo de legendas — Zakiev Bridge",
+                                    "Untertiteldatei laden — Zakiev Bridge",
+                                    "Carica file sottotitoli — Zakiev Bridge",
+                                ))
+                                .add_filter(
+                                    i18n::pick6(
+                                        "Sous-titres",
+                                        "Subtitles",
+                                        "Subtítulos",
+                                        "Legendas",
+                                        "Untertitel",
+                                        "Sottotitoli",
+                                    ),
+                                    &["srt", "ass", "ssa", "vtt", "sub"],
+                                )
+                                .pick_file()
+                        })
+                        .await
+                        .ok()
+                        .flatten();
                         if let Some(path) = picked {
-                            if validate_safe_local_path(&path).is_ok() {
-                                let _ = p.add_external_subtitle(&path.to_string_lossy());
-                            }
+                            let _ = px_sub.send_event(UiEvent::ExternalSubtitlePicked(path));
                         }
-                    }
+                    });
                 }
                 PlayerIpcCommand::AdjustSubDelay { delta_secs } => {
                     if let Some(ref p) = mpv_player {
@@ -2814,6 +3670,11 @@ fn main() {
                 PlayerIpcCommand::SkipIntro => {
                     if let Some(ref p) = mpv_player {
                         let _ = p.skip_intro();
+                    }
+                }
+                PlayerIpcCommand::JumpChapter { secs } => {
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.seek_to_chapter(secs);
                     }
                 }
                 PlayerIpcCommand::SetAutoPlayNext { enabled } => {
@@ -2904,18 +3765,26 @@ fn main() {
                 }
             },
             Event::UserEvent(UiEvent::ExitAfterUpdate) => {
-                // Immediately release LAN HTTP/UDP sockets so the freshly spawned Bridge binds right away
+                // Immediately release LAN HTTP/UDP sockets and single-instance mutex so the new Bridge starts right away
                 http_task.abort();
                 udp_task.abort();
+                let captured = if !player_active && window.is_visible() && !window.is_minimized() {
+                    win_instance::capture_window_placement(main_hwnd)
+                        .or_else(|| live_placement.lock().ok().and_then(|g| *g))
+                } else {
+                    live_placement.lock().ok().and_then(|g| *g)
+                };
+                save_placement_to_config_sync(captured, &st_exit, &rt_exit);
                 tray_icon.destroy();
                 if let Some(p) = mpv_player.take() {
-                    p.stop();
-                    drop(p);
+                    persist_active_playback_sync(&p, &current_playing_id, &st_exit, &rt_exit);
+                    drop_mpv_player_safely(p);
                 }
                 win_video_host::destroy_hwnd(video_hwnd);
                 if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
                     rt_exit.block_on(st_exit.save_progress(true));
                 }
+                single_instance_guard.release();
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}
@@ -3081,6 +3950,47 @@ mod e2e_tests {
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
         assert!(!state.progress.read().await.contains_key(&item_id));
+
+        // 10. Public peer IP via ConnectInfo MUST be rejected (403, CP6)
+        let mut pub_req = Request::builder()
+            .uri("/api/ping")
+            .header("host", "127.0.0.1:8765")
+            .body(Body::empty())
+            .unwrap();
+        pub_req
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                [8, 8, 8, 8],
+                54321,
+            ))));
+        let resp = router.clone().oneshot(pub_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // 11. /api/ping exposes persistent serverId & sessions survive reload until rotated
+        let ping_req = Request::builder()
+            .uri("/api/ping")
+            .header("host", "127.0.0.1:8765")
+            .body(Body::empty())
+            .unwrap();
+        let ping_resp = router.clone().oneshot(ping_req).await.unwrap();
+        assert_eq!(ping_resp.status(), StatusCode::OK);
+        let ping_body = axum::body::to_bytes(ping_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let ping_json: serde_json::Value = serde_json::from_slice(&ping_body).unwrap();
+        assert_eq!(
+            ping_json.get("serverId").and_then(|v| v.as_str()),
+            Some(state.server_id.as_str())
+        );
+
+        let reloaded = AppState::load_or_init(tmp_dir.clone());
+        assert_eq!(reloaded.server_id, state.server_id);
+        assert!(
+            reloaded.tokens.verify_session_token(&session_token),
+            "Persistent session token must survive Bridge restart"
+        );
+        reloaded.tokens.rotate_secret();
+        assert!(!reloaded.tokens.verify_session_token(&session_token));
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

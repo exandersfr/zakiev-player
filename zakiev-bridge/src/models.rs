@@ -1,4 +1,8 @@
-use crate::security::{dpapi_protect_base64, dpapi_unprotect_base64, generate_random_pin_6, hash_pin_argon2, sha256_hex_bytes};
+use crate::security::{
+    dpapi_protect_base64, dpapi_unprotect_base64, generate_random_pin_6,
+    generate_random_secret_32, generate_random_server_id, hash_pin_argon2, sha256_hex_bytes,
+};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -28,6 +32,9 @@ pub fn default_compiled_tmdb_key() -> &'static str {
 pub struct ServerConfig {
     #[serde(default = "default_server_name")]
     pub server_name: String,
+    /// Persistent random server identity (128-bit hex) used by Android to detect IP/server changes
+    #[serde(default)]
+    pub server_id: String,
     #[serde(default = "default_port")]
     pub port: u16,
     /// Argon2id hash of the active PIN (used for authentication)
@@ -36,11 +43,17 @@ pub struct ServerConfig {
     /// DPAPI-encrypted copy of the PIN so the local desktop window can display it to the PC owner
     #[serde(default)]
     pub pin_dpapi: String,
+    /// DPAPI-encrypted 32-byte HMAC secret so paired LAN sessions survive Bridge restarts
+    #[serde(default)]
+    pub hmac_secret_dpapi: String,
     /// DPAPI-encrypted user-supplied custom TMDB API key (empty -> uses compile-time default key)
     #[serde(default)]
     pub tmdb_api_key_dpapi: String,
     #[serde(default)]
     pub watched_folders: Vec<String>,
+    /// File paths explicitly removed by the user so Rescan does not re-add them
+    #[serde(default)]
+    pub excluded_paths: Vec<String>,
     /// Preferred audio track language for the built-in PC player ("auto" | "fr_vff" | "fr_vfq" | "en" | "es" | "pt" | "de" | "it" | "ja" | "default")
     #[serde(default = "default_preferred_audio_lang")]
     pub preferred_audio_lang: String,
@@ -56,6 +69,20 @@ pub struct ServerConfig {
     /// Register Zakiev Bridge to launch minimized at Windows sign-in (HKCU Run)
     #[serde(default)]
     pub launch_at_startup: bool,
+    /// Header compact mode: None = auto-collapse on first connected device, Some(true/false) = user pinned
+    #[serde(default)]
+    pub compact_header_mode: Option<bool>,
+    /// Saved desktop window normal bounds and maximized state (default maximized = true)
+    #[serde(default)]
+    pub window_x: Option<i32>,
+    #[serde(default)]
+    pub window_y: Option<i32>,
+    #[serde(default)]
+    pub window_width: Option<u32>,
+    #[serde(default)]
+    pub window_height: Option<u32>,
+    #[serde(default = "default_true")]
+    pub window_maximized: bool,
 }
 
 fn default_server_name() -> String {
@@ -98,18 +125,29 @@ impl Default for ServerConfig {
         let pin = generate_random_pin_6();
         let pin_hash = hash_pin_argon2(&pin).unwrap_or_default();
         let pin_dpapi = dpapi_protect_base64(&pin).unwrap_or_default();
+        let secret = generate_random_secret_32();
+        let hmac_secret_dpapi = dpapi_protect_base64(&B64.encode(secret)).unwrap_or_default();
         Self {
             server_name: default_server_name(),
+            server_id: generate_random_server_id(),
             port: DEFAULT_PORT,
             pin_hash,
             pin_dpapi,
+            hmac_secret_dpapi,
             tmdb_api_key_dpapi: String::new(),
             watched_folders: Vec::new(),
+            excluded_paths: Vec::new(),
             preferred_audio_lang: default_preferred_audio_lang(),
             ui_language: default_ui_language(),
             auto_play_next_episode: true,
             minimize_to_tray: true,
             launch_at_startup: false,
+            compact_header_mode: None,
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
+            window_maximized: true,
         }
     }
 }
@@ -127,17 +165,54 @@ impl ServerConfig {
         false
     }
 
+    pub fn ensure_identity_and_secret(&mut self) -> (bool, [u8; 32]) {
+        let mut changed = false;
+        if self.server_id.trim().is_empty() {
+            self.server_id = generate_random_server_id();
+            changed = true;
+        }
+        if let Some(decoded_b64) = dpapi_unprotect_base64(&self.hmac_secret_dpapi) {
+            if !decoded_b64.is_empty() {
+                if let Ok(raw) = B64.decode(decoded_b64.trim()) {
+                    if raw.len() == 32 {
+                        let mut key = [0u8; 32];
+                        key.copy_from_slice(&raw);
+                        return (changed, key);
+                    }
+                }
+            }
+        }
+        let fresh = generate_random_secret_32();
+        if let Ok(enc) = dpapi_protect_base64(&B64.encode(fresh)) {
+            self.hmac_secret_dpapi = enc;
+            changed = true;
+        }
+        (changed, fresh)
+    }
+
+    pub fn set_hmac_secret(&mut self, secret: &[u8; 32]) -> Result<(), String> {
+        let mut b64 = B64.encode(secret);
+        let enc = dpapi_protect_base64(&b64);
+        unsafe {
+            for b in b64.as_bytes_mut() {
+                std::ptr::write_volatile(b, 0);
+            }
+        }
+        self.hmac_secret_dpapi = enc?;
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub fn set_pin(&mut self, raw_pin: &str) -> Result<(), String> {
         let clean = raw_pin.trim();
-        if clean.len() < 4 || clean.len() > 32 {
+        if clean.len() < 6 || clean.len() > 32 {
             return Err(crate::i18n::pick6(
-                "Le code PIN doit contenir entre 4 et 32 caractères.",
-                "PIN must be between 4 and 32 characters.",
-                "El código PIN debe tener entre 4 y 32 caracteres.",
-                "O código PIN deve ter entre 4 e 32 caracteres.",
-                "Der PIN-Code muss zwischen 4 und 32 Zeichen lang sein.",
-                "Il codice PIN deve avere tra 4 e 32 caratteri.",
+                "Le code PIN doit contenir entre 6 et 32 caractères.",
+                "PIN must be between 6 and 32 characters.",
+                "El código PIN debe tener entre 6 y 32 caracteres.",
+                "O código PIN deve ter entre 6 e 32 caracteres.",
+                "Der PIN-Code muss zwischen 6 und 32 Zeichen lang sein.",
+                "Il codice PIN deve avere tra 6 e 32 caratteri.",
             )
             .to_string());
         }
@@ -193,8 +268,8 @@ pub struct PublicSubtitleEntry {
     pub extension: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct TmdbMetadata {
     pub tmdb_id: i64,
     pub media_type: String,
@@ -217,8 +292,8 @@ pub struct TmdbMetadata {
 }
 
 /// Internal catalog entry persisted locally in `%LOCALAPPDATA%\ZakievBridge\catalog.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct MediaItem {
     pub id: String,
     pub file_path: String,
@@ -370,42 +445,54 @@ struct IndexedSubFile {
     extension: String,
 }
 
+struct IndexedSubDir {
+    subs: Vec<IndexedSubFile>,
+    video_stems: Vec<String>,
+}
+
 /// Per-batch directory subtitle index to avoid O(N²) directory scans when a folder contains many episodes.
 #[derive(Default)]
 pub struct SubtitleDirIndex {
-    dirs: HashMap<PathBuf, Vec<IndexedSubFile>>,
+    dirs: HashMap<PathBuf, IndexedSubDir>,
 }
 
 impl SubtitleDirIndex {
-    fn scan_parent_dir(parent: &Path) -> Vec<IndexedSubFile> {
+    fn scan_parent_dir(parent: &Path) -> IndexedSubDir {
         let mut dirs = vec![parent.to_path_buf()];
         for sub_name in SUBTITLE_SUBDIRS {
             let candidate = parent.join(sub_name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
-                if !crate::security::is_reparse_point_from_meta(&meta) && meta.is_dir() {
+                if !crate::security::is_dangerous_reparse_point(&candidate, &meta) && meta.is_dir() {
                     dirs.push(candidate);
                 }
             }
         }
 
         let mut indexed = Vec::new();
-        for dir in dirs {
+        let mut video_stems = Vec::new();
+        for (dir_idx, dir) in dirs.into_iter().enumerate() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
-            for entry in entries.flatten().take(512) {
+            // Scan up to 8192 entries and filter subtitle extension BEFORE applying the 512 subtitle cap
+            for entry in entries.flatten().take(8192) {
                 let p = entry.path();
-                // Check subtitle extension in memory BEFORE calling symlink_metadata!
                 let Some(ext) = p.extension().map(|e| e.to_string_lossy().to_lowercase()) else {
                     continue;
                 };
-                if !is_subtitle_extension(&ext) {
+                if dir_idx == 0 && is_video_extension(&ext) {
+                    if let Some(stem_lower) = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) {
+                        video_stems.push(stem_lower);
+                    }
+                    continue;
+                }
+                if !is_subtitle_extension(&ext) || indexed.len() >= 512 {
                     continue;
                 }
                 let Ok(meta) = std::fs::symlink_metadata(&p) else {
                     continue;
                 };
-                if crate::security::is_reparse_point_from_meta(&meta)
+                if crate::security::is_dangerous_reparse_point(&p, &meta)
                     || !meta.is_file()
                     || meta.len() > 5 * 1024 * 1024
                 {
@@ -427,7 +514,10 @@ impl SubtitleDirIndex {
                 });
             }
         }
-        indexed
+        IndexedSubDir {
+            subs: indexed,
+            video_stems,
+        }
     }
 
     pub fn find_for_video(&mut self, video_path: &Path) -> Vec<SubtitleEntry> {
@@ -441,16 +531,24 @@ impl SubtitleDirIndex {
             return Vec::new();
         };
 
-        let candidates = self
+        let dir_entry = self
             .dirs
             .entry(parent.to_path_buf())
             .or_insert_with(|| Self::scan_parent_dir(parent));
 
         let mut found: Vec<(i32, &IndexedSubFile)> = Vec::new();
-        for sub in candidates.iter() {
+        for sub in dir_entry.subs.iter() {
             let score = score_subtitle_stem(&sub.stem_lower, &video_stem);
             if score > 0 {
-                found.push((score, sub));
+                // Reject subtitles that belong to a more specific sibling video stem
+                // (e.g. "Matrix - Reloaded.fr.srt" must not attach to "Matrix.mkv")
+                let belongs_to_longer_video = dir_entry.video_stems.iter().any(|other| {
+                    other.len() > video_stem.len()
+                        && score_subtitle_stem(&sub.stem_lower, other) > 0
+                });
+                if !belongs_to_longer_video {
+                    found.push((score, sub));
+                }
             }
         }
 
@@ -478,7 +576,15 @@ fn score_subtitle_stem(stem: &str, video_stem: &str) -> i32 {
             || rest.starts_with('-')
             || rest.starts_with(' ')
         {
-            if rest.contains("fr") || rest.contains("vf") || rest.contains("fre") {
+            let has_fr_token = rest
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|tok| {
+                    matches!(
+                        tok,
+                        "fr" | "fre" | "fra" | "vf" | "vff" | "vfq" | "vfi" | "french" | "francais" | "français"
+                    )
+                });
+            if has_fr_token {
                 90
             } else {
                 75

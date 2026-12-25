@@ -7,6 +7,8 @@ data class ServerConnectionConfig(
     val baseUrl: String = "",
     val hasPin: Boolean = false,
     val serverName: String = "",
+    val serverId: String = "",
+    val persistentSession: Boolean = false,
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank()
@@ -18,6 +20,9 @@ data class DiscoveredServer(
     val serverName: String,
     val version: String,
     val requiresPin: Boolean,
+    val serverId: String = "",
+    val apiVersion: Int = 1,
+    val minClientApiVersion: Int = 1,
 ) {
     val baseUrl: String
         get() = "http://$host:$port"
@@ -30,6 +35,9 @@ data class ServerPingInfo(
     val totalItems: Int,
     val onlineItems: Int,
     val offlineItems: Int,
+    val serverId: String = "",
+    val apiVersion: Int = 1,
+    val minClientApiVersion: Int = 1,
 )
 
 data class RemoteSubtitleItem(
@@ -52,6 +60,7 @@ data class RemoteMediaItem(
     val tmdb: MediaMetadata?,
     val progressPositionMs: Long = 0L,
     val progressDurationMs: Long = 0L,
+    val progressUpdatedAtSec: Long = 0L,
     val addedAtSec: Long = 0L,
 ) {
     val mediaKey: String
@@ -96,6 +105,10 @@ data class RemoteMediaItem(
         isAvailable = isAvailable,
         driveLabel = driveLabel,
         remoteSubtitleUrls = subtitleUrls(baseUrl),
+        remoteSubtitles = subtitles,
         remoteItemId = id,
+        remoteProgressPositionMs = progressPositionMs,
+        remoteProgressDurationMs = progressDurationMs,
+        remoteProgressUpdatedAtSec = progressUpdatedAtSec,
     )
 }

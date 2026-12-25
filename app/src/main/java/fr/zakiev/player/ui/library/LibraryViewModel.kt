@@ -29,7 +29,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -105,11 +107,33 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val app = application as ZakievApp
     private val isTvDevice = TvDeviceDetector.isTv(app)
 
-    private val _localState = MutableStateFlow(
-        LibraryUiState(
+    private fun buildInitialUiState(): LibraryUiState {
+        val durFilter = app.durationFilterStore.config.value
+        val serverCfg = app.remoteServerClient.config.value
+        val playerPrefs = app.playerPreferencesStore.preferences.value
+        val history = app.historyStore.records.value
+        val resumable = history.values
+            .filter {
+                !it.mediaKey.startsWith("remote:") &&
+                    ResumePolicy.shouldResume(it.positionMs, it.durationMs)
+            }
+            .sortedByDescending { it.lastPlayedAt }
+            .take(12)
+        return LibraryUiState(
             source = if (isTvDevice) LibrarySource.SERVER else LibrarySource.LOCAL,
+            historyMap = history,
+            continueWatching = resumable,
+            durationFilter = durFilter,
+            manualZoomEnabled = playerPrefs.manualZoomEnabled,
+            preferredAudioLanguage = playerPrefs.preferredAudioLanguage,
+            appLanguage = playerPrefs.appLanguage,
+            autoPlayNextEpisode = playerPrefs.autoPlayNextEpisode,
+            librarySortOrder = playerPrefs.librarySortOrder,
+            serverConfig = serverCfg,
         )
-    )
+    }
+
+    private val _localState = MutableStateFlow(buildInitialUiState())
     private var scanJob: Job? = null
     private var remoteRefreshJob: Job? = null
     private var lastLocalScanElapsedMs: Long = 0L
@@ -172,9 +196,24 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             LocalFilter.SERIES -> groupedLocalBase.filterIsInstance<LocalCatalogEntry.Series>()
         }
         val activeLocalSeries = local.selectedLocalSeriesKey?.let { key ->
-            allGroupedLocal
-                .filterIsInstance<LocalCatalogEntry.Series>()
-                .firstOrNull { it.seriesKey == key }
+            val allSeries = allGroupedLocal.filterIsInstance<LocalCatalogEntry.Series>()
+            allSeries.firstOrNull { it.seriesKey == key } ?: run {
+                // Keep series screen open when TMDB resolves mid-navigation and upgrades key from "title:..." -> "tmdb:..."
+                if (key.startsWith("title:")) {
+                    val targetNorm = key.removePrefix("title:")
+                    allSeries.firstOrNull { s ->
+                        val normTitle = MediaTitleParser.expandCommonAbbreviations(MediaTitleParser.normalizeForMatch(s.title))
+                        normTitle == targetNorm || s.seasons.any { season ->
+                            season.episodes.any { ep ->
+                                val parsed = MediaTitleParser.parse(ep.video.displayName, ep.video.folderName, MediaTitleParser.extractParentFolderName(ep.video.folderPath))
+                                MediaTitleParser.expandCommonAbbreviations(MediaTitleParser.normalizeForMatch(parsed.cleanTitle)) == targetNorm
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
         }
 
         val remoteFolders = local.remoteItems
@@ -240,9 +279,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         )
     }.flowOn(Dispatchers.Default)
 
-    // Stage 2: Lightweight history + player preferences merge (does NOT re-run CatalogGrouper!)
-    val uiState: StateFlow<LibraryUiState> = combine(
+    // Stage 1b: Sort catalog only when catalog OR librarySortOrder changes (NOT on every 15s history tick!)
+    private val sortedCatalogFlow = combine(
         catalogStateFlow,
+        app.playerPreferencesStore.preferences.map { it.librarySortOrder }.distinctUntilChanged(),
+    ) { catalogState, sortOrder ->
+        catalogState.copy(
+            librarySortOrder = sortOrder,
+            groupedLocalEntries = CatalogGrouper.sortLocal(catalogState.groupedLocalEntries, sortOrder),
+            groupedRemoteEntries = CatalogGrouper.sortRemote(catalogState.groupedRemoteEntries, sortOrder),
+        )
+    }.flowOn(Dispatchers.Default)
+
+    // Stage 2: Lightweight history + player preferences merge (does NOT re-run CatalogGrouper or sort!)
+    val uiState: StateFlow<LibraryUiState> = combine(
+        sortedCatalogFlow,
         app.historyStore.records,
         app.playerPreferencesStore.preferences,
     ) { catalogState, history, playerPrefs ->
@@ -258,7 +309,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             .filter { item ->
                 if (!item.isAvailable) return@filter false
                 val rec = history[item.mediaKey]
-                val (pos, dur) = if (rec != null && rec.durationMs > 0L) {
+                val remoteUpdatedMs = item.progressUpdatedAtSec * 1000L
+                val (pos, dur) = if (rec != null && rec.durationMs > 0L && (remoteUpdatedMs == 0L || rec.lastPlayedAt >= remoteUpdatedMs)) {
                     rec.positionMs to rec.durationMs
                 } else {
                     item.progressPositionMs to item.progressDurationMs
@@ -266,7 +318,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 ResumePolicy.shouldResume(pos, dur)
             }
             .sortedByDescending { item ->
-                history[item.mediaKey]?.lastPlayedAt ?: 0L
+                maxOf(history[item.mediaKey]?.lastPlayedAt ?: 0L, item.progressUpdatedAtSec * 1000L)
             }
             .take(12)
 
@@ -276,9 +328,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             preferredAudioLanguage = playerPrefs.preferredAudioLanguage,
             appLanguage = playerPrefs.appLanguage,
             autoPlayNextEpisode = playerPrefs.autoPlayNextEpisode,
-            librarySortOrder = playerPrefs.librarySortOrder,
-            groupedLocalEntries = CatalogGrouper.sortLocal(catalogState.groupedLocalEntries, playerPrefs.librarySortOrder),
-            groupedRemoteEntries = CatalogGrouper.sortRemote(catalogState.groupedRemoteEntries, playerPrefs.librarySortOrder),
             continueWatching = resumable,
             remoteContinueWatching = remoteResumable,
         )
@@ -287,7 +336,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = LibraryUiState(),
+            initialValue = buildInitialUiState(),
         )
 
     init {
@@ -368,6 +417,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 is RemoteLibraryResult.Success -> {
                     lastRemoteRefreshElapsedMs = SystemClock.elapsedRealtime()
                     app.tmdbRepository.putExternalMetadata(res.items.mapNotNull { it.tmdb })
+                    val baseUrl = app.remoteServerClient.config.value.baseUrl
+                    viewModelScope.launch(Dispatchers.IO) {
+                        app.historyStore.reconcileRemoteProgress(res.items, baseUrl)
+                    }
                     _localState.update {
                         it.copy(
                             isLoadingServer = false,
@@ -437,10 +490,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return@launch
             }
+            if (ping.minClientApiVersion > fr.zakiev.player.data.RemoteServerClient.CLIENT_API_VERSION) {
+                _localState.update {
+                    it.copy(
+                        isLoadingServer = false,
+                        serverConnected = false,
+                        serverError = app.getString(R.string.server_err_client_update_required),
+                    )
+                }
+                return@launch
+            }
 
-            when (val res = app.remoteServerClient.fetchLibrary(normalized, pin)) {
+            when (val res = app.remoteServerClient.fetchLibrary(normalized, pin, expectedServerId = ping.serverId)) {
                 is RemoteLibraryResult.Success -> {
                     app.tmdbRepository.putExternalMetadata(res.items.mapNotNull { it.tmdb })
+                    viewModelScope.launch(Dispatchers.IO) {
+                        app.historyStore.reconcileRemoteProgress(res.items, normalized)
+                    }
                     _localState.update {
                         it.copy(
                             source = LibrarySource.SERVER,
@@ -795,6 +861,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
     }
 
+    fun dismissDurationOnboarding() {
+        val current = app.durationFilterStore.config.value
+        app.durationFilterStore.save(
+            enabled = current.enabled,
+            minStepIndex = current.minStepIndex,
+            maxStepIndex = current.maxStepIndex,
+            markOnboardingDone = true,
+        )
+    }
+
     fun saveManualZoomEnabled(enabled: Boolean) {
         app.playerPreferencesStore.setManualZoomEnabled(enabled)
     }
@@ -803,8 +879,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         app.playerPreferencesStore.setPreferredAudioLanguage(language)
     }
 
-    fun saveAppLanguage(language: AppLanguage): Boolean =
-        app.playerPreferencesStore.setAppLanguage(language)
+    fun saveAppLanguage(language: AppLanguage): Boolean {
+        val changed = app.playerPreferencesStore.setAppLanguage(language)
+        if (changed) {
+            app.tmdbRepository.trimTransientCaches()
+        }
+        return changed
+    }
 
     fun refreshAppLanguageFromSystem() {
         app.playerPreferencesStore.refreshAppLanguageFromSystem()

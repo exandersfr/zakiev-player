@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
-    <string name="app_name_tv">ZK Player</string>
 
     <!-- Playback notification & actions -->
     <string name="notification_channel_name">Video and audio playback</string>
@@ -44,6 +43,7 @@
     <string name="external_drive_fallback">external drive</string>
     <string name="track_audio_numbered">Audio track %1$d</string>
     <string name="track_subtitle_numbered">Subtitles %1$d</string>
+    <string name="chapter_numbered">Chapter %1$d</string>
     <string name="track_disabled">Off</string>
 
     <!-- Remote server & connection errors -->
@@ -54,6 +54,8 @@
     <string name="server_err_unreachable_network">Zakiev Bridge unreachable. Make sure it is running on the same network.</string>
     <string name="server_err_invalid_bridge_addr">Invalid Zakiev Bridge address (local IP or HTTPS required).</string>
     <string name="server_err_session_expired">Session expired or incorrect PIN.</string>
+    <string name="server_err_identity_changed">A different server responded at this address. Please reconnect with your PIN.</string>
+    <string name="server_err_client_update_required">Zakiev Player needs to be updated to connect to this Zakiev Bridge version.</string>
     <string name="server_err_too_many_requests">Too many requests. Please try again in a few seconds.</string>
     <string name="server_err_invalid_url_hint">Invalid address. Use a local IP (e.g. 192.168.1.42:8765) or HTTPS.</string>
     <string name="server_err_cannot_reach">Unable to reach Zakiev Bridge at %1$s</string>
@@ -80,7 +82,7 @@
     <string name="banner_scale_mode">Aspect: %1$s</string>
     <string name="banner_manual_zoom_on">Manual zoom enabled (pinch with 2 fingers)</string>
     <string name="banner_manual_zoom_off">Auto zoom enabled (fits all 4 edges)</string>
-    <string name="banner_zoom_reset">Zoom reset (100%)</string>
+    <string name="banner_zoom_reset" formatted="false">Zoom reset (100%)</string>
 
     <!-- Common actions & labels -->
     <string name="action_cancel">Cancel</string>
@@ -121,18 +123,9 @@
     <string name="sheet_audio_tracks">Audio tracks</string>
     <string name="sheet_no_extra_audio">No additional audio tracks detected.</string>
     <string name="sheet_default">Default</string>
-    <string name="sheet_view_details">View details</string>
     <string name="sheet_manual_zoom_percent">Manual (%1$d%%)</string>
-    <string name="sheet_tmdb_info">Movie / episode info (TMDB)</string>
     <string name="sheet_audio_track">Audio track</string>
     <string name="sheet_playback_speed">Playback speed</string>
-    <string name="sheet_pip_mode">Picture-in-Picture mode</string>
-    <string name="sheet_floating_window">Floating window</string>
-    <string name="sheet_bg_audio">Background audio</string>
-    <string name="sheet_bg_audio_sub">Listen with screen off</string>
-    <string name="sheet_auto_pip_title">Auto PiP when leaving</string>
-    <string name="sheet_auto_pip_on">Floating window on home</string>
-    <string name="sheet_auto_pip_off">Background audio only</string>
     <string name="sheet_load_sub_file">Load a file (.srt, .ass, .vtt)</string>
     <string name="sheet_sub_sync">Sync delay</string>
     <string name="sheet_manual_zoom_pinch">Manual zoom (pinch)</string>
@@ -141,11 +134,16 @@
     <string name="sheet_reset_zoom">Reset zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normal (1x)</string>
     <string name="sheet_format_and_zoom">Format &amp; Zoom</string>
+    <string name="sheet_chapters">Chapters</string>
+    <string name="sheet_chapters_count">%1$d chapters</string>
+    <string name="sheet_no_chapters">No chapters detected in this video.</string>
     <string name="sheet_sleep_timer">Sleep timer</string>
     <string name="sheet_sleep_off">Off</string>
     <string name="sheet_sleep_minutes">%1$d min</string>
     <string name="sheet_sleep_end_of_video">End of video</string>
     <string name="sheet_sleep_end_short">End</string>
+    <string name="sheet_sleep_custom_title">Custom duration</string>
+    <string name="sheet_sleep_custom_apply">Apply (%1$s)</string>
     <string name="sheet_auto_next_episode">Auto-play next episode</string>
     <string name="sheet_pip_short">PiP</string>
     <string name="sheet_bg_audio_short">Background</string>
@@ -154,6 +152,7 @@
     <string name="player_next_episode_btn">Next episode</string>
     <string name="banner_sleep_timer_off">Sleep timer off</string>
     <string name="banner_sleep_timer_minutes">Sleep timer: %1$d min</string>
+    <string name="banner_sleep_timer_custom">Sleep timer: %1$s</string>
     <string name="banner_sleep_timer_end">Will pause at end of video</string>
 
     <!-- Player side panels -->
@@ -169,7 +168,7 @@
     <string name="bridge_title_tv">PC Server</string>
     <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
     <string name="bridge_desc_tv">Start the server app on your PC (same local network), select your PC below, then enter the PIN code shown on the PC.</string>
-    <string name="bridge_desc_phone">Launch Zakiev Bridge on your Windows PC (same Wi-Fi or Tailscale), then enter the PIN code shown in its window.</string>
+    <string name="bridge_desc_phone">Launch Zakiev Bridge on your Windows PC (same local network / Wi-Fi), then enter the PIN code shown in its window.</string>
     <string name="bridge_download_btn">Download Zakiev Bridge</string>
     <string name="bridge_searching_network">Searching the network…</string>
     <string name="bridge_search_tv">Find my PC on the network</string>
@@ -191,6 +190,7 @@
     <string name="duration_onboarding_desc">You can automatically hide videos that are too short (Reels, screen recordings, WhatsApp clips…) or too long in the Device tab:</string>
     <string name="duration_onboarding_apply">Apply this filter</string>
     <string name="duration_onboarding_disable">Disable filter (show all videos)</string>
+    <string name="duration_onboarding_skip">Skip for now</string>
     <string name="duration_onboarding_hint">Reminder: you can change these limits or toggle this filter anytime in Settings (⚙️).</string>
     <string name="settings_duration_title_tv">Duration filter (local / USB videos)</string>
     <string name="settings_duration_title_phone">Duration filter (device videos)</string>
@@ -199,7 +199,6 @@
     <string name="settings_duration_disabled">Duration filter disabled</string>
     <string name="settings_duration_enabled_sub">Disable to show all videos</string>
     <string name="settings_duration_disabled_sub">Enable to hide videos outside this range</string>
-    <string name="settings_player_zoom_section">Video player (pinch zoom)</string>
     <string name="settings_manual_zoom_on" formatted="false">ON: pinch to zoom freely (100% to 400%).</string>
     <string name="settings_manual_zoom_off">OFF: pinch auto-fills all 4 edges (top, bottom, left, right) without black bars.</string>
     <string name="settings_tmdb_section">TMDB metadata (%1$d cached entries)</string>
@@ -320,7 +319,7 @@
     <string name="audio_lang_pt">Portuguese (PT)</string>
     <string name="audio_lang_de">German (DE)</string>
     <string name="audio_lang_it">Italian (IT)</string>
-    <string name="audio_lang_ja">Japanese / VO (JA)</string>
+    <string name="audio_lang_ja">Japanese (JA)</string>
     <string name="audio_lang_default">File default</string>
 
     <!-- Interface language, playback, sorting & watch controls -->

@@ -17,20 +17,30 @@ object SubtitleFinder {
     val SUPPORTED_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub")
 
     private val FRENCH_TAGS = setOf("fr", "fre", "fra", "vf", "french", "francais", "français")
+    private val KNOWN_VIDEO_EXTENSIONS = setOf("mp4", "mkv", "m4v", "webm", "avi", "mov", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg")
     private const val MAX_SUBTITLE_FILE_BYTES = 10L * 1024L * 1024L
     private const val MAX_CACHED_SUBTITLE_FILES = 30
 
     /**
      * Pure-Kotlin matcher that scores and orders candidate subtitle filenames belonging to a video.
+     * Optionally excludes subtitles that match a longer sibling video stem (e.g. "Matrix - Reloaded.fr.srt" when playing "Matrix.mkv").
      */
-    fun matchCandidateNames(videoFileName: String, candidateFileNames: List<String>): List<Pair<String, Int>> {
+    fun matchCandidateNames(
+        videoFileName: String,
+        candidateFileNames: List<String>,
+        siblingVideoStems: Set<String> = emptySet(),
+    ): List<Pair<String, Int>> {
         val videoStem = videoFileName.substringBeforeLast('.', videoFileName).lowercase(Locale.ROOT)
         if (videoStem.isBlank()) return emptyList()
+        val longerSiblingStems = siblingVideoStems.filter { it.length > videoStem.length && it.startsWith(videoStem) }
 
         return candidateFileNames.mapNotNull { candidate ->
             val ext = candidate.substringAfterLast('.', "").lowercase(Locale.ROOT)
             if (ext !in SUPPORTED_EXTENSIONS) return@mapNotNull null
             val subStem = candidate.substringBeforeLast('.', "").lowercase(Locale.ROOT)
+            if (longerSiblingStems.any { sib -> subStem == sib || subStem.startsWith("$sib.") || subStem.startsWith("$sib ") || subStem.startsWith("${sib}_") || subStem.startsWith("$sib-") }) {
+                return@mapNotNull null
+            }
             val score = scoreMatch(videoStem, subStem, ext)
             if (score > 0) candidate to score else null
         }.sortedByDescending { it.second }
@@ -71,10 +81,16 @@ object SubtitleFinder {
 
         val videoName = videoFile.name
         val candidateFiles = mutableListOf<File>()
+        val siblingVideoStems = HashSet<String>()
 
         parentDir.listFiles()?.forEach { child ->
-            if (child.isFile && child.canRead() && child.length() <= MAX_SUBTITLE_FILE_BYTES) {
-                candidateFiles += child
+            if (child.isFile && child.canRead()) {
+                val ext = child.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (ext in KNOWN_VIDEO_EXTENSIONS) {
+                    siblingVideoStems += child.name.substringBeforeLast('.', child.name).lowercase(Locale.ROOT)
+                } else if (ext in SUPPORTED_EXTENSIONS && child.length() <= MAX_SUBTITLE_FILE_BYTES) {
+                    candidateFiles += child
+                }
             }
         }
 
@@ -91,16 +107,23 @@ object SubtitleFinder {
 
         if (candidateFiles.isEmpty()) return emptyList()
 
-        val byName = candidateFiles.associateBy { it.name }
-        val ranked = matchCandidateNames(videoName, byName.keys.toList())
-        return ranked.mapNotNull { (name, score) ->
-            val file = byName[name] ?: return@mapNotNull null
-            DiscoveredSubtitle(
-                file = file,
-                displayName = file.name,
-                score = score,
-            )
+        val seenCanonical = HashSet<String>()
+        val uniqueCandidates = candidateFiles.filter { f ->
+            val key = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+            seenCanonical.add(key)
         }
+        val videoStem = videoName.substringBeforeLast('.', videoName).lowercase(Locale.ROOT)
+        val longerSiblingStems = siblingVideoStems.filter { it.length > videoStem.length && it.startsWith(videoStem) }
+        return uniqueCandidates.mapNotNull { file ->
+            val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (ext !in SUPPORTED_EXTENSIONS) return@mapNotNull null
+            val subStem = file.name.substringBeforeLast('.', "").lowercase(Locale.ROOT)
+            if (longerSiblingStems.any { sib -> subStem == sib || subStem.startsWith("$sib.") || subStem.startsWith("$sib ") || subStem.startsWith("${sib}_") || subStem.startsWith("$sib-") }) {
+                return@mapNotNull null
+            }
+            val score = scoreMatch(videoStem, subStem, ext)
+            if (score > 0) DiscoveredSubtitle(file = file, displayName = file.name, score = score) else null
+        }.sortedByDescending { it.score }
     }
 
     /**

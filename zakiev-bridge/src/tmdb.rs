@@ -97,7 +97,7 @@ fn is_sep(c: char) -> bool {
     matches!(c, ' ' | '.' | '_' | '-' | '(' | ')' | '[' | ']' | '\t')
 }
 
-fn is_noise_token(token: &str) -> bool {
+fn is_hard_noise_token(token: &str) -> bool {
     let low = token.to_ascii_lowercase();
     matches!(
         low.as_str(),
@@ -110,7 +110,6 @@ fn is_noise_token(token: &str) -> bool {
             | "vostfr"
             | "vost"
             | "truefrench"
-            | "french"
             | "subfrench"
             | "fansub"
             | "2160p"
@@ -134,7 +133,6 @@ fn is_noise_token(token: &str) -> bool {
             | "web-dl"
             | "webdl"
             | "webrip"
-            | "web"
             | "hdtv"
             | "dvdrip"
             | "remux"
@@ -165,9 +163,14 @@ fn is_noise_token(token: &str) -> bool {
     )
 }
 
+/// Soft release tags that also appear inside real titles ("The French Dispatch", "Madame Web").
+fn is_soft_noise_token(token: &str) -> bool {
+    matches!(token.to_ascii_lowercase().as_str(), "french" | "web")
+}
+
 fn is_generic_folder(name: &str) -> bool {
     matches!(
-        name.trim().to_ascii_lowercase().as_str(),
+        name.trim().to_lowercase().as_str(),
         "movies"
             | "films"
             | "film"
@@ -209,7 +212,7 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
         if !prev_ok {
             continue;
         }
-        // S01E05
+        // S01E05 / S01E1089 / S01E01E02
         if matches!(ch, 'S' | 's') {
             let mut j = i + 1;
             let s_start = j;
@@ -224,10 +227,15 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
                 if j < bytes.len() && matches!(bytes[j], b'E' | b'e') {
                     j += 1;
                     let e_start = j;
-                    while j < bytes.len() && bytes[j].is_ascii_digit() && j - e_start < 3 {
+                    while j < bytes.len() && bytes[j].is_ascii_digit() && j - e_start < 4 {
                         j += 1;
                     }
-                    let next_ok = j == bytes.len() || s[j..].chars().next().map(is_sep).unwrap_or(false);
+                    let multi_ep_next = j + 1 < bytes.len()
+                        && matches!(bytes[j], b'E' | b'e')
+                        && bytes[j + 1].is_ascii_digit();
+                    let next_ok = j == bytes.len()
+                        || multi_ep_next
+                        || s[j..].chars().next().map(is_sep).unwrap_or(false);
                     if j > e_start && next_ok {
                         let season = s[s_start..s_end].parse::<i32>().ok()?;
                         let episode = s[e_start..j].parse::<i32>().ok()?;
@@ -236,7 +244,7 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
                 }
             }
         }
-        // 1x05
+        // 1x05 (exclude video aspect ratios 4x3, 16x9, 16x10, 21x9)
         if ch.is_ascii_digit() {
             let mut j = i;
             while j < bytes.len() && bytes[j].is_ascii_digit() && j - i < 2 {
@@ -246,13 +254,16 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
             if j < bytes.len() && matches!(bytes[j], b'x' | b'X') {
                 j += 1;
                 let e_start = j;
-                while j < bytes.len() && bytes[j].is_ascii_digit() && j - e_start < 3 {
+                while j < bytes.len() && bytes[j].is_ascii_digit() && j - e_start < 4 {
                     j += 1;
                 }
                 let next_ok = j == bytes.len() || s[j..].chars().next().map(is_sep).unwrap_or(false);
                 if j > e_start && next_ok {
                     let season = s[i..s_end].parse::<i32>().ok()?;
                     let episode = s[e_start..j].parse::<i32>().ok()?;
+                    if matches!((season, episode), (4, 3) | (16, 9) | (16, 10) | (21, 9)) {
+                        continue;
+                    }
                     return Some((i, season, episode));
                 }
             }
@@ -263,6 +274,13 @@ fn find_sxxexx(s: &str) -> Option<(usize, i32, i32)> {
 
 pub fn find_folder_season(folder: &str) -> Option<i32> {
     let low = folder.to_lowercase();
+    let trimmed = low.trim();
+    if matches!(
+        trimmed,
+        "specials" | "special" | "spéciaux" | "speciaux" | "ova" | "oav" | "hors-série" | "hors serie"
+    ) {
+        return Some(0);
+    }
     for marker in ["saison", "season"] {
         if let Some(pos) = low.find(marker) {
             let rest = &low[pos + marker.len()..];
@@ -338,11 +356,19 @@ fn strip_season_marker_from_folder(folder: &str) -> String {
 }
 
 /// Safe UTF-8 episode finder: slices directly on `low` so Unicode case-folding length changes
-/// (such as `'İ'` U+0130) can never cause a byte-boundary panic.
+/// (such as `'İ'` U+0130) can never cause a byte-boundary panic. Enforces word boundaries so
+/// movie titles like "Creep 2014" or "Sleep 2023" are never mistaken for episodes (`P2-C6`).
 fn find_episode_only(s: &str) -> Option<(String, i32)> {
     let low = s.to_lowercase();
     for marker in ["épisode", "episode", "ep.", "ep "] {
-        if let Some(pos) = low.find(marker) {
+        let mut search_from = 0usize;
+        while let Some(rel) = low[search_from..].find(marker) {
+            let pos = search_from + rel;
+            let prev_ok = pos == 0 || low[..pos].chars().next_back().map(is_sep).unwrap_or(false);
+            search_from = pos + marker.len();
+            if !prev_ok {
+                continue;
+            }
             let rest = &low[pos + marker.len()..];
             let digits: String = rest
                 .chars()
@@ -350,11 +376,13 @@ fn find_episode_only(s: &str) -> Option<(String, i32)> {
                 .take_while(|c| c.is_ascii_digit())
                 .collect();
             if let Ok(ep) = digits.parse::<i32>() {
-                return Some((low[..pos].to_string(), ep));
+                if (0..=1919).contains(&ep) && digits.len() <= 4 {
+                    return Some((low[..pos].to_string(), ep));
+                }
             }
         }
     }
-    // Standalone E05 / E12 token
+    // Standalone E05 / E1089 token
     let bytes = low.as_bytes();
     for (i, ch) in low.char_indices() {
         if ch != 'e' {
@@ -366,13 +394,45 @@ fn find_episode_only(s: &str) -> Option<(String, i32)> {
         }
         let mut j = i + 1;
         let d_start = j;
-        while j < bytes.len() && bytes[j].is_ascii_digit() && j - d_start < 3 {
+        while j < bytes.len() && bytes[j].is_ascii_digit() && j - d_start < 4 {
             j += 1;
         }
         let next_ok = j == bytes.len() || low[j..].chars().next().map(is_sep).unwrap_or(false);
         if j > d_start && next_ok {
             if let Ok(ep) = low[d_start..j].parse::<i32>() {
-                return Some((low[..i].to_string(), ep));
+                if (0..=1919).contains(&ep) {
+                    return Some((low[..i].to_string(), ep));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Anime dash episode pattern such as `Frieren - 05 (1080p)` or `One Piece - 1089`.
+/// Requires at least 2 digits (e.g. `01`..`1919`) so single-digit movie sequels (`Rocky - 2`) stay movies.
+fn find_anime_dash_episode(s: &str) -> Option<(String, i32)> {
+    let mut search_from = 0usize;
+    while let Some(rel) = s[search_from..].find(" - ") {
+        let pos = search_from + rel;
+        search_from = pos + 3;
+        let prefix = s[..pos].trim();
+        if prefix.len() < 2 {
+            continue;
+        }
+        let after = s[pos + 3..].trim_start();
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() < 2 || digits.len() > 4 {
+            continue;
+        }
+        let tail = &after[digits.len()..];
+        let next_ok = tail.is_empty() || tail.chars().next().map(is_sep).unwrap_or(false);
+        if !next_ok {
+            continue;
+        }
+        if let Ok(ep) = digits.parse::<i32>() {
+            if (1..=1919).contains(&ep) {
+                return Some((prefix.to_string(), ep));
             }
         }
     }
@@ -386,11 +446,13 @@ fn find_leading_episode(s: &str) -> Option<i32> {
         return None;
     }
     let rest = &trimmed[digits.len()..];
+    if rest.is_empty() {
+        return None;
+    }
     let after_space = rest.trim_start();
     if after_space.starts_with('-')
         || after_space.starts_with('.')
         || after_space.starts_with('_')
-        || rest.is_empty()
     {
         return digits.parse::<i32>().ok();
     }
@@ -399,26 +461,62 @@ fn find_leading_episode(s: &str) -> Option<i32> {
 
 fn clean_title_and_year(raw: &str) -> (String, Option<u32>) {
     let normalized = raw.replace(['.', '_'], " ");
+    let tokens: Vec<&str> = normalized
+        .split_whitespace()
+        .map(|t| t.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '-' | ':')))
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let is_year_tok = |s: &str| -> Option<u32> {
+        if s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()) {
+            let y = s.parse::<u32>().ok()?;
+            if (1920..=2035).contains(&y) {
+                return Some(y);
+            }
+        }
+        None
+    };
+
+    // Pick the LAST valid year token (if preceded by >=1 token) so titles like "2001 A Space Odyssey (1968)" keep "2001".
+    let last_year: Option<(usize, u32)> = tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(idx, tok)| is_year_tok(tok).map(|y| (idx, y)))
+        .last();
+
     let mut year: Option<u32> = None;
     let mut words: Vec<String> = Vec::new();
 
-    for token in normalized.split_whitespace() {
-        let stripped = token.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '-' | ':'));
-        if stripped.is_empty() {
-            continue;
+    for (idx, stripped) in tokens.iter().enumerate() {
+        if let Some((y_idx, y_val)) = last_year {
+            if idx == y_idx && !words.is_empty() {
+                year = Some(y_val);
+                break;
+            }
         }
-        if stripped.len() == 4 && stripped.chars().all(|c| c.is_ascii_digit()) {
-            if let Ok(y) = stripped.parse::<u32>() {
-                if (1920..=2035).contains(&y) && !words.is_empty() {
-                    year = Some(y);
+        if !words.is_empty() {
+            if is_hard_noise_token(stripped) {
+                break;
+            }
+            if is_soft_noise_token(stripped) {
+                let next_is_noise_or_eof = match tokens.get(idx + 1) {
+                    None => true,
+                    Some(next_tok) => {
+                        is_hard_noise_token(next_tok)
+                            || is_soft_noise_token(next_tok)
+                            || is_year_tok(next_tok).is_some()
+                    }
+                };
+                // Only cut at soft tags ("french", "web") if they look like trailing release metadata
+                // (not inside titles like "The French Dispatch" or "Madame Web 2024")
+                if next_is_noise_or_eof && tokens.get(idx + 1).and_then(|n| is_year_tok(n)).is_none()
+                {
                     break;
                 }
             }
         }
-        if is_noise_token(stripped) && !words.is_empty() {
-            break;
-        }
-        words.push(stripped.to_string());
+        words.push((*stripped).to_string());
     }
 
     (words.join(" ").trim().to_string(), year)
@@ -526,6 +624,26 @@ pub fn parse_media_query_with_ancestors(
         };
     }
 
+    // Anime dash pattern like "Frieren - 05 (1080p).mkv"
+    if let Some((prefix, episode)) = find_anime_dash_episode(&cleaned_raw) {
+        let season = folder_name
+            .and_then(find_folder_season)
+            .or_else(|| parent_folder_name.and_then(find_folder_season))
+            .unwrap_or(1);
+        let (title, mut year) = clean_title_and_year(&prefix);
+        if !title.is_empty() {
+            if year.is_none() {
+                year = recover_year_from_folders(&title, folder_name, parent_folder_name);
+            }
+            return ParsedQuery {
+                clean_title: title,
+                year,
+                season: Some(season),
+                episode: Some(episode),
+            };
+        }
+    }
+
     // Leading episode number like "01 - Rose.mkv" inside a show or season folder
     let folder_season = folder_name.and_then(find_folder_season);
     if let Some(episode) = find_leading_episode(&cleaned_raw) {
@@ -552,40 +670,76 @@ pub fn parse_media_query_with_ancestors(
     }
 }
 
-/// Normalizes a media title for resilient exact/fuzzy matching across punctuation and accents.
+/// Normalizes a media title for resilient exact/fuzzy matching across punctuation, accents,
+/// and non-Latin scripts (CJK, Cyrillic, Arabic, Greek — `P2-C7`).
 pub fn normalize_for_match(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut prev_space = true;
     for ch in input.chars() {
-        let mapped = match ch {
-            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => Some('a'),
-            'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë' => Some('e'),
-            'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï' => Some('i'),
-            'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => Some('o'),
-            'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => Some('u'),
-            'Ç' | 'ç' => Some('c'),
-            'Ñ' | 'ñ' => Some('n'),
-            'Ý' | 'Ÿ' | 'ý' | 'ÿ' => Some('y'),
+        match ch {
+            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => {
+                out.push('a');
+                prev_space = false;
+            }
+            'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë' => {
+                out.push('e');
+                prev_space = false;
+            }
+            'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï' => {
+                out.push('i');
+                prev_space = false;
+            }
+            'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => {
+                out.push('o');
+                prev_space = false;
+            }
+            'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => {
+                out.push('u');
+                prev_space = false;
+            }
+            'Ç' | 'ç' => {
+                out.push('c');
+                prev_space = false;
+            }
+            'Ñ' | 'ñ' => {
+                out.push('n');
+                prev_space = false;
+            }
+            'Ý' | 'Ÿ' | 'ý' | 'ÿ' => {
+                out.push('y');
+                prev_space = false;
+            }
+            'Œ' | 'œ' => {
+                out.push_str("oe");
+                prev_space = false;
+            }
+            'Æ' | 'æ' => {
+                out.push_str("ae");
+                prev_space = false;
+            }
+            'ß' => {
+                out.push_str("ss");
+                prev_space = false;
+            }
             '&' => {
                 if !prev_space {
                     out.push(' ');
                 }
                 out.push_str("and");
                 prev_space = false;
-                None
             }
-            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            c if c.is_alphanumeric() => {
+                for lc in c.to_lowercase() {
+                    out.push(lc);
+                }
+                prev_space = false;
+            }
             _ => {
                 if !prev_space {
                     out.push(' ');
                     prev_space = true;
                 }
-                None
             }
-        };
-        if let Some(c) = mapped {
-            out.push(c);
-            prev_space = false;
         }
     }
     out.trim().to_string()
@@ -844,7 +998,8 @@ pub async fn fetch_tmdb_auto_cached(
         return None;
     }
     let query = parse_media_query_with_ancestors(file_name, folder_name, parent_folder_name);
-    if query.clean_title.len() < 2 {
+    let title_chars = query.clean_title.trim().chars().count();
+    if title_chars == 0 || (title_chars < 2 && query.year.is_none() && !query.is_episode()) {
         return None;
     }
 
@@ -974,14 +1129,20 @@ async fn resolve_best_tv_id_cached(
     cache: &mut TmdbBatchCache,
 ) -> Option<i64> {
     let norm_title = expand_common_abbreviations(&normalize_for_match(&query.clean_title));
-    let cache_key = format!(
-        "{}|{}|{}",
-        norm_title,
-        query.year.map(|y| y.to_string()).unwrap_or_default(),
-        query.season.map(|s| if s > 10 { s.to_string() } else { "std".to_string() }).unwrap_or_default(),
-    );
-    if let Some(&cached_id) = cache.query_to_tv_id.get(&cache_key) {
-        return Some(cached_id);
+    let cache_key = if norm_title.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "{}|{}|{}",
+            norm_title,
+            query.year.map(|y| y.to_string()).unwrap_or_default(),
+            query.season.map(|s| if s > 10 { s.to_string() } else { "std".to_string() }).unwrap_or_default(),
+        ))
+    };
+    if let Some(ref key) = cache_key {
+        if let Some(&cached_id) = cache.query_to_tv_id.get(key) {
+            return Some(cached_id);
+        }
     }
 
     let enc_key = urlencoding::encode(api_key);
@@ -1047,7 +1208,9 @@ async fn resolve_best_tv_id_cached(
         }
     }
 
-    cache.query_to_tv_id.insert(cache_key, chosen_id);
+    if let Some(key) = cache_key {
+        cache.query_to_tv_id.insert(key, chosen_id);
+    }
     Some(chosen_id)
 }
 
@@ -1165,8 +1328,8 @@ async fn fetch_season_episode_cached(
         let enc_key = urlencoding::encode(api_key.trim());
         let lang = crate::i18n::tmdb_language();
         let url = format!("{TMDB_API_BASE}/tv/{tv_id}/season/{season}?api_key={enc_key}&language={lang}");
-        let mut map = HashMap::new();
         if let Some(json) = fetch_json(client, &url).await {
+            let mut map = HashMap::new();
             if let Some(eps) = json.get("episodes").and_then(|v| v.as_array()) {
                 for ep in eps {
                     let Some(num) = ep.get("episode_number").and_then(|v| v.as_i64()) else {
@@ -1199,8 +1362,8 @@ async fn fetch_season_episode_cached(
                     );
                 }
             }
+            cache.seasons.insert(key, map);
         }
-        cache.seasons.insert(key, map);
     }
     cache
         .seasons
@@ -1432,5 +1595,57 @@ mod tests {
         let q_classic = parse_media_query("Doctor Who (1963) S01E01.mkv", None);
         let ranked_classic = rank_tmdb_candidates(&candidates, &q_classic, true);
         assert_eq!(ranked_classic[0].0, 121);
+    }
+
+    #[test]
+    fn handles_tricky_movie_and_series_titles_without_false_positives() {
+        // P2-C6: Creep / Sleep / 300 / 28 Days Later must stay movies
+        let creep = parse_media_query("Creep.2014.1080p.mkv", Some("Films"));
+        assert!(!creep.is_episode());
+        assert_eq!(creep.clean_title, "Creep");
+        assert_eq!(creep.year, Some(2014));
+
+        let three_hundred = parse_media_query("300.mkv", Some("Films"));
+        assert!(!three_hundred.is_episode());
+        assert_eq!(three_hundred.clean_title, "300");
+
+        let days = parse_media_query("28 Days Later (2002).mkv", Some("Horror"));
+        assert!(!days.is_episode());
+        assert_eq!(days.clean_title, "28 Days Later");
+        assert_eq!(days.year, Some(2002));
+
+        // P2-M12: Soft tags inside real titles + last-year rule
+        let french = parse_media_query("The.French.Dispatch.2021.1080p.mkv", None);
+        assert_eq!(french.clean_title, "The French Dispatch");
+        assert_eq!(french.year, Some(2021));
+
+        let web = parse_media_query("Madame.Web.2024.WEB-DL.mkv", None);
+        assert_eq!(web.clean_title, "Madame Web");
+        assert_eq!(web.year, Some(2024));
+
+        let odyssey = parse_media_query("2001.A.Space.Odyssey.1968.2160p.mkv", None);
+        assert_eq!(odyssey.clean_title, "2001 A Space Odyssey");
+        assert_eq!(odyssey.year, Some(1968));
+
+        // Long anime episodes, multi-episode, anime dash, Specials folder, aspect ratio guard
+        let op = parse_media_query("One.Piece.S01E1089.1080p.mkv", None);
+        assert_eq!((op.season, op.episode), (Some(1), Some(1089)));
+
+        let multi = parse_media_query("Lost.S01E01E02.1080p.mkv", None);
+        assert_eq!((multi.season, multi.episode), (Some(1), Some(1)));
+
+        let anime = parse_media_query("Frieren - 05 (1080p).mkv", None);
+        assert_eq!(anime.clean_title, "Frieren");
+        assert_eq!((anime.season, anime.episode), (Some(1), Some(5)));
+
+        assert_eq!(find_folder_season("Specials"), Some(0));
+        assert_eq!(find_folder_season("Spéciaux"), Some(0));
+
+        let aspect = parse_media_query("Classic.Movie.4x3.1995.mkv", None);
+        assert!(!aspect.is_episode());
+
+        // P2-C7: Unicode scripts preserved in normalize_for_match
+        assert_eq!(normalize_for_match("進撃の巨人"), "進撃の巨人");
+        assert_eq!(normalize_for_match("Сталкер"), "сталкер");
     }
 }

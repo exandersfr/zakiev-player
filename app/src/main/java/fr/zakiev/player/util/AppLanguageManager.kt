@@ -31,6 +31,14 @@ enum class AppLanguage(
 object AppLanguageManager {
     private const val PREFS_NAME = "zakiev_player_prefs"
     private const val KEY_APP_LANGUAGE = "app_language"
+    private val initialSystemLocale: Locale = Locale.getDefault()
+
+    @Volatile
+    var activeLanguageCodeOverride: String? = null
+        private set
+
+    fun effectiveFormatLanguageCode(): String =
+        activeLanguageCodeOverride ?: Locale.getDefault().language.lowercase(Locale.ROOT)
 
     fun resolveEffectiveCode(
         selected: AppLanguage,
@@ -65,20 +73,25 @@ object AppLanguageManager {
                 val tag = sysLocales[0]?.language
                 val matched = AppLanguage.fromCode(tag)
                 if (matched != AppLanguage.AUTO) {
+                    activeLanguageCodeOverride = matched.code
                     return matched
                 }
             } else if (sysLocales != null && sysLocales.isEmpty) {
                 // System per-app locale is explicitly set to default/auto.
+                activeLanguageCodeOverride = null
                 return AppLanguage.AUTO
             }
         }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.AUTO.code))
+        val selected = AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.AUTO.code))
+        activeLanguageCodeOverride = if (selected == AppLanguage.AUTO) null else selected.code
+        return selected
     }
 
     fun applyLanguage(context: Context, language: AppLanguage) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_APP_LANGUAGE, language.code).apply()
+        activeLanguageCodeOverride = if (language == AppLanguage.AUTO) null else language.code
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
@@ -89,6 +102,8 @@ object AppLanguageManager {
                     LocaleList.forLanguageTags(language.code)
                 }
             }
+        } else if (language == AppLanguage.AUTO) {
+            Locale.setDefault(initialSystemLocale)
         }
     }
 
@@ -100,8 +115,11 @@ object AppLanguageManager {
         val prefs = base.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val selected = AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.AUTO.code))
         if (selected == AppLanguage.AUTO) {
+            activeLanguageCodeOverride = null
+            Locale.setDefault(initialSystemLocale)
             return base
         }
+        activeLanguageCodeOverride = selected.code
         val locale = Locale.forLanguageTag(selected.code)
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration)

@@ -138,6 +138,14 @@ private val EpisodeScrimBrush = Brush.verticalGradient(
     listOf(Color(0x55000000), Color.Transparent, Color(0xAA0B0C0F))
 )
 
+private val ContinueWatchingScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color(0x99000000))
+)
+
+private val VideoDetailsScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color(0xBB141419))
+)
+
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
@@ -192,6 +200,7 @@ fun LibraryScreen(
         autoPlayNextEpisode: Boolean,
     ) -> Unit,
     onSaveDurationFilter: (enabled: Boolean, minStepIndex: Int, maxStepIndex: Int) -> Unit,
+    onDismissDurationOnboarding: () -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onResumeActivePlayer: () -> Unit,
@@ -206,7 +215,12 @@ fun LibraryScreen(
     var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
     var inspectedRemoteItem by remember { mutableStateOf<RemoteMediaItem?>(null) }
 
-    BackHandler(enabled = uiState.canNavigateBack) {
+    BackHandler(enabled = showSearch) {
+        showSearch = false
+        onSearchChange("")
+    }
+
+    BackHandler(enabled = uiState.canNavigateBack && !showSearch) {
         onNavigateBack()
     }
 
@@ -430,8 +444,8 @@ fun LibraryScreen(
         )
     }
 
-    // First-launch Duration Filter Onboarding Dialog (phone local videos; on TV, accessible via Paramètres)
-    if (!uiState.durationFilter.onboardingCompleted && !isTv) {
+    // First-launch Duration Filter Onboarding Dialog (only after storage permission granted & local videos detected)
+    if (!uiState.durationFilter.onboardingCompleted && !isTv && hasStoragePermission && uiState.videos.isNotEmpty()) {
         DurationFilterOnboardingDialog(
             initialConfig = uiState.durationFilter,
             onApplyFilter = { minIdx, maxIdx ->
@@ -440,6 +454,7 @@ fun LibraryScreen(
             onDisableFilter = { minIdx, maxIdx ->
                 onSaveDurationFilter(false, minIdx, maxIdx)
             },
+            onDismiss = onDismissDurationOnboarding,
         )
     }
 
@@ -788,13 +803,21 @@ private fun RemoteServerLibraryContent(
                     color = if (uiState.serverError != null) Color(0xFFFF6B78) else ZakievColors.TextSecondary,
                     fontSize = 11.5.sp,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = stringResource(R.string.action_configure),
                 color = ZakievColors.Accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ZakievColors.Accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
 
@@ -1368,7 +1391,11 @@ private fun LocalLibraryContent(
                                     text = title,
                                     color = ZakievColors.TextPrimary,
                                     style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                Spacer(Modifier.width(8.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1680,6 +1707,10 @@ private fun resolveRemoteWatchProgress(
     item: RemoteMediaItem,
     localRecord: PlaybackRecord?,
 ): Pair<Long, Long> {
+    val remoteUpdatedMs = item.progressUpdatedAtSec * 1000L
+    if (item.progressDurationMs > 0L && (localRecord == null || remoteUpdatedMs > localRecord.lastPlayedAt)) {
+        return item.progressPositionMs to item.progressDurationMs
+    }
     if (localRecord != null && localRecord.durationMs > 0L) {
         return localRecord.positionMs to localRecord.durationMs
     }
@@ -1778,7 +1809,7 @@ private fun RemoteContinueWatchingSection(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
+                                .background(ContinueWatchingScrimBrush)
                         )
                         if (!isTv) {
                             Box(
@@ -1880,55 +1911,68 @@ private fun MosaicPosterCard(
                     .background(PosterScrimBrush)
             )
 
-            // Top-left pill (Series S1–S3 / Offline / Format)
-            if (!topLeftBadge.isNullOrBlank()) {
-                val badgeBg = when {
-                    topLeftIsOffline -> Color(0xE6D97706)
-                    topLeftIsSeries -> Color(0xE6FF3B1D)
-                    else -> Color(0xB80B0C0F)
-                }
+            // Top badges row (prevents overlap between top-left badge and top-right rating on narrow cards)
+            if (!topLeftBadge.isNullOrBlank() || !ratingText.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(badgeBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .fillMaxWidth()
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (topLeftIsOffline) {
-                        Icon(
-                            imageVector = Icons.Rounded.UsbOff,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(10.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
+                    if (!topLeftBadge.isNullOrBlank()) {
+                        val badgeBg = when {
+                            topLeftIsOffline -> Color(0xE6D97706)
+                            topLeftIsSeries -> Color(0xE6FF3B1D)
+                            else -> Color(0xB80B0C0F)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(badgeBg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (topLeftIsOffline) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UsbOff,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(10.dp),
+                                )
+                                Spacer(Modifier.width(3.dp))
+                            }
+                            Text(
+                                text = topLeftBadge,
+                                color = Color.White,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
                     }
-                    Text(
-                        text = topLeftBadge,
-                        color = Color.White,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                }
-            }
 
-            // Top-right rating pill
-            if (!ratingText.isNullOrBlank()) {
-                Text(
-                    text = "★ $ratingText",
-                    color = Color(0xFFFDE047),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xC80B0C0F))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                )
+                    if (!ratingText.isNullOrBlank()) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "★ $ratingText",
+                            color = Color(0xFFFDE047),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xC80B0C0F))
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
 
             // Bottom-right subtle TMDB info button (phone touch; on TV use long-press OK to avoid D-Pad focus traps)
@@ -2221,6 +2265,7 @@ private fun SeasonDrillHeader(
         ) {
             Row(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .tvClickable(
                         shape = RoundedCornerShape(10.dp),
                         focusedScale = 1.04f,
@@ -2253,6 +2298,8 @@ private fun SeasonDrillHeader(
                 color = ZakievColors.TextSecondary,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -2768,7 +2815,7 @@ private fun ContinueWatchingCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
+                    .background(ContinueWatchingScrimBrush)
             )
             if (!isTv) {
                 Box(
@@ -2974,7 +3021,7 @@ private fun VideoDetailsModalSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB141419))))
+                        .background(VideoDetailsScrimBrush)
                 )
                 metadata?.formattedRating?.let { rating ->
                     Row(
@@ -3095,9 +3142,18 @@ private fun VideoDetailsModalSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showMarkWatched) {
+                        val watchedInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = onMarkWatched,
-                            modifier = Modifier.weight(1f),
+                            interactionSource = watchedInteraction,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(20.dp),
+                                    focusedScale = 1.03f,
+                                    interactionSource = watchedInteraction,
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
@@ -3111,13 +3167,23 @@ private fun VideoDetailsModalSheet(
                                 color = ZakievColors.TextPrimary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                     if (showResetProgress) {
+                        val resetInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = onResetProgress,
-                            modifier = Modifier.weight(1f),
+                            interactionSource = resetInteraction,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(20.dp),
+                                    focusedScale = 1.03f,
+                                    interactionSource = resetInteraction,
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Replay,
@@ -3131,6 +3197,7 @@ private fun VideoDetailsModalSheet(
                                 color = ZakievColors.TextPrimary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -3213,11 +3280,31 @@ private fun PartialAccessBanner(onGrantFullClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.perm_partial_banner), color = ZakievColors.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        Text(stringResource(R.string.perm_manage_btn), color = ZakievColors.Accent, style = MaterialTheme.typography.labelSmall)
+        Text(
+            text = stringResource(R.string.perm_partial_banner),
+            color = ZakievColors.TextSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = stringResource(R.string.perm_manage_btn),
+            color = ZakievColors.Accent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(ZakievColors.Accent.copy(alpha = 0.14f))
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyVideosState(
     hasPermission: Boolean,
@@ -3258,7 +3345,10 @@ private fun EmptyVideosState(
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (hiddenByDurationCount > 0 && onOpenSettings != null) {
                 OutlinedButton(onClick = onOpenSettings) {
                     Text(stringResource(R.string.empty_adjust_filter_btn), color = ZakievColors.TextPrimary)

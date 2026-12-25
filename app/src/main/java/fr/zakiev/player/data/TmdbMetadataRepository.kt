@@ -110,7 +110,7 @@ object MetadataCacheCodec {
     fun encode(items: Collection<MediaMetadata>): String {
         val sb = StringBuilder()
         sb.append(HEADER).append('\n')
-        items.sortedByDescending { it.fetchedAt }.take(500).forEach { m ->
+        items.sortedByDescending { it.fetchedAt }.take(1000).forEach { m ->
             sb.append(esc(m.mediaKey)).append('\t')
                 .append(m.tmdbId).append('\t')
                 .append(if (m.isEpisode) "1" else "0").append('\t')
@@ -122,10 +122,10 @@ object MetadataCacheCodec {
                 .append(esc(m.year.orEmpty())).append('\t')
                 .append(m.rating?.toString().orEmpty()).append('\t')
                 .append(m.runtimeMinutes?.toString().orEmpty()).append('\t')
-                .append(esc(m.genres.joinToString("|"))).append('\t')
+                .append(esc(encodePipeList(m.genres))).append('\t')
                 .append(esc(m.overview)).append('\t')
                 .append(esc(m.director.orEmpty())).append('\t')
-                .append(esc(m.cast.joinToString("|"))).append('\t')
+                .append(esc(encodePipeList(m.cast))).append('\t')
                 .append(esc(m.posterUrl.orEmpty())).append('\t')
                 .append(esc(m.backdropUrl.orEmpty())).append('\t')
                 .append(esc(m.stillUrl.orEmpty())).append('\t')
@@ -156,10 +156,10 @@ object MetadataCacheCodec {
                 year = unesc(p[8]).takeIf { it.isNotBlank() },
                 rating = p[9].toDoubleOrNull(),
                 runtimeMinutes = p[10].toIntOrNull(),
-                genres = unesc(p[11]).split('|').filter { it.isNotBlank() },
+                genres = decodePipeList(unesc(p[11])),
                 overview = unesc(p[12]),
                 director = unesc(p[13]).takeIf { it.isNotBlank() },
-                cast = unesc(p[14]).split('|').filter { it.isNotBlank() },
+                cast = decodePipeList(unesc(p[14])),
                 posterUrl = unesc(p[15]).takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
                 backdropUrl = unesc(p[16]).takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
                 stillUrl = unesc(p[17]).takeIf { NetBounds.isAllowedTmdbImageUrl(it) },
@@ -167,6 +167,36 @@ object MetadataCacheCodec {
             )
         }
         return map
+    }
+
+    private fun encodePipeList(values: List<String>): String =
+        values.filter { it.isNotBlank() }.joinToString("|") { v ->
+            v.replace("\\", "\\\\").replace("|", "\\|")
+        }
+
+    private fun decodePipeList(raw: String): List<String> {
+        if (raw.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '\\' && i + 1 < raw.length && (raw[i + 1] == '|' || raw[i + 1] == '\\')) {
+                cur.append(raw[i + 1])
+                i += 2
+            } else if (ch == '|') {
+                val item = cur.toString()
+                if (item.isNotBlank()) out.add(item)
+                cur.clear()
+                i += 1
+            } else {
+                cur.append(ch)
+                i += 1
+            }
+        }
+        val last = cur.toString()
+        if (last.isNotBlank()) out.add(last)
+        return out
     }
 
     private fun esc(s: String): String =
@@ -225,9 +255,9 @@ class TmdbMetadataRepository(
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
     private val negativeKeys = LruCache<String, Boolean>(MAX_NEGATIVE_CACHE_ENTRIES)
 
-    // Bounded LRU in-memory batch caches so an entire TV season resolves in just 2 requests
+    // Bounded LRU in-memory batch caches keyed with language so an entire TV season resolves in just 2 requests
     private val showSummaryCache = LruCache<String, CachedShowInfo>(MAX_SHOW_CACHE_ENTRIES)
-    private val showByIdCache = LruCache<Int, CachedShowInfo>(MAX_SHOW_CACHE_ENTRIES)
+    private val showByIdCache = LruCache<String, CachedShowInfo>(MAX_SHOW_CACHE_ENTRIES)
     private val seasonDetailsCache = LruCache<String, Map<Int, CachedEpisodeInfo>>(MAX_SEASON_CACHE_ENTRIES)
 
     init {
@@ -400,7 +430,8 @@ class TmdbMetadataRepository(
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
 
             val parsed = MediaTitleParser.parse(fileNameOrTitle, folderName, parentFolderName)
-            if (parsed.cleanTitle.length < 2) {
+            val minLen = if (parsed.year != null || parsed.isEpisode) 1 else 2
+            if (parsed.cleanTitle.length < minLen) {
                 markNegativeCached(mediaKey)
                 return@withContext null
             }
@@ -578,8 +609,9 @@ class TmdbMetadataRepository(
     }
 
     private fun fetchShowDetailById(encodedKey: String, tvId: Int, fallbackTitle: String): CachedShowInfo? {
-        synchronized(transientCacheLock) { showByIdCache.get(tvId) }?.let { return it }
         val lang = tmdbLanguage()
+        val idKey = "$lang:$tvId"
+        synchronized(transientCacheLock) { showByIdCache.get(idKey) }?.let { return it }
         val detail = httpGetJson(
             "$API_BASE/tv/$tvId?api_key=$encodedKey&language=$lang&append_to_response=credits"
         ) ?: return null
@@ -614,19 +646,19 @@ class TmdbMetadataRepository(
             availableSeasons = availSeasons,
             numberOfSeasons = numSeasons,
         )
-        synchronized(transientCacheLock) { showByIdCache.put(tvId, info) }
+        synchronized(transientCacheLock) { showByIdCache.put(idKey, info) }
         return info
     }
 
     private fun getOrFetchShow(encodedKey: String, query: ParsedMediaQuery): CachedShowInfo? {
         val normTitle = MediaTitleParser.expandCommonAbbreviations(MediaTitleParser.normalizeForMatch(query.cleanTitle))
         val seasonBucket = query.season?.let { if (it > 10) it.toString() else "std" }.orEmpty()
-        val cacheKey = "$normTitle|${query.year ?: ""}|$seasonBucket"
+        val lang = tmdbLanguage()
+        val cacheKey = "$lang|$normTitle|${query.year ?: ""}|$seasonBucket"
         synchronized(transientCacheLock) { showSummaryCache.get(cacheKey) }?.let { return it }
 
         val encoded = URLEncoder.encode(query.cleanTitle, "UTF-8")
         val yearParam = query.year?.let { "&first_air_date_year=$it" }.orEmpty()
-        val lang = tmdbLanguage()
         var searchJson = httpGetJson(
             "$API_BASE/search/tv?api_key=$encodedKey&language=$lang&query=$encoded$yearParam"
         )
@@ -673,10 +705,10 @@ class TmdbMetadataRepository(
     }
 
     private fun getOrFetchSeason(encodedKey: String, tvId: Int, season: Int): Map<Int, CachedEpisodeInfo> {
-        val seasonKey = "$tvId:$season"
+        val lang = tmdbLanguage()
+        val seasonKey = "$lang:$tvId:$season"
         synchronized(transientCacheLock) { seasonDetailsCache.get(seasonKey) }?.let { return it }
 
-        val lang = tmdbLanguage()
         val json = httpGetJson("$API_BASE/tv/$tvId/season/$season?api_key=$encodedKey&language=$lang")
         val episodes = json?.optJSONArray("episodes") ?: return emptyMap()
         val parsed = HashMap<Int, CachedEpisodeInfo>(episodes.length())

@@ -62,6 +62,7 @@ pub fn lang() -> Lang {
     resolve_lang(OVERRIDE_LANG.load(Ordering::Acquire), sys)
 }
 
+#[allow(dead_code)]
 pub fn is_fr() -> bool {
     lang() == Lang::Fr
 }
@@ -148,6 +149,7 @@ pub fn pick6<'a>(
     pick6_for(lang(), fr, en, es, pt, de, it)
 }
 
+#[allow(dead_code)]
 pub fn pick<'a>(fr: &'a str, en: &'a str) -> &'a str {
     if is_fr() {
         fr

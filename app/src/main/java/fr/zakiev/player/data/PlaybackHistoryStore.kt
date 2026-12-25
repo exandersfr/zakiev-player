@@ -1,6 +1,8 @@
 package fr.zakiev.player.data
 
 import fr.zakiev.player.model.PlaybackRecord
+import fr.zakiev.player.model.RemoteMediaItem
+import fr.zakiev.player.util.NetBounds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,8 +157,10 @@ class PlaybackHistoryStore(private val storageFile: File) {
 
     fun saveRecord(record: PlaybackRecord) {
         synchronized(lock) {
+            val cleanKey = NetBounds.stripQueryAndFragmentIfHttp(record.mediaKey)
             val cleanRecord = record.copy(
-                uriString = record.uriString.substringBefore('?').substringBefore('#')
+                mediaKey = cleanKey,
+                uriString = NetBounds.stripQueryAndFragmentIfHttp(record.uriString),
             )
             val updated = LinkedHashMap(_records.value)
             updated[cleanRecord.mediaKey] = cleanRecord
@@ -213,8 +217,8 @@ class PlaybackHistoryStore(private val storageFile: File) {
                 ?: existing?.durationMs?.takeIf { it > 0L }
                 ?: 60_000L
             val record = PlaybackRecord(
-                mediaKey = mediaKey,
-                uriString = uriString.substringBefore('?').substringBefore('#'),
+                mediaKey = NetBounds.stripQueryAndFragmentIfHttp(mediaKey),
+                uriString = NetBounds.stripQueryAndFragmentIfHttp(uriString),
                 filePath = filePath ?: existing?.filePath,
                 title = title.ifBlank { existing?.title.orEmpty() },
                 positionMs = effectiveDuration,
@@ -241,6 +245,69 @@ class PlaybackHistoryStore(private val storageFile: File) {
             if (filtered.size == _records.value.size) return
             _records.value = filtered
             persistToDisk(filtered.values)
+        }
+    }
+
+    /**
+     * Reconciles local cached remote progress records with fresh progress from Zakiev Bridge
+     * so multi-device playback (PC / TV / phone) and remote "Mark watched" / "Reset" stay in sync.
+     */
+    fun reconcileRemoteProgress(items: List<RemoteMediaItem>, baseUrl: String) {
+        if (items.isEmpty()) return
+        synchronized(lock) {
+            val nowMs = System.currentTimeMillis()
+            val updated = LinkedHashMap(_records.value)
+            var changed = false
+
+            for (item in items) {
+                val key = item.mediaKey
+                val local = updated[key]
+                val remotePos = item.progressPositionMs
+                val remoteDur = item.progressDurationMs
+                val remoteUpdatedMs = item.progressUpdatedAtSec * 1000L
+
+                if (remotePos > 0L && remoteDur > 0L) {
+                    val remoteIsNewer = local == null ||
+                        (remoteUpdatedMs > 0L && remoteUpdatedMs > local.lastPlayedAt) ||
+                        (remoteUpdatedMs == 0L && remotePos > local.positionMs)
+                    if (remoteIsNewer) {
+                        val uriStr = if (baseUrl.isNotBlank()) item.streamUrl(baseUrl, null) else key
+                        val merged = PlaybackRecord(
+                            mediaKey = key,
+                            uriString = NetBounds.stripQueryAndFragmentIfHttp(uriStr),
+                            filePath = null,
+                            title = item.displayTitle,
+                            positionMs = remotePos,
+                            durationMs = remoteDur,
+                            lastPlayedAt = if (remoteUpdatedMs > 0L) remoteUpdatedMs else nowMs,
+                            audioTrackId = local?.audioTrackId,
+                            subtitleTrackId = local?.subtitleTrackId,
+                            subtitleDelayMs = local?.subtitleDelayMs ?: 0L,
+                        )
+                        if (local == null ||
+                            local.positionMs != merged.positionMs ||
+                            local.durationMs != merged.durationMs ||
+                            local.lastPlayedAt != merged.lastPlayedAt
+                        ) {
+                            updated[key] = merged
+                            changed = true
+                        }
+                    }
+                } else if (local != null && local.positionMs > 0L && (nowMs - local.lastPlayedAt) > 15_000L) {
+                    // Server reports progress cleared/reset -> reflect it locally (skip very fresh local writes)
+                    updated.remove(key)
+                    changed = true
+                }
+            }
+
+            if (changed) {
+                val trimmed = updated.values
+                    .sortedByDescending { it.lastPlayedAt }
+                    .take(200)
+                    .associateBy { it.mediaKey }
+                _records.value = trimmed
+                persistToDisk(trimmed.values)
+            }
         }
     }
 

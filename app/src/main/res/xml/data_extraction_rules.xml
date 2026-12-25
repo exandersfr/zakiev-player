@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="playback_history.dat" />
+        <exclude domain="file" path="tmdb_metadata_cache.dat" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="zakiev_bridge_secret_prefs.xml" />
+        <exclude domain="sharedpref" path="zakiev_tmdb_secret_prefs.xml" />
+        <exclude domain="sharedpref" path="zakiev_bridge_meta_prefs.xml" />
+        <exclude domain="file" path="playback_history.dat" />
+        <exclude domain="file" path="tmdb_metadata_cache.dat" />
+    </device-transfer>
+</data-extraction-rules>

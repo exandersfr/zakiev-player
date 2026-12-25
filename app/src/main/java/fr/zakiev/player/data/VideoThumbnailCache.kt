@@ -7,11 +7,14 @@ import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import android.util.Size
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -21,7 +24,8 @@ class VideoThumbnailCache(private val context: Context) {
 
     private val cache: LruCache<String, Bitmap>
     private val decodeSemaphore = Semaphore(3)
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+    private val inFlight = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 
     init {
         val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
@@ -48,31 +52,24 @@ class VideoThumbnailCache(private val context: Context) {
         durationMs: Long = 0L,
     ): Bitmap? {
         cache.get(key)?.let { return it }
-        val newDeferred = CompletableDeferred<Bitmap?>()
-        val existing = inFlight.putIfAbsent(key, newDeferred)
-        if (existing != null) {
-            return existing.await()
-        }
-        return try {
-            val bitmap = withContext(Dispatchers.IO) {
-                cache.get(key)?.let { return@withContext it }
-                decodeSemaphore.withPermit {
-                    cache.get(key)?.let { return@withPermit it }
-                    val decoded = decodeThumbnail(uri, filePath, durationMs)
-                    if (decoded != null) {
-                        cache.put(key, decoded)
+        val deferred = inFlight.computeIfAbsent(key) {
+            decodeScope.async {
+                try {
+                    cache.get(key)?.let { return@async it }
+                    decodeSemaphore.withPermit {
+                        cache.get(key)?.let { return@withPermit it }
+                        val decoded = decodeThumbnail(uri, filePath, durationMs)
+                        if (decoded != null) {
+                            cache.put(key, decoded)
+                        }
+                        decoded
                     }
-                    decoded
+                } finally {
+                    inFlight.remove(key)
                 }
             }
-            newDeferred.complete(bitmap)
-            bitmap
-        } catch (t: Throwable) {
-            newDeferred.complete(null)
-            throw t
-        } finally {
-            inFlight.remove(key, newDeferred)
         }
+        return deferred.await()
     }
 
     private fun decodeThumbnail(uri: Uri, filePath: String?, durationMs: Long): Bitmap? {

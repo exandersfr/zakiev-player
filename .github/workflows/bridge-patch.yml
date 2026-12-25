@@ -18,6 +18,7 @@ permissions:
 jobs:
   build-windows-patch:
     name: Build Zakiev Bridge Micro-Patch (Windows)
+    if: startsWith(github.ref, 'refs/tags/bridge-patch-') || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     outputs:
       bridge_version: ${{ steps.meta.outputs.bridge_version }}
@@ -25,6 +26,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Read Bridge version & BRIDGE_PATCH_REV
         id: meta
@@ -37,6 +40,10 @@ jobs:
             exit 1
           }
           $ver = $cargoMatch.Matches[0].Groups[1].Value
+          if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            Write-Error "Invalid Bridge SemVer version: $ver"
+            exit 1
+          }
           $rev = [int]$patchMatch.Matches[0].Groups[1].Value
           if ($rev -lt 1) {
             Write-Error "BRIDGE_PATCH_REV must be >= 1 for a micro-patch (found $rev)"

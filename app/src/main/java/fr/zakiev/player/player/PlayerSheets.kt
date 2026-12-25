@@ -9,7 +9,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,19 +17,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -54,6 +59,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -61,6 +68,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +76,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,7 +87,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.zakiev.player.R
+import fr.zakiev.player.engine.PlaybackProgress
 import fr.zakiev.player.model.PlayerUiState
 import fr.zakiev.player.model.SleepTimerOption
 import fr.zakiev.player.model.TrackOption
@@ -87,7 +99,9 @@ import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.ui.tv.tvFocusHighlight
+import fr.zakiev.player.util.MediaChapter
 import fr.zakiev.player.util.TimeFormatter
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -98,6 +112,7 @@ enum class PlayerSheetType {
     SUBTITLES,
     SPEED,
     SCALE,
+    CHAPTERS,
     SLEEP_TIMER,
 }
 
@@ -110,6 +125,8 @@ private val DrawerSurfaceColor = Color(0xF214151B)
 fun PlayerBottomSheetHost(
     activeSheet: PlayerSheetType?,
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
     onDismiss: () -> Unit,
     onOpenSheet: (PlayerSheetType) -> Unit,
     onSelectAudio: (Int) -> Unit,
@@ -121,21 +138,28 @@ fun PlayerBottomSheetHost(
     onSelectScaleMode: (VideoScaleMode) -> Unit,
     onToggleManualZoom: (Boolean) -> Unit,
     onResetManualZoom: () -> Unit,
+    onSelectChapter: (MediaChapter) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onSelectCustomSleepTimer: (Int) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
 ) {
     val configuration = LocalConfiguration.current
+    val isTv = LocalIsTv.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp > configuration.screenHeightDp
 
     // Preserve last rendered sheet during landscape exit slide animation
     var renderedSheet by remember { mutableStateOf(activeSheet ?: PlayerSheetType.SETTINGS) }
+    val drawerFocusRequester = remember { FocusRequester() }
     LaunchedEffect(activeSheet) {
         if (activeSheet != null) {
             renderedSheet = activeSheet
+            if (isTv && isLandscape) {
+                runCatching { drawerFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -160,11 +184,9 @@ fun PlayerBottomSheetHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0x52000000))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onDismiss,
-                        )
+                        .pointerInput(Unit) {
+                            detectTapGestures { onDismiss() }
+                        }
                 )
             }
 
@@ -174,7 +196,11 @@ fun PlayerBottomSheetHost(
                 exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .safeDrawingPadding()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End
+                        )
+                    )
                     .padding(end = 10.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Column(
@@ -192,6 +218,9 @@ fun PlayerBottomSheetHost(
                     PlayerSheetContentRouter(
                         sheet = renderedSheet,
                         state = state,
+                        progressFlow = progressFlow,
+                        sleepTimerRemainingFlow = sleepTimerRemainingFlow,
+                        headerFocusRequester = if (isTv) drawerFocusRequester else null,
                         onDismiss = onDismiss,
                         onOpenSheet = onOpenSheet,
                         onSelectAudio = onSelectAudio,
@@ -203,8 +232,10 @@ fun PlayerBottomSheetHost(
                         onSelectScaleMode = onSelectScaleMode,
                         onToggleManualZoom = onToggleManualZoom,
                         onResetManualZoom = onResetManualZoom,
+                        onSelectChapter = onSelectChapter,
                         onToggleAutoPlayNext = onToggleAutoPlayNext,
                         onSelectSleepTimer = onSelectSleepTimer,
+                        onSelectCustomSleepTimer = onSelectCustomSleepTimer,
                         onToggleAutoPip = onToggleAutoPip,
                         onEnterPip = onEnterPip,
                         onEnterBackgroundAudio = onEnterBackgroundAudio,
@@ -236,6 +267,9 @@ fun PlayerBottomSheetHost(
             PlayerSheetContentRouter(
                 sheet = activeSheet,
                 state = state,
+                progressFlow = progressFlow,
+                sleepTimerRemainingFlow = sleepTimerRemainingFlow,
+                headerFocusRequester = null,
                 onDismiss = onDismiss,
                 onOpenSheet = onOpenSheet,
                 onSelectAudio = onSelectAudio,
@@ -247,8 +281,10 @@ fun PlayerBottomSheetHost(
                 onSelectScaleMode = onSelectScaleMode,
                 onToggleManualZoom = onToggleManualZoom,
                 onResetManualZoom = onResetManualZoom,
+                onSelectChapter = onSelectChapter,
                 onToggleAutoPlayNext = onToggleAutoPlayNext,
                 onSelectSleepTimer = onSelectSleepTimer,
+                onSelectCustomSleepTimer = onSelectCustomSleepTimer,
                 onToggleAutoPip = onToggleAutoPip,
                 onEnterPip = onEnterPip,
                 onEnterBackgroundAudio = onEnterBackgroundAudio,
@@ -261,6 +297,9 @@ fun PlayerBottomSheetHost(
 private fun PlayerSheetContentRouter(
     sheet: PlayerSheetType,
     state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgress>,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
+    headerFocusRequester: FocusRequester?,
     onDismiss: () -> Unit,
     onOpenSheet: (PlayerSheetType) -> Unit,
     onSelectAudio: (Int) -> Unit,
@@ -272,8 +311,10 @@ private fun PlayerSheetContentRouter(
     onSelectScaleMode: (VideoScaleMode) -> Unit,
     onToggleManualZoom: (Boolean) -> Unit,
     onResetManualZoom: () -> Unit,
+    onSelectChapter: (MediaChapter) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onSelectCustomSleepTimer: (Int) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onEnterBackgroundAudio: () -> Unit,
@@ -283,6 +324,8 @@ private fun PlayerSheetContentRouter(
     when (sheet) {
         PlayerSheetType.SETTINGS -> SettingsMenuContent(
             state = state,
+            sleepTimerRemainingFlow = sleepTimerRemainingFlow,
+            headerFocusRequester = headerFocusRequester,
             onOpenSheet = onOpenSheet,
             onToggleAutoPlayNext = onToggleAutoPlayNext,
             onToggleAutoPip = onToggleAutoPip,
@@ -301,6 +344,7 @@ private fun PlayerSheetContentRouter(
             title = stringResource(R.string.sheet_audio_tracks),
             emptyMessage = stringResource(R.string.sheet_no_extra_audio),
             tracks = state.audioTracks,
+            headerFocusRequester = headerFocusRequester,
             onBack = goBackToSettings,
             onClose = onDismiss,
             onSelect = {
@@ -312,6 +356,7 @@ private fun PlayerSheetContentRouter(
         PlayerSheetType.SUBTITLES -> SubtitlesSheetContent(
             tracks = state.subtitleTracks,
             subtitleDelayMs = state.subtitleDelayMs,
+            headerFocusRequester = headerFocusRequester,
             onBack = goBackToSettings,
             onClose = onDismiss,
             onSelect = {
@@ -328,6 +373,7 @@ private fun PlayerSheetContentRouter(
 
         PlayerSheetType.SPEED -> SpeedSheetContent(
             currentSpeed = state.playbackSpeed,
+            headerFocusRequester = headerFocusRequester,
             onBack = goBackToSettings,
             onClose = onDismiss,
             onSelect = {
@@ -340,6 +386,7 @@ private fun PlayerSheetContentRouter(
             currentMode = state.scaleMode,
             manualZoomEnabled = state.manualZoomEnabled,
             manualZoomFactor = state.manualZoomFactor,
+            headerFocusRequester = headerFocusRequester,
             onBack = goBackToSettings,
             onClose = onDismiss,
             onToggleManualZoom = onToggleManualZoom,
@@ -353,13 +400,31 @@ private fun PlayerSheetContentRouter(
             },
         )
 
+        PlayerSheetType.CHAPTERS -> ChaptersSheetContent(
+            chapters = state.chapters,
+            progressFlow = progressFlow,
+            headerFocusRequester = headerFocusRequester,
+            onBack = goBackToSettings,
+            onClose = onDismiss,
+            onSelect = { chapter ->
+                onSelectChapter(chapter)
+                onDismiss()
+            },
+        )
+
         PlayerSheetType.SLEEP_TIMER -> SleepTimerSheetContent(
             currentOption = state.sleepTimerOption,
-            remainingMs = state.sleepTimerRemainingMs,
+            currentCustomMinutes = state.sleepTimerCustomMinutes ?: 45,
+            sleepTimerRemainingFlow = sleepTimerRemainingFlow,
+            headerFocusRequester = headerFocusRequester,
             onBack = goBackToSettings,
             onClose = onDismiss,
             onSelect = {
                 onSelectSleepTimer(it)
+                onDismiss()
+            },
+            onSelectCustom = { mins ->
+                onSelectCustomSleepTimer(mins)
                 onDismiss()
             },
         )
@@ -369,6 +434,8 @@ private fun PlayerSheetContentRouter(
 @Composable
 private fun SettingsMenuContent(
     state: PlayerUiState,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
+    headerFocusRequester: FocusRequester?,
     onOpenSheet: (PlayerSheetType) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
@@ -377,6 +444,7 @@ private fun SettingsMenuContent(
     onClose: () -> Unit,
 ) {
     val isTv = LocalIsTv.current
+    val sleepRemainingMs by sleepTimerRemainingFlow.collectAsStateWithLifecycle()
     val activeAudioName = state.audioTracks.firstOrNull { it.isSelected }?.name
         ?: stringResource(R.string.sheet_default)
 
@@ -398,12 +466,17 @@ private fun SettingsMenuContent(
         stringResource(state.scaleMode.labelRes)
     }
 
-    val sleepValue = formatSleepTimerCompactValue(state.sleepTimerOption, state.sleepTimerRemainingMs)
+    val sleepValue = formatSleepTimerCompactValue(
+        option = state.sleepTimerOption,
+        customMinutes = state.sleepTimerCustomMinutes ?: 45,
+        remainingMs = sleepRemainingMs,
+    )
 
     SheetHeader(
         title = stringResource(R.string.settings_title),
         onBack = null,
         onClose = onClose,
+        focusRequester = headerFocusRequester,
     )
 
     Column(
@@ -440,6 +513,15 @@ private fun SettingsMenuContent(
             highlightValue = isCustomScale,
             onClick = { onOpenSheet(PlayerSheetType.SCALE) },
         )
+        if (state.chapters.isNotEmpty()) {
+            CompactSettingsRow(
+                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                label = stringResource(R.string.sheet_chapters),
+                value = stringResource(R.string.sheet_chapters_count, state.chapters.size),
+                highlightValue = false,
+                onClick = { onOpenSheet(PlayerSheetType.CHAPTERS) },
+            )
+        }
         CompactSettingsRow(
             icon = Icons.Rounded.Bedtime,
             label = stringResource(R.string.sheet_sleep_timer),
@@ -532,6 +614,7 @@ private fun CompactSettingsRow(
             fontWeight = if (highlightValue) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 135.dp),
         )
         Spacer(Modifier.width(2.dp))
         Icon(
@@ -580,7 +663,7 @@ private fun CompactSwitchRow(
         Spacer(Modifier.width(8.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             modifier = Modifier.scale(0.82f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
@@ -633,11 +716,12 @@ private fun TrackListContent(
     title: String,
     emptyMessage: String,
     tracks: List<TrackOption>,
+    headerFocusRequester: FocusRequester?,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    SheetHeader(title = title, onBack = onBack, onClose = onClose)
+    SheetHeader(title = title, onBack = onBack, onClose = onClose, focusRequester = headerFocusRequester)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -669,6 +753,7 @@ private fun TrackListContent(
 private fun SubtitlesSheetContent(
     tracks: List<TrackOption>,
     subtitleDelayMs: Long,
+    headerFocusRequester: FocusRequester?,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onSelect: (Int) -> Unit,
@@ -680,6 +765,7 @@ private fun SubtitlesSheetContent(
         title = stringResource(R.string.player_subtitles),
         onBack = onBack,
         onClose = onClose,
+        focusRequester = headerFocusRequester,
     )
     val externalBadge = stringResource(R.string.badge_external)
 
@@ -797,6 +883,7 @@ private fun DelayChip(
 @Composable
 private fun SpeedSheetContent(
     currentSpeed: Float,
+    headerFocusRequester: FocusRequester?,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onSelect: (Float) -> Unit,
@@ -805,6 +892,7 @@ private fun SpeedSheetContent(
         title = stringResource(R.string.sheet_playback_speed),
         onBack = onBack,
         onClose = onClose,
+        focusRequester = headerFocusRequester,
     )
     Column(
         modifier = Modifier
@@ -850,6 +938,8 @@ private fun SpeedSheetContent(
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -898,7 +988,7 @@ private fun ManualZoomToggleRow(
         Spacer(Modifier.width(6.dp))
         Switch(
             checked = enabled,
-            onCheckedChange = onToggle,
+            onCheckedChange = null,
             modifier = Modifier.scale(0.82f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
@@ -913,6 +1003,7 @@ private fun ScaleModeSheetContent(
     currentMode: VideoScaleMode,
     manualZoomEnabled: Boolean,
     manualZoomFactor: Float,
+    headerFocusRequester: FocusRequester?,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onToggleManualZoom: (Boolean) -> Unit,
@@ -925,6 +1016,7 @@ private fun ScaleModeSheetContent(
         title = stringResource(R.string.sheet_format_and_zoom),
         onBack = onBack,
         onClose = onClose,
+        focusRequester = headerFocusRequester,
     )
     Column(
         modifier = Modifier
@@ -980,17 +1072,23 @@ private fun ScaleModeSheetContent(
 }
 
 @Composable
-private fun SleepTimerSheetContent(
-    currentOption: SleepTimerOption,
-    remainingMs: Long?,
+private fun ChaptersSheetContent(
+    chapters: List<MediaChapter>,
+    progressFlow: StateFlow<PlaybackProgress>,
+    headerFocusRequester: FocusRequester?,
     onBack: () -> Unit,
     onClose: () -> Unit,
-    onSelect: (SleepTimerOption) -> Unit,
+    onSelect: (MediaChapter) -> Unit,
 ) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val activeIdx = chapters.indexOfLast { it.startMs <= progress.positionMs }
+        .takeIf { it >= 0 } ?: 0
+
     SheetHeader(
-        title = stringResource(R.string.sheet_sleep_timer),
+        title = stringResource(R.string.sheet_chapters),
         onBack = onBack,
         onClose = onClose,
+        focusRequester = headerFocusRequester,
     )
     Column(
         modifier = Modifier
@@ -998,25 +1096,184 @@ private fun SleepTimerSheetContent(
             .verticalScroll(rememberScrollState())
             .padding(top = 2.dp),
     ) {
-        SleepTimerOption.entries.forEach { option ->
-            val selected = currentOption == option
-            val label = when (option) {
-                SleepTimerOption.OFF -> stringResource(R.string.sheet_sleep_off)
-                SleepTimerOption.END_OF_VIDEO -> stringResource(R.string.sheet_sleep_end_of_video)
-                else -> stringResource(R.string.sheet_sleep_minutes, option.minutes ?: 0)
-            }
-            val badge = if (selected && remainingMs != null && remainingMs > 0L) {
-                TimeFormatter.formatDuration(remainingMs)
-            } else {
-                null
-            }
-            SelectableOptionRow(
-                label = label,
-                badge = badge,
-                selected = selected,
-                onClick = { onSelect(option) },
+        if (chapters.isEmpty()) {
+            Text(
+                text = stringResource(R.string.sheet_no_chapters),
+                color = ZakievColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
+        } else {
+            chapters.forEachIndexed { idx, chapter ->
+                SelectableOptionRow(
+                    label = chapter.name,
+                    badge = TimeFormatter.formatDuration(chapter.startMs),
+                    selected = idx == activeIdx,
+                    onClick = { onSelect(chapter) },
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun SleepTimerSheetContent(
+    currentOption: SleepTimerOption,
+    currentCustomMinutes: Int,
+    sleepTimerRemainingFlow: StateFlow<Long?>,
+    headerFocusRequester: FocusRequester?,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
+    onSelect: (SleepTimerOption) -> Unit,
+    onSelectCustom: (Int) -> Unit,
+) {
+    val isTv = LocalIsTv.current
+    val remainingMs by sleepTimerRemainingFlow.collectAsStateWithLifecycle()
+    var customMinutes by remember(currentCustomMinutes) {
+        mutableIntStateOf(((currentCustomMinutes.coerceIn(5, 240) + 2) / 5) * 5)
+    }
+
+    SheetHeader(
+        title = stringResource(R.string.sheet_sleep_timer),
+        onBack = onBack,
+        onClose = onClose,
+        focusRequester = headerFocusRequester,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+    ) {
+        SleepTimerOption.entries
+            .filter { it != SleepTimerOption.CUSTOM }
+            .forEach { option ->
+                val selected = currentOption == option
+                val label = when (option) {
+                    SleepTimerOption.OFF -> stringResource(R.string.sheet_sleep_off)
+                    SleepTimerOption.END_OF_VIDEO -> stringResource(R.string.sheet_sleep_end_of_video)
+                    else -> stringResource(R.string.sheet_sleep_minutes, option.minutes ?: 0)
+                }
+                val badge = if (selected && remainingMs != null && remainingMs!! > 0L) {
+                    TimeFormatter.formatDuration(remainingMs!!)
+                } else {
+                    null
+                }
+                SelectableOptionRow(
+                    label = label,
+                    badge = badge,
+                    selected = selected,
+                    onClick = { onSelect(option) },
+                )
+            }
+
+        HorizontalDivider(
+            color = ZakievColors.Divider.copy(alpha = 0.75f),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.sheet_sleep_custom_title),
+                    color = ZakievColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (currentOption == SleepTimerOption.CUSTOM && remainingMs != null && remainingMs!! > 0L) {
+                        Text(
+                            text = TimeFormatter.formatDuration(remainingMs!!),
+                            color = ActiveValueAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ZakievColors.SurfaceElevated)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = formatSleepHoursMinutes(customMinutes),
+                        color = ActiveValueAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DelayChip(
+                    label = "-5",
+                    modifier = Modifier.width(42.dp),
+                    onClick = { customMinutes = (customMinutes - 5).coerceAtLeast(5) },
+                )
+                if (!isTv) {
+                    Slider(
+                        value = customMinutes.toFloat(),
+                        onValueChange = { raw ->
+                            customMinutes = ((raw / 5f).roundToInt() * 5).coerceIn(5, 240)
+                        },
+                        valueRange = 5f..240f,
+                        steps = 46,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ZakievColors.Accent,
+                            activeTrackColor = ZakievColors.Accent,
+                            inactiveTrackColor = ZakievColors.SurfaceElevated,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                DelayChip(
+                    label = "+5",
+                    modifier = Modifier.width(42.dp),
+                    onClick = { customMinutes = (customMinutes + 5).coerceAtMost(240) },
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            val applyInteraction = remember { MutableInteractionSource() }
+            Button(
+                onClick = { onSelectCustom(customMinutes) },
+                interactionSource = applyInteraction,
+                colors = ButtonDefaults.buttonColors(containerColor = ZakievColors.Accent),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusHighlight(
+                        shape = RoundedCornerShape(20.dp),
+                        focusedScale = 1.03f,
+                        interactionSource = applyInteraction,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.sheet_sleep_custom_apply, formatSleepHoursMinutes(customMinutes)),
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -1025,6 +1282,7 @@ private fun SheetHeader(
     title: String,
     onBack: (() -> Unit)?,
     onClose: () -> Unit,
+    focusRequester: FocusRequester? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1041,7 +1299,9 @@ private fun SheetHeader(
             if (onBack != null) {
                 TvIconButton(
                     onClick = onBack,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
@@ -1063,7 +1323,15 @@ private fun SheetHeader(
             )
             TvIconButton(
                 onClick = onClose,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier
+                    .size(34.dp)
+                    .then(
+                        if (onBack == null && focusRequester != null) {
+                            Modifier.focusRequester(focusRequester)
+                        } else {
+                            Modifier
+                        }
+                    ),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -1140,10 +1408,26 @@ private fun SelectableOptionRow(
     }
 }
 
+fun formatSleepHoursMinutes(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(1)
+    val h = safe / 60
+    val m = safe % 60
+    return if (h > 0) String.format(Locale.US, "%dh %02d", h, m) else "$m min"
+}
+
 @Composable
-fun formatSleepTimerCompactValue(option: SleepTimerOption, remainingMs: Long?): String = when (option) {
+fun formatSleepTimerCompactValue(
+    option: SleepTimerOption,
+    customMinutes: Int,
+    remainingMs: Long?,
+): String = when (option) {
     SleepTimerOption.OFF -> stringResource(R.string.sheet_sleep_off)
     SleepTimerOption.END_OF_VIDEO -> stringResource(R.string.sheet_sleep_end_short)
+    SleepTimerOption.CUSTOM -> if (remainingMs != null && remainingMs > 0L) {
+        TimeFormatter.formatDuration(remainingMs)
+    } else {
+        formatSleepHoursMinutes(customMinutes)
+    }
     else -> if (remainingMs != null && remainingMs > 0L) {
         TimeFormatter.formatDuration(remainingMs)
     } else {

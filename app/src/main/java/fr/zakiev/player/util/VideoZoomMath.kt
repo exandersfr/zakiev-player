@@ -46,14 +46,18 @@ object VideoZoomMath {
         isRotated90Or270: Boolean,
     ): Pair<Int, Int>? {
         if (rawWidth <= 0 || rawHeight <= 0) return null
-        val orientedW = if (isRotated90Or270) rawHeight else rawWidth
-        val orientedH = if (isRotated90Or270) rawWidth else rawHeight
-        val adjustedW = if (sarNum > 0 && sarDen > 0 && sarNum != sarDen) {
-            ((orientedW.toLong() * sarNum.toLong()) / sarDen.toLong()).toInt().coerceAtLeast(1)
+        // Apply SAR to the original horizontal axis BEFORE applying 90°/270° rotation, bounded to avoid Long->Int overflow
+        val sarAdjustedRawW = if (sarNum > 0 && sarDen > 0 && sarNum != sarDen) {
+            ((rawWidth.toLong() * sarNum.toLong()) / sarDen.toLong()).coerceIn(1L, 32_768L).toInt()
         } else {
-            orientedW
+            rawWidth
         }
-        return adjustedW to orientedH
+        val safeRawH = rawHeight.coerceAtMost(32_768)
+        return if (isRotated90Or270) {
+            safeRawH to sarAdjustedRawW
+        } else {
+            sarAdjustedRawW to safeRawH
+        }
     }
 
     /**

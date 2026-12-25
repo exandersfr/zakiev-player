@@ -251,17 +251,86 @@
       align-items: center;
       margin-bottom: 16px;
     }
-    @media (max-width: 780px) {
+    @media (max-width: 980px) {
       .connect-card { grid-template-columns: 1fr; }
     }
     .status-row {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
       font-weight: 700;
       font-size: 14px;
       margin-bottom: 4px;
     }
+    .clients-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 4px 8px 5px;
+      border-radius: 999px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .clients-pill.active {
+      background: var(--green-soft);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+    .compact-header-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 7px 12px;
+      margin-bottom: 14px;
+      min-height: 42px;
+    }
+    .compact-header-bar.visible { display: flex; }
+    .compact-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .compact-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+    .compact-pin-val {
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: var(--text);
+      user-select: text;
+    }
+    .compact-stats {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+    }
+    .compact-stats .online { color: var(--green); }
+    .compact-stats .offline { color: var(--amber); }
+    .header-hidden { display: none !important; }
     .led-dot {
       width: 9px;
       height: 9px;
@@ -780,6 +849,7 @@
     .episode-actions {
       display: flex;
       gap: 6px;
+      flex-wrap: wrap;
       margin-top: auto;
       padding-top: 4px;
     }
@@ -1073,7 +1143,7 @@
         <div>
           <div class="brand-title">
             <span id="brandServerName">Zakiev Bridge</span>
-            <span class="version-pill" id="versionPill">v2.3.1</span>
+            <span class="version-pill" id="versionPill">v2.4.0</span>
           </div>
           <div class="brand-sub" data-i18n="brandSub">Passerelle PC Windows pour Zakiev Player (zéro copie)</div>
         </div>
@@ -1103,11 +1173,35 @@
       </div>
     </section>
 
-    <section class="connect-card">
+    <!-- Compact 1-line header ("Réduit : Tout") -->
+    <section class="compact-header-bar" id="compactHeaderBar">
+      <div class="compact-group">
+        <span class="led-dot" id="compactLanLed"></span>
+        <span class="lan-chip" id="compactLanUrl">http://127.0.0.1:8765</span>
+        <span class="compact-sep"></span>
+        <span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">PIN</span>
+        <span class="compact-pin-val" id="compactPinDisplay">••••••</span>
+        <button class="btn btn-sm" id="btnCompactTogglePin" data-i18n="pinShow" data-i18n-title="pinToggleTitle" title="Afficher ou masquer">Afficher</button>
+        <button class="btn btn-sm" id="btnCompactCopyPin" data-i18n="pinCopy" data-i18n-title="pinCopyTitle" title="Copier le PIN">Copier</button>
+      </div>
+      <div class="compact-group">
+        <span class="clients-pill" id="compactClientsBadge">0</span>
+        <span class="compact-stats">
+          <span class="online" id="compactStatOnline">0</span>
+          <span style="color:var(--dim);">·</span>
+          <span class="offline" id="compactStatOffline">0</span>
+        </span>
+        <button class="btn btn-sm btn-green" id="btnCompactRefreshTmdb" data-i18n="compactTmdbBtn" data-i18n-title="btnRefreshTmdb" title="Compléter TMDB">TMDB</button>
+        <button class="btn btn-sm" id="btnExpandHeader" data-i18n="headerExpand" data-i18n-title="headerExpandTitle" title="Déplier le panneau de connexion">▼ Déplier</button>
+      </div>
+    </section>
+
+    <section class="connect-card" id="connectCard">
       <div>
         <div class="status-row">
           <span class="led-dot" id="lanLed"></span>
           <span id="lanStatusText" data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
+          <span class="clients-pill" id="clientsBadge">0</span>
         </div>
         <div style="font-size:12px;color:var(--muted);" data-i18n="lanHint">
           Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
@@ -1139,10 +1233,11 @@
       </div>
     </section>
 
-    <section class="drop-hint">
+    <section class="drop-hint" id="dropHint">
       <div data-i18n-html="dropHintHtml"><strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-sm btn-green" id="btnRefreshTmdb" data-i18n="btnRefreshTmdb">Compléter TMDB</button>
+        <button class="btn btn-sm" id="btnCollapseHeader" data-i18n="headerCollapse" data-i18n-title="headerCollapseTitle" title="Passer en affichage réduit">▲ Réduire</button>
       </div>
     </section>
 
@@ -1195,8 +1290,15 @@
       </div>
       <div class="field">
         <label for="cfgPin" data-i18n="cfgPinLabel">Nouveau code PIN (laisser vide pour conserver l'actuel)</label>
-        <input id="cfgPin" type="password" maxlength="32" data-i18n-placeholder="cfgPinPlaceholder" placeholder="Minimum 4 caractères" autocomplete="off" />
+        <input id="cfgPin" type="password" maxlength="32" data-i18n-placeholder="cfgPinPlaceholder" placeholder="Minimum 6 caractères" autocomplete="off" />
         <div class="field-hint" data-i18n="cfgPinHint">Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.</div>
+      </div>
+      <div class="field">
+        <label data-i18n="cfgSessionsLabel">Sessions connectées (Zakiev Player)</label>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div class="field-hint" style="margin-top:0;flex:1;" data-i18n="cfgSessionsHint">Révoque immédiatement tous les appareils appairés sans changer ton PIN.</div>
+          <button class="btn btn-sm btn-danger" id="btnRevokeSessions" data-i18n="btnRevokeSessions">Déconnecter tous les appareils</button>
+        </div>
       </div>
       <div class="field">
         <label for="cfgUiLang" data-i18n="cfgUiLangLabel">Langue de l'interface</label>
@@ -1281,7 +1383,7 @@
         <button class="btn btn-primary btn-sm" id="btnTmdbSearch" data-i18n="btnSearch">Chercher</button>
       </div>
       <div id="tmdbSeRow" style="display:flex;gap:8px;margin-bottom:8px;">
-        <input class="search-input" id="tmdbSeasonInput" type="number" min="1" data-i18n-placeholder="tmdbSeasonPlaceholder" placeholder="Saison (optionnel)" style="min-width:0;" />
+        <input class="search-input" id="tmdbSeasonInput" type="number" min="0" data-i18n-placeholder="tmdbSeasonPlaceholder" placeholder="Saison (optionnel)" style="min-width:0;" />
         <input class="search-input" id="tmdbEpisodeInput" type="number" min="1" data-i18n-placeholder="tmdbEpisodePlaceholder" placeholder="Épisode (optionnel)" style="min-width:0;" />
       </div>
       <div class="tmdb-results" id="tmdbResults"></div>
@@ -1304,7 +1406,7 @@
         </svg>
         <div>
           <h3 style="margin:0;">Zakiev Bridge</h3>
-          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.3.1</div>
+          <div style="font-size:12px;color:var(--muted);" id="aboutVersion">Version 2.4.0</div>
         </div>
       </div>
 
@@ -1342,7 +1444,7 @@
         • Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />
         • Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />
         • Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />
-        • Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC</span>
+        • Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC</span>
       </div>
 
       <div class="modal-footer">

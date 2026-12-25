@@ -43,6 +43,14 @@
       pinFallbackToast: "PIN : {pin}",
       statOnline: "En ligne",
       statOffline: "Hors ligne",
+      clientsZero: "0 appareil connecté",
+      clientsOne: "1 appareil connecté",
+      clientsMany: "{count} appareils connectés",
+      headerCollapse: "▲ Réduire",
+      headerExpand: "▼ Déplier",
+      headerCollapseTitle: "Passer en affichage réduit",
+      headerExpandTitle: "Déplier le panneau de connexion",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Glisser-Déposer actif :</strong> glisse tes films, séries ou dossiers directement dans cette fenêtre. Aucun fichier n'est copié.",
       btnRefreshTmdb: "Compléter TMDB",
       searchPlaceholder: "Rechercher un film, une série, un dossier...",
@@ -65,8 +73,11 @@
       settingsTitle: "Paramètres — Zakiev Bridge",
       cfgServerNameLabel: "Nom affiché sur le réseau Wi-Fi",
       cfgPinLabel: "Nouveau code PIN (laisser vide pour conserver l'actuel)",
-      cfgPinPlaceholder: "Minimum 4 caractères",
+      cfgPinPlaceholder: "Minimum 6 caractères",
       cfgPinHint: "Stocké hashé (Argon2id) et chiffré localement via Windows DPAPI.",
+      cfgSessionsLabel: "Sessions connectées (Zakiev Player)",
+      cfgSessionsHint: "Révoque immédiatement tous les appareils appairés sans changer ton PIN.",
+      btnRevokeSessions: "Déconnecter tous les appareils",
       cfgUiLangLabel: "Langue de l'interface",
       cfgUiLangHint: "S'applique immédiatement à Zakiev Bridge, au lecteur PC et aux fiches TMDB.",
       uiLangAuto: "Auto (langue de Windows)",
@@ -122,7 +133,7 @@
       aboutTmdbTitle: "Attribution TMDB",
       aboutTmdbBody: "Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.",
       aboutLicensesTitle: "Licences open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />• libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />• libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Activer le lecteur vidéo intégré",
       engineDefaultTarget: "tes films et séries",
       engineDescHtml: "Pour lire <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tes films et séries</strong> (MKV 4K HDR, multi-audio, sous-titres internes) directement dans Zakiev Bridge, le moteur open-source <strong>libmpv (LGPL)</strong> doit être téléchargé une seule fois (~28,4 Mo).",
@@ -207,6 +218,14 @@
       pinFallbackToast: "PIN: {pin}",
       statOnline: "Online",
       statOffline: "Offline",
+      clientsZero: "0 connected devices",
+      clientsOne: "1 connected device",
+      clientsMany: "{count} connected devices",
+      headerCollapse: "▲ Collapse",
+      headerExpand: "▼ Expand",
+      headerCollapseTitle: "Switch to compact header",
+      headerExpandTitle: "Expand connection panel",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Drag &amp; Drop active:</strong> drop your movies, series, or folders right into this window. No files are copied.",
       btnRefreshTmdb: "Fetch missing TMDB",
       searchPlaceholder: "Search a movie, series, or folder...",
@@ -229,8 +248,11 @@
       settingsTitle: "Settings — Zakiev Bridge",
       cfgServerNameLabel: "Display name on Wi-Fi network",
       cfgPinLabel: "New PIN code (leave empty to keep current)",
-      cfgPinPlaceholder: "At least 4 characters",
+      cfgPinPlaceholder: "At least 6 characters",
       cfgPinHint: "Stored hashed (Argon2id) and encrypted locally via Windows DPAPI.",
+      cfgSessionsLabel: "Connected sessions (Zakiev Player)",
+      cfgSessionsHint: "Immediately disconnects all paired devices without changing your PIN.",
+      btnRevokeSessions: "Disconnect all devices",
       cfgUiLangLabel: "Interface language",
       cfgUiLangHint: "Applies immediately to Zakiev Bridge, the PC player, and TMDB metadata.",
       uiLangAuto: "Auto (Windows language)",
@@ -286,7 +308,7 @@
       aboutTmdbTitle: "TMDB Attribution",
       aboutTmdbBody: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
       aboutLicensesTitle: "Open-source licenses",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT License<br />• libmpv (on-demand PC video engine) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT License<br />• libmpv (on-demand PC video engine) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Enable built-in video player",
       engineDefaultTarget: "your movies and series",
       engineDescHtml: "To play <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">your movies and series</strong> (4K HDR MKV, multi-audio, embedded subtitles) directly in Zakiev Bridge, the open-source <strong>libmpv (LGPL)</strong> engine must be downloaded once (~28.4 MB).",
@@ -371,6 +393,14 @@
       pinFallbackToast: "PIN: {pin}",
       statOnline: "En línea",
       statOffline: "Sin conexión",
+      clientsZero: "0 dispositivos conectados",
+      clientsOne: "1 dispositivo conectado",
+      clientsMany: "{count} dispositivos conectados",
+      headerCollapse: "▲ Contraer",
+      headerExpand: "▼ Expandir",
+      headerCollapseTitle: "Cambiar a vista compacta",
+      headerExpandTitle: "Expandir panel de conexión",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Arrastrar y soltar activo:</strong> suelta tus películas, series o carpetas aquí. No se copia ningún archivo.",
       btnRefreshTmdb: "Completar TMDB",
       searchPlaceholder: "Buscar película, serie o carpeta...",
@@ -393,8 +423,11 @@
       settingsTitle: "Ajustes — Zakiev Bridge",
       cfgServerNameLabel: "Nombre mostrado en la red Wi-Fi",
       cfgPinLabel: "Nuevo código PIN (dejar vacío para mantener el actual)",
-      cfgPinPlaceholder: "Mínimo 4 caracteres",
+      cfgPinPlaceholder: "Mínimo 6 caracteres",
       cfgPinHint: "Guardado con hash (Argon2id) y cifrado localmente mediante Windows DPAPI.",
+      cfgSessionsLabel: "Sesiones conectadas (Zakiev Player)",
+      cfgSessionsHint: "Desconecta de inmediato todos los dispositivos vinculados sin cambiar tu PIN.",
+      btnRevokeSessions: "Desconectar todos los dispositivos",
       cfgUiLangLabel: "Idioma de la interfaz",
       cfgUiLangHint: "Se aplica al instante a Zakiev Bridge, al reproductor PC y a las fichas TMDB.",
       uiLangAuto: "Auto (idioma de Windows)",
@@ -450,7 +483,7 @@
       aboutTmdbTitle: "Atribución TMDB",
       aboutTmdbBody: "Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB.",
       aboutLicensesTitle: "Licencias de código abierto",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licencia MIT<br />• libmpv (motor de vídeo PC bajo demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licencia MIT<br />• libmpv (motor de vídeo PC bajo demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Activar el reproductor de vídeo integrado",
       engineDefaultTarget: "tus películas y series",
       engineDescHtml: "Para reproducir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tus películas y series</strong> (MKV 4K HDR, multiaudio, subtítulos internos) directamente en Zakiev Bridge, el motor open-source <strong>libmpv (LGPL)</strong> debe descargarse una sola vez (~28,4 MB).",
@@ -535,6 +568,14 @@
       pinFallbackToast: "PIN: {pin}",
       statOnline: "Online",
       statOffline: "Offline",
+      clientsZero: "0 dispositivos conectados",
+      clientsOne: "1 dispositivo conectado",
+      clientsMany: "{count} dispositivos conectados",
+      headerCollapse: "▲ Recolher",
+      headerExpand: "▼ Expandir",
+      headerCollapseTitle: "Alternar para visualização compacta",
+      headerExpandTitle: "Expandir painel de conexão",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Arrastar e soltar ativo:</strong> solte seus filmes, séries ou pastas aqui. Nenhum arquivo é copiado.",
       btnRefreshTmdb: "Completar TMDB",
       searchPlaceholder: "Pesquisar filme, série ou pasta...",
@@ -557,8 +598,11 @@
       settingsTitle: "Configurações — Zakiev Bridge",
       cfgServerNameLabel: "Nome exibido na rede Wi-Fi",
       cfgPinLabel: "Novo código PIN (deixe vazio para manter o atual)",
-      cfgPinPlaceholder: "Mínimo 4 caracteres",
+      cfgPinPlaceholder: "Mínimo 6 caracteres",
       cfgPinHint: "Armazenado com hash (Argon2id) e criptografado localmente via Windows DPAPI.",
+      cfgSessionsLabel: "Sessões conectadas (Zakiev Player)",
+      cfgSessionsHint: "Desconecta imediatamente todos os dispositivos pareados sem alterar seu PIN.",
+      btnRevokeSessions: "Desconectar todos os dispositivos",
       cfgUiLangLabel: "Idioma da interface",
       cfgUiLangHint: "Aplica-se imediatamente ao Zakiev Bridge, ao player PC e às fichas TMDB.",
       uiLangAuto: "Auto (idioma do Windows)",
@@ -614,7 +658,7 @@
       aboutTmdbTitle: "Atribuição TMDB",
       aboutTmdbBody: "Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.",
       aboutLicensesTitle: "Licenças open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licença MIT<br />• libmpv (motor de vídeo PC sob demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licença MIT<br />• libmpv (motor de vídeo PC sob demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Ativar player de vídeo integrado",
       engineDefaultTarget: "seus filmes e séries",
       engineDescHtml: "Para reproduzir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">seus filmes e séries</strong> (MKV 4K HDR, multiáudio, legendas embutidas) diretamente no Zakiev Bridge, o motor open-source <strong>libmpv (LGPL)</strong> precisa ser baixado uma única vez (~28,4 MB).",
@@ -699,6 +743,14 @@
       pinFallbackToast: "PIN: {pin}",
       statOnline: "Online",
       statOffline: "Offline",
+      clientsZero: "0 verbundene Geräte",
+      clientsOne: "1 verbundenes Gerät",
+      clientsMany: "{count} verbundene Geräte",
+      headerCollapse: "▲ Einklappen",
+      headerExpand: "▼ Ausklappen",
+      headerCollapseTitle: "Zur kompakten Ansicht wechseln",
+      headerExpandTitle: "Verbindungsbereich ausklappen",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Drag &amp; Drop aktiv:</strong> Ziehe Filme, Serien oder Ordner direkt in dieses Fenster. Keine Datei wird kopiert.",
       btnRefreshTmdb: "TMDB ergänzen",
       searchPlaceholder: "Film, Serie oder Ordner suchen...",
@@ -721,8 +773,11 @@
       settingsTitle: "Einstellungen — Zakiev Bridge",
       cfgServerNameLabel: "Anzeigename im WLAN",
       cfgPinLabel: "Neuer PIN-Code (leer lassen, um aktuellen zu behalten)",
-      cfgPinPlaceholder: "Mindestens 4 Zeichen",
+      cfgPinPlaceholder: "Mindestens 6 Zeichen",
       cfgPinHint: "Gehasht (Argon2id) und lokal per Windows DPAPI verschlüsselt.",
+      cfgSessionsLabel: "Verbundene Sitzungen (Zakiev Player)",
+      cfgSessionsHint: "Trennt sofort alle gekoppelten Geräte, ohne deine PIN zu ändern.",
+      btnRevokeSessions: "Alle Geräte trennen",
       cfgUiLangLabel: "Sprache der Oberfläche",
       cfgUiLangHint: "Gilt sofort für Zakiev Bridge, den PC-Player und TMDB-Einträge.",
       uiLangAuto: "Auto (Windows-Sprache)",
@@ -778,7 +833,7 @@
       aboutTmdbTitle: "TMDB-Hinweis",
       aboutTmdbBody: "Dieses Produkt verwendet die TMDB-API, wird jedoch weder von TMDB unterstützt noch zertifiziert.",
       aboutLicensesTitle: "Open-Source-Lizenzen",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT-Lizenz<br />• libmpv (PC-Video-Engine bei Bedarf) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT-Lizenz<br />• libmpv (PC-Video-Engine bei Bedarf) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Integrierten Videoplayer aktivieren",
       engineDefaultTarget: "deine Filme und Serien",
       engineDescHtml: "Um <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">deine Filme und Serien</strong> (4K HDR MKV, mehrere Audiospuren, interne Untertitel) direkt in Zakiev Bridge abzuspielen, muss die Open-Source-Engine <strong>libmpv (LGPL)</strong> einmalig heruntergeladen werden (~28,4 MB).",
@@ -863,6 +918,14 @@
       pinFallbackToast: "PIN: {pin}",
       statOnline: "Online",
       statOffline: "Offline",
+      clientsZero: "0 dispositivi connessi",
+      clientsOne: "1 dispositivo connesso",
+      clientsMany: "{count} dispositivi connessi",
+      headerCollapse: "▲ Riduci",
+      headerExpand: "▼ Espandi",
+      headerCollapseTitle: "Passa alla vista compatta",
+      headerExpandTitle: "Espandi pannello di connessione",
+      compactTmdbBtn: "TMDB",
       dropHintHtml: "<strong>Trascinamento attivo:</strong> trascina film, serie o cartelle in questa finestra. Nessun file viene copiato.",
       btnRefreshTmdb: "Completa TMDB",
       searchPlaceholder: "Cerca film, serie o cartella...",
@@ -885,8 +948,11 @@
       settingsTitle: "Impostazioni — Zakiev Bridge",
       cfgServerNameLabel: "Nome mostrato sulla rete Wi-Fi",
       cfgPinLabel: "Nuovo codice PIN (lascia vuoto per mantenere l'attuale)",
-      cfgPinPlaceholder: "Minimo 4 caratteri",
+      cfgPinPlaceholder: "Minimo 6 caratteri",
       cfgPinHint: "Archiviato con hash (Argon2id) e crittografato localmente via Windows DPAPI.",
+      cfgSessionsLabel: "Sessioni connesse (Zakiev Player)",
+      cfgSessionsHint: "Disconnette subito tutti i dispositivi associati senza cambiare il PIN.",
+      btnRevokeSessions: "Disconnetti tutti i dispositivi",
       cfgUiLangLabel: "Lingua dell'interfaccia",
       cfgUiLangHint: "Si applica subito a Zakiev Bridge, al lettore PC e alle schede TMDB.",
       uiLangAuto: "Auto (lingua di Windows)",
@@ -942,7 +1008,7 @@
       aboutTmdbTitle: "Attribuzione TMDB",
       aboutTmdbBody: "Questo prodotto utilizza l'API TMDB ma non è approvato né certificato da TMDB.",
       aboutLicensesTitle: "Licenze open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licenza MIT<br />• libmpv (motore video PC on-demand) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licenza MIT<br />• libmpv (motore video PC on-demand) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Attiva il lettore video integrato",
       engineDefaultTarget: "i tuoi film e serie",
       engineDescHtml: "Per riprodurre <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">i tuoi film e serie</strong> (MKV 4K HDR, multi-audio, sottotitoli interni) direttamente in Zakiev Bridge, il motore open-source <strong>libmpv (LGPL)</strong> va scaricato una sola volta (~28,4 MB).",
@@ -1036,11 +1102,14 @@
 
   const state = {
     serverName: "Zakiev Bridge",
-    version: "2.3.1",
+    version: "2.4.0",
     patchRev: 0,
     port: 8765,
     lanOnline: true,
     lanUrls: [],
+    connectedClients: 0,
+    compactHeaderMode: null, // null = auto-collapse on first connected device, boolean = user pinned
+    headerCompact: false,
     pin: "",
     pinRevealed: false,
     hasBuiltInTmdb: false,
@@ -1122,7 +1191,7 @@
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
       .trim();
     if (base.startsWith("dr ")) return `doctor ${base.slice(3)}`;
     return base;
@@ -1241,11 +1310,13 @@
             previewImage: previewStill,
           };
         });
-      const onlineCount = s.episodes.filter((e) => e.item.isAvailable).length;
-      const offlineCount = s.episodes.length - onlineCount;
-      const hasAnyNoTmdb = s.episodes.some((e) => !e.item.tmdb);
+      const sortedEpisodes = seasons.flatMap((sec) => sec.episodes);
+      const onlineCount = sortedEpisodes.filter((e) => e.item.isAvailable).length;
+      const offlineCount = sortedEpisodes.length - onlineCount;
+      const hasAnyNoTmdb = sortedEpisodes.some((e) => !e.item.tmdb);
       return {
         ...s,
+        episodes: sortedEpisodes,
         seasons,
         onlineCount,
         offlineCount,
@@ -1286,6 +1357,13 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
   }
 
+  function formatClientsLabel(count) {
+    const n = Number(count || 0);
+    if (n <= 0) return t("clientsZero");
+    if (n === 1) return t("clientsOne");
+    return t("clientsMany", { count: n });
+  }
+
   function renderHeaderAndConnection() {
     document.getElementById("brandServerName").textContent = state.serverName || "Zakiev Bridge";
     document.getElementById("versionPill").textContent = `v${state.version}`;
@@ -1302,6 +1380,10 @@
         ? t("lanStatusActive")
         : t("lanStatusOffline", { port: state.port });
     }
+    const compactLanLed = document.getElementById("compactLanLed");
+    if (compactLanLed) {
+      compactLanLed.classList.toggle("offline", !state.lanOnline);
+    }
 
     const lanWrap = document.getElementById("lanUrls");
     lanWrap.innerHTML = "";
@@ -1312,21 +1394,48 @@
       span.textContent = u;
       lanWrap.appendChild(span);
     });
-
-    const pinEl = document.getElementById("pinDisplay");
-    const toggleBtn = document.getElementById("btnTogglePin");
-    if (state.pinRevealed) {
-      pinEl.textContent = state.pin || "—";
-      toggleBtn.textContent = t("pinHide");
-    } else {
-      pinEl.textContent = state.pin ? "•".repeat(state.pin.length) : "—";
-      toggleBtn.textContent = t("pinShow");
+    const compactUrlEl = document.getElementById("compactLanUrl");
+    if (compactUrlEl) {
+      compactUrlEl.textContent = urls[0];
     }
+
+    const pinText = state.pinRevealed
+      ? (state.pin || "—")
+      : (state.pin ? "•".repeat(state.pin.length) : "—");
+    const toggleLabel = state.pinRevealed ? t("pinHide") : t("pinShow");
+    document.getElementById("pinDisplay").textContent = pinText;
+    document.getElementById("btnTogglePin").textContent = toggleLabel;
+    const compactPinEl = document.getElementById("compactPinDisplay");
+    const compactToggleEl = document.getElementById("btnCompactTogglePin");
+    if (compactPinEl) compactPinEl.textContent = pinText;
+    if (compactToggleEl) compactToggleEl.textContent = toggleLabel;
+
+    const clientsText = formatClientsLabel(state.connectedClients);
+    const hasClients = Number(state.connectedClients || 0) > 0;
+    ["clientsBadge", "compactClientsBadge"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.textContent = clientsText;
+        el.classList.toggle("active", hasClients);
+      }
+    });
 
     const online = state.items.filter((i) => i.isAvailable).length;
     const offline = state.items.length - online;
     document.getElementById("statOnline").textContent = String(online);
     document.getElementById("statOffline").textContent = String(offline);
+    const cOn = document.getElementById("compactStatOnline");
+    const cOff = document.getElementById("compactStatOffline");
+    if (cOn) cOn.textContent = String(online);
+    if (cOff) cOff.textContent = String(offline);
+
+    const compact = Boolean(state.headerCompact);
+    const compactBar = document.getElementById("compactHeaderBar");
+    const connectCard = document.getElementById("connectCard");
+    const dropHint = document.getElementById("dropHint");
+    if (compactBar) compactBar.classList.toggle("visible", compact);
+    if (connectCard) connectCard.classList.toggle("header-hidden", compact);
+    if (dropHint) dropHint.classList.toggle("header-hidden", compact);
   }
 
   function renderUpdateBanner() {
@@ -1414,7 +1523,7 @@
 
         const seasonCount = entry.seasons.length;
         const seasonBadge = seasonCount > 1
-          ? `S1–S${entry.seasons[seasonCount - 1].seasonNumber}`
+          ? `S${entry.seasons[0].seasonNumber}–S${entry.seasons[seasonCount - 1].seasonNumber}`
           : `S${entry.seasons[0].seasonNumber}`;
         const ratingBadge = entry.rating
           ? `<span class="badge badge-rating">★ ${Number(entry.rating).toFixed(1)}</span>`
@@ -1506,7 +1615,7 @@
 
   function isItemWatched(item) {
     const p = item?.progress;
-    return Boolean(p && p.positionMs > 0 && p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94);
+    return Boolean(p && p.positionMs > 0 && p.durationMs > 0 && p.positionMs / p.durationMs >= 0.95);
   }
 
   function hasItemProgress(item) {
@@ -1518,7 +1627,7 @@
     if (!p || !p.positionMs || p.positionMs <= 5000) {
       return { isResume: false, label: t("playWatch"), shortLabel: t("playWatch") };
     }
-    if (p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94) {
+    if (p.durationMs > 0 && p.positionMs / p.durationMs >= 0.95) {
       return { isResume: false, label: t("playWatchAgain"), shortLabel: t("playWatchAgain") };
     }
     return {
@@ -1546,7 +1655,7 @@
 
     if (bestWatched) {
       const p = bestWatched.item.progress;
-      const done = p.durationMs > 0 && p.positionMs / p.durationMs >= 0.94;
+      const done = p.durationMs > 0 && p.positionMs / p.durationMs >= 0.95;
       if (done && bestIdx + 1 < onlineEps.length) {
         const next = onlineEps[bestIdx + 1];
         const code = `S${String(next.seasonNumber).padStart(2, "0")}E${String(next.episodeNumber).padStart(2, "0")}`;
@@ -1826,19 +1935,27 @@
   function applyProgressUpdates(updates) {
     if (!updates || typeof updates !== "object") return;
     const rootEl = document.getElementById("catalogList");
-    let detailOrSeriesAffected = false;
+    let needFullViewRefresh = false;
     for (const [id, rawProgress] of Object.entries(updates)) {
       const progress = rawProgress && (Number(rawProgress.positionMs || 0) > 0 || Number(rawProgress.durationMs || 0) > 0)
         ? rawProgress
         : null;
       const item = itemById.get(id);
+      const wasWatched = item ? isItemWatched(item) : false;
+      const hadProgress = item ? hasItemProgress(item) : false;
       if (item) {
         item.progress = progress;
       }
+      const nowWatched = item ? isItemWatched(item) : false;
+      const nowHasProgress = item ? hasItemProgress(item) : false;
+
       if (state.nav.mode === "detail" && state.nav.itemId === id) {
-        detailOrSeriesAffected = true;
-      } else if (state.nav.mode === "series" || state.nav.mode === "season") {
-        detailOrSeriesAffected = true;
+        needFullViewRefresh = true;
+      } else if (state.nav.mode === "series") {
+        needFullViewRefresh = true;
+      } else if (state.nav.mode === "season" && (wasWatched !== nowWatched || hadProgress !== nowHasProgress)) {
+        // Only rebuild season cards when watch/reset action buttons actually change (`P2-M10`)
+        needFullViewRefresh = true;
       }
       if (rootEl) {
         const safeId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&");
@@ -1851,7 +1968,7 @@
         }
       }
     }
-    if (detailOrSeriesAffected) {
+    if (needFullViewRefresh) {
       renderCatalog();
     }
   }
@@ -1862,7 +1979,7 @@
 
     const { entries, seriesMap } = lastBuiltCatalog;
 
-    // Validate current navigation target still exists
+    // Validate current navigation target still exists (`CRASH-B3`)
     if (state.nav.mode === "series" || state.nav.mode === "season") {
       const series = seriesMap.get(state.nav.seriesKey);
       if (!series) {
@@ -1875,7 +1992,7 @@
       }
     } else if (state.nav.mode === "detail") {
       if (!itemById.has(state.nav.itemId)) {
-        state.nav = state.nav.backSeriesKey
+        state.nav = state.nav.backSeriesKey && seriesMap.has(state.nav.backSeriesKey)
           ? { mode: "series", seriesKey: state.nav.backSeriesKey }
           : { mode: "root" };
       }
@@ -1962,17 +2079,20 @@
   document.getElementById("btnPickFolder").addEventListener("click", () => postIpc("pick_folder"));
   document.getElementById("btnRescan").addEventListener("click", () => postIpc("rescan"));
   document.getElementById("btnRefreshTmdb").addEventListener("click", () => postIpc("refresh_missing_tmdb"));
+  document.getElementById("btnCompactRefreshTmdb").addEventListener("click", () => postIpc("refresh_missing_tmdb"));
   document.getElementById("btnRefreshAllTmdb").addEventListener("click", () => {
     document.getElementById("settingsModal").classList.remove("open");
     postIpc("refresh_all_tmdb");
   });
-
-  document.getElementById("btnTogglePin").addEventListener("click", () => {
-    state.pinRevealed = !state.pinRevealed;
-    renderHeaderAndConnection();
+  document.getElementById("btnRevokeSessions").addEventListener("click", () => {
+    postIpc("revoke_all_sessions");
   });
 
-  document.getElementById("btnCopyPin").addEventListener("click", () => {
+  function togglePinVisibility() {
+    state.pinRevealed = !state.pinRevealed;
+    renderHeaderAndConnection();
+  }
+  function copyPinToClipboard() {
     if (!state.pin) return;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard
@@ -1982,6 +2102,24 @@
     } else {
       showToast(t("pinFallbackToast", { pin: state.pin }));
     }
+  }
+
+  document.getElementById("btnTogglePin").addEventListener("click", togglePinVisibility);
+  document.getElementById("btnCompactTogglePin").addEventListener("click", togglePinVisibility);
+  document.getElementById("btnCopyPin").addEventListener("click", copyPinToClipboard);
+  document.getElementById("btnCompactCopyPin").addEventListener("click", copyPinToClipboard);
+
+  document.getElementById("btnCollapseHeader").addEventListener("click", () => {
+    state.compactHeaderMode = true;
+    state.headerCompact = true;
+    renderHeaderAndConnection();
+    postIpc("set_compact_header", { compact: true });
+  });
+  document.getElementById("btnExpandHeader").addEventListener("click", () => {
+    state.compactHeaderMode = false;
+    state.headerCompact = false;
+    renderHeaderAndConnection();
+    postIpc("set_compact_header", { compact: false });
   });
 
   document.getElementById("btnRegenPin").addEventListener("click", () => {
@@ -2237,11 +2375,24 @@
     postIpc("install_engine", { pendingItemId: state.pendingPlayItemId || null });
   });
 
-  // Close modals on backdrop click
+  // Close modals on backdrop click or Escape key
   [settingsModal, tmdbModal, aboutModal].forEach((m) => {
     m.addEventListener("click", (e) => {
       if (e.target === m) m.classList.remove("open");
     });
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (settingsModal.classList.contains("open")) {
+      settingsModal.classList.remove("open");
+    } else if (tmdbModal.classList.contains("open")) {
+      tmdbModal.classList.remove("open");
+    } else if (aboutModal.classList.contains("open")) {
+      aboutModal.classList.remove("open");
+    } else if (engineModal.classList.contains("open") && !document.getElementById("btnCancelEngine").disabled) {
+      engineModal.classList.remove("open");
+      state.pendingPlayItemId = null;
+    }
   });
 
   // Rust -> JS bridge callback
@@ -2263,6 +2414,18 @@
         state.port = evt.port ?? state.port;
         if (typeof evt.lanOnline === "boolean") state.lanOnline = evt.lanOnline;
         state.lanUrls = Array.isArray(evt.lanUrls) ? evt.lanUrls : [];
+        if (typeof evt.connectedClients === "number") {
+          state.connectedClients = evt.connectedClients;
+        }
+        if (typeof evt.compactHeaderMode === "boolean") {
+          state.compactHeaderMode = evt.compactHeaderMode;
+          state.headerCompact = evt.compactHeaderMode;
+        } else if (evt.compactHeaderMode === null) {
+          state.compactHeaderMode = null;
+          if (state.connectedClients > 0) {
+            state.headerCompact = true;
+          }
+        }
         state.pin = evt.pin ?? "";
         state.hasBuiltInTmdb = Boolean(evt.hasBuiltInTmdb);
         state.hasCustomTmdb = Boolean(evt.hasCustomTmdb);
@@ -2280,6 +2443,22 @@
       case "lan_status":
         state.lanOnline = Boolean(evt.online);
         renderHeaderAndConnection();
+        break;
+      case "clients_update":
+        if (typeof evt.connectedClients === "number") {
+          state.connectedClients = evt.connectedClients;
+        }
+        if (evt.autoCollapse && state.compactHeaderMode === null) {
+          state.headerCompact = true;
+        }
+        renderHeaderAndConnection();
+        break;
+      case "header_update":
+        if (typeof evt.compactHeaderMode === "boolean") {
+          state.compactHeaderMode = evt.compactHeaderMode;
+          state.headerCompact = evt.compactHeaderMode;
+          renderHeaderAndConnection();
+        }
         break;
       case "progress_update":
         applyProgressUpdates(evt.updates);

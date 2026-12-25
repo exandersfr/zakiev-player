@@ -20,16 +20,25 @@ object TimeFormatter {
 
     fun formatDelta(deltaMs: Long): String {
         val sign = if (deltaMs >= 0L) "+" else "-"
-        return "$sign${formatDuration(abs(deltaMs))}"
+        val absMs = if (deltaMs == Long.MIN_VALUE) Long.MAX_VALUE else abs(deltaMs)
+        return "$sign${formatDuration(absMs)}"
     }
 
     fun formatFileSize(bytes: Long): String {
-        val isFr = Locale.getDefault().language.equals("fr", ignoreCase = true)
+        val lang = AppLanguageManager.effectiveFormatLanguageCode()
+        val isFr = lang == "fr"
         if (bytes <= 0L) return if (isFr) "0 Mo" else "0 MB"
         val kb = 1024.0
         val mb = kb * 1024.0
         val gb = mb * 1024.0
-        val locale = if (isFr) Locale.FRANCE else Locale.US
+        val locale = when (lang) {
+            "fr" -> Locale.FRANCE
+            "de" -> Locale.GERMANY
+            "it" -> Locale.ITALY
+            "es" -> Locale.forLanguageTag("es-ES")
+            "pt" -> Locale.forLanguageTag("pt-BR")
+            else -> Locale.US
+        }
         return when {
             bytes >= gb -> String.format(locale, if (isFr) "%.2f Go" else "%.2f GB", bytes / gb)
             bytes >= mb -> String.format(locale, if (isFr) "%.0f Mo" else "%.0f MB", bytes / mb)

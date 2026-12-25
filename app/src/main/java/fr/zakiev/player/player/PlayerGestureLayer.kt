@@ -10,6 +10,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import fr.zakiev.player.util.VideoZoomMath
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -64,7 +65,8 @@ fun Modifier.playerGestures(
         coroutineScope {
             val gestureScope = this
             val touchSlop = viewConfiguration.touchSlop
-            val edgeGuardPx = 28.dp.toPx()
+            val edgeGuardVerticalPx = 36.dp.toPx()
+            val edgeGuardHorizontalPx = 38.dp.toPx()
             val doubleTapWindowMs = 240L
             val longPressTimeoutMs = 360L
 
@@ -79,11 +81,16 @@ fun Modifier.playerGestures(
                 val width = size.width.toFloat().coerceAtLeast(1f)
                 val height = size.height.toFloat().coerceAtLeast(1f)
                 val startPos = down.position
-                val startInEdgeGuard = startPos.y < edgeGuardPx || startPos.y > (height - edgeGuardPx)
+                val startInVerticalEdge =
+                    startPos.y < edgeGuardVerticalPx || startPos.y > (height - edgeGuardVerticalPx)
+                val startInHorizontalEdge =
+                    startPos.x < edgeGuardHorizontalPx || startPos.x > (width - edgeGuardHorizontalPx)
+                val startInAnyEdgeGuard = startInVerticalEdge || startInHorizontalEdge
 
                 var dragMode = DragMode.NONE
                 var movedPastSlop = false
                 var longPressActive = false
+                var wasCancelled = false
                 var pinchTriggered = false
                 var manualPinchActive = false
                 var manualZoomStart = 1f
@@ -93,12 +100,16 @@ fun Modifier.playerGestures(
                 var scrubStartPosMs = 0L
                 var scrubTargetMs = 0L
 
-                val longPressJob = gestureScope.launch {
-                    delay(longPressTimeoutMs)
-                    if (!movedPastSlop && dragMode == DragMode.NONE) {
-                        longPressActive = true
-                        pendingSingleTapJob?.cancel()
-                        onLongPressSpeedChange(true)
+                val longPressJob = if (startInAnyEdgeGuard) {
+                    null
+                } else {
+                    gestureScope.launch {
+                        delay(longPressTimeoutMs)
+                        if (!movedPastSlop && !wasCancelled && dragMode == DragMode.NONE) {
+                            longPressActive = true
+                            pendingSingleTapJob?.cancel()
+                            onLongPressSpeedChange(true)
+                        }
                     }
                 }
 
@@ -108,12 +119,19 @@ fun Modifier.playerGestures(
                         val pressedChanges = event.changes.filter { it.pressed }
 
                         if (pressedChanges.isEmpty()) {
+                            if (event.changes.any { it.isConsumed }) {
+                                wasCancelled = true
+                            }
+                            break
+                        }
+                        if (dragMode == DragMode.NONE && !longPressActive && event.changes.any { it.isConsumed }) {
+                            wasCancelled = true
                             break
                         }
 
                         // Two-finger pinch handling
                         if (pressedChanges.size >= 2) {
-                            longPressJob.cancel()
+                            longPressJob?.cancel()
                             if (longPressActive) {
                                 longPressActive = false
                                 onLongPressSpeedChange(false)
@@ -172,7 +190,7 @@ fun Modifier.playerGestures(
                         val distFromStart = (change.position - startPos).getDistance()
                         if (!movedPastSlop && distFromStart > touchSlop) {
                             movedPastSlop = true
-                            longPressJob.cancel()
+                            longPressJob?.cancel()
                             if (longPressActive) {
                                 // Keep 2x active even if finger drifts slightly while holding
                                 change.consume()
@@ -183,12 +201,14 @@ fun Modifier.playerGestures(
                             val dyTotal = change.position.y - startPos.y
 
                             if (abs(dxTotal) > abs(dyTotal) * 1.15f) {
-                                dragMode = DragMode.HORIZONTAL_SEEK
-                                scrubStartPosMs = getCurrentPositionMs()
-                                scrubTargetMs = scrubStartPosMs
-                                totalDragX = dxTotal
-                                onHorizontalScrubStart(scrubStartPosMs)
-                            } else if (!startInEdgeGuard) {
+                                if (!startInHorizontalEdge) {
+                                    dragMode = DragMode.HORIZONTAL_SEEK
+                                    scrubStartPosMs = getCurrentPositionMs()
+                                    scrubTargetMs = scrubStartPosMs
+                                    totalDragX = dxTotal
+                                    onHorizontalScrubStart(scrubStartPosMs)
+                                }
+                            } else if (!startInAnyEdgeGuard) {
                                 dragMode = if (startPos.x < width * 0.5f) {
                                     DragMode.BRIGHTNESS
                                 } else {
@@ -238,13 +258,19 @@ fun Modifier.playerGestures(
                             DragMode.NONE, DragMode.PINCH -> Unit
                         }
                     }
+                } catch (ce: CancellationException) {
+                    wasCancelled = true
+                    throw ce
                 } finally {
-                    longPressJob.cancel()
+                    longPressJob?.cancel()
                     if (longPressActive) {
                         onLongPressSpeedChange(false)
                     }
                     when (dragMode) {
-                        DragMode.HORIZONTAL_SEEK -> onHorizontalScrubEnd(scrubTargetMs)
+                        DragMode.HORIZONTAL_SEEK -> {
+                            // On Android predictive-back/system gesture cancellation, restore starting position
+                            onHorizontalScrubEnd(if (wasCancelled) scrubStartPosMs else scrubTargetMs)
+                        }
                         DragMode.BRIGHTNESS -> onBrightnessDragEnd()
                         DragMode.VOLUME -> onVolumeDragEnd()
                         DragMode.PINCH -> {
@@ -253,7 +279,7 @@ fun Modifier.playerGestures(
                             }
                         }
                         DragMode.NONE -> {
-                            if (!movedPastSlop && !longPressActive) {
+                            if (!wasCancelled && !movedPastSlop && !longPressActive) {
                                 val now = System.currentTimeMillis()
                                 val zone = when {
                                     startPos.x < width * 0.36f -> DoubleTapZone.LEFT

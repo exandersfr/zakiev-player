@@ -19,9 +19,6 @@ import javax.crypto.spec.GCMParameterSpec
 class SecurePrefs(context: Context, prefsName: String) {
 
     private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-    private val keyLock = Any()
-    @Volatile
-    private var cachedSecretKey: SecretKey? = null
     private val valueCache = ConcurrentHashMap<String, String>()
 
     fun hasKey(key: String): Boolean {
@@ -36,7 +33,8 @@ class SecurePrefs(context: Context, prefsName: String) {
             valueCache[key] = ""
             return ""
         }
-        val decrypted = decrypt(raw.removePrefix(PREFIX_ENC)).orEmpty()
+        // Do NOT cache "" if Keystore decryption fails transiently so later calls can retry cleanly
+        val decrypted = decrypt(raw.removePrefix(PREFIX_ENC)) ?: return ""
         valueCache[key] = decrypted
         return decrypted
     }
@@ -47,7 +45,11 @@ class SecurePrefs(context: Context, prefsName: String) {
             prefs.edit().remove(key).apply()
             return
         }
-        val encrypted = encrypt(value) ?: return
+        val encrypted = encrypt(value) ?: run {
+            // If the Keystore key was invalidated by an OEM OS update, regenerate once and retry
+            resetCorruptedKey()
+            encrypt(value)
+        } ?: return
         valueCache[key] = value
         prefs.edit().putString(key, PREFIX_ENC + encrypted).apply()
     }
@@ -114,10 +116,25 @@ class SecurePrefs(context: Context, prefsName: String) {
         String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
     }.getOrNull()
 
+    private fun resetCorruptedKey() {
+        synchronized(keyLock) {
+            cachedSecretKey = null
+            runCatching {
+                val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                if (ks.containsAlias(KEY_ALIAS)) {
+                    ks.deleteEntry(KEY_ALIAS)
+                }
+            }
+        }
+    }
+
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "zakiev_player_prefs_aes256_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val PREFIX_ENC = "enc_v1:"
+        private val keyLock = Any()
+        @Volatile
+        private var cachedSecretKey: SecretKey? = null
     }
 }

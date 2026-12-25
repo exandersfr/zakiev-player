@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zakiev Player</string>
-    <string name="app_name_tv">ZK Player</string>
 
     <!-- Playback notification & actions -->
     <string name="notification_channel_name">Riproduzione video e audio</string>
@@ -44,7 +43,8 @@
     <string name="external_drive_fallback">disco esterno</string>
     <string name="track_audio_numbered">Traccia audio %1$d</string>
     <string name="track_subtitle_numbered">Sottotitoli %1$d</string>
-    <string name="track_disabled">Disattivati</string>
+    <string name="chapter_numbered">Capitolo %1$d</string>
+    <string name="track_disabled">Disattivato</string>
 
     <!-- Remote server & connection errors -->
     <string name="server_err_invalid_auth">Risposta di autenticazione non valida.</string>
@@ -54,6 +54,8 @@
     <string name="server_err_unreachable_network">Zakiev Bridge non raggiungibile. Assicurati che sia avviato sulla stessa rete.</string>
     <string name="server_err_invalid_bridge_addr">Indirizzo Zakiev Bridge non valido (richiesti IP locale o HTTPS).</string>
     <string name="server_err_session_expired">Sessione scaduta o PIN errato.</string>
+    <string name="server_err_identity_changed">Un altro server ha risposto a questo indirizzo. Riconnettiti con il tuo PIN.</string>
+    <string name="server_err_client_update_required">Aggiorna Zakiev Player per connetterti a questa versione di Zakiev Bridge.</string>
     <string name="server_err_too_many_requests">Troppe richieste. Riprova tra qualche secondo.</string>
     <string name="server_err_invalid_url_hint">Indirizzo non valido. Usa un IP locale (es. 192.168.1.42:8765) o HTTPS.</string>
     <string name="server_err_cannot_reach">Impossibile raggiungere Zakiev Bridge su %1$s</string>
@@ -78,9 +80,9 @@
     <string name="banner_sub_loaded">Sottotitoli caricati: %1$s</string>
     <string name="banner_sub_unsupported">Formato sottotitoli non supportato</string>
     <string name="banner_scale_mode">Formato: %1$s</string>
-    <string name="banner_manual_zoom_on">Zoom manuale attivo (pizzica con 2 dita)</string>
+    <string name="banner_manual_zoom_on">Zoom manuale attivo (usa 2 dita)</string>
     <string name="banner_manual_zoom_off">Zoom automatico attivo (adatta ai 4 bordi)</string>
-    <string name="banner_zoom_reset">Zoom ripristinato (100%)</string>
+    <string name="banner_zoom_reset" formatted="false">Zoom ripristinato (100%)</string>
 
     <!-- Common actions & labels -->
     <string name="action_cancel">Annulla</string>
@@ -121,39 +123,36 @@
     <string name="sheet_audio_tracks">Tracce audio</string>
     <string name="sheet_no_extra_audio">Nessuna traccia audio aggiuntiva rilevata.</string>
     <string name="sheet_default">Predefinito</string>
-    <string name="sheet_view_details">Vedi scheda</string>
     <string name="sheet_manual_zoom_percent">Manuale (%1$d%%)</string>
-    <string name="sheet_tmdb_info">Info film / episodio (TMDB)</string>
     <string name="sheet_audio_track">Traccia audio</string>
     <string name="sheet_playback_speed">Velocità di riproduzione</string>
-    <string name="sheet_pip_mode">Modalità Picture-in-Picture</string>
-    <string name="sheet_floating_window">Finestra mobile</string>
-    <string name="sheet_bg_audio">Audio in background</string>
-    <string name="sheet_bg_audio_sub">Ascolta a schermo spento</string>
-    <string name="sheet_auto_pip_title">PiP automatico all\'uscita</string>
-    <string name="sheet_auto_pip_on">Finestra mobile nella schermata Home</string>
-    <string name="sheet_auto_pip_off">Solo audio in background</string>
     <string name="sheet_load_sub_file">Carica file (.srt, .ass, .vtt)</string>
     <string name="sheet_sub_sync">Sincronizzazione</string>
-    <string name="sheet_manual_zoom_pinch">Zoom manuale (pizzico)</string>
-    <string name="sheet_manual_zoom_on" formatted="false">ON: pizzica liberamente dal 100% al 400%</string>
-    <string name="sheet_manual_zoom_off">OFF: pizzica per riempire i 4 bordi automaticamente</string>
+    <string name="sheet_manual_zoom_pinch">Zoom manuale (2 dita)</string>
+    <string name="sheet_manual_zoom_on" formatted="false">ON: fai zoom libero con 2 dita dal 100% al 400%</string>
+    <string name="sheet_manual_zoom_off">OFF: usa 2 dita per riempire automaticamente i 4 bordi</string>
     <string name="sheet_reset_zoom">Ripristina zoom (%1$d%% → 100%%)</string>
     <string name="speed_normal_1x">Normale (1x)</string>
     <string name="sheet_format_and_zoom">Formato e zoom</string>
+    <string name="sheet_chapters">Capitoli</string>
+    <string name="sheet_chapters_count">%1$d capitoli</string>
+    <string name="sheet_no_chapters">Nessun capitolo rilevato in questo video.</string>
     <string name="sheet_sleep_timer">Timer di spegnimento</string>
     <string name="sheet_sleep_off">Disattivato</string>
     <string name="sheet_sleep_minutes">%1$d min</string>
     <string name="sheet_sleep_end_of_video">Fine del video</string>
     <string name="sheet_sleep_end_short">Fine</string>
+    <string name="sheet_sleep_custom_title">Durata personalizzata</string>
+    <string name="sheet_sleep_custom_apply">Applica (%1$s)</string>
     <string name="sheet_auto_next_episode">Prossimo episodio auto</string>
     <string name="sheet_pip_short">PiP</string>
-    <string name="sheet_bg_audio_short">Sfondo</string>
+    <string name="sheet_bg_audio_short">Background</string>
     <string name="sheet_auto_pip_compact">PiP auto</string>
     <string name="player_skip_intro">Salta intro</string>
     <string name="player_next_episode_btn">Prossimo episodio</string>
     <string name="banner_sleep_timer_off">Timer disattivato</string>
     <string name="banner_sleep_timer_minutes">Timer: %1$d min</string>
+    <string name="banner_sleep_timer_custom">Timer: %1$s</string>
     <string name="banner_sleep_timer_end">Pausa alla fine del video</string>
 
     <!-- Player side panels -->
@@ -169,7 +168,7 @@
     <string name="bridge_title_tv">Server PC</string>
     <string name="bridge_title_phone">Zakiev Bridge (PC)</string>
     <string name="bridge_desc_tv">Avvia l\'app server sul PC (stessa rete locale), seleziona il PC qui sotto e inserisci il codice PIN mostrato sul PC.</string>
-    <string name="bridge_desc_phone">Avvia Zakiev Bridge sul tuo PC Windows (stesso Wi-Fi o Tailscale), poi inserisci il codice PIN mostrato nella sua finestra.</string>
+    <string name="bridge_desc_phone">Avvia Zakiev Bridge sul tuo PC Windows (stessa rete locale / Wi-Fi), poi inserisci il codice PIN mostrato nella sua finestra.</string>
     <string name="bridge_download_btn">Scarica Zakiev Bridge</string>
     <string name="bridge_searching_network">Ricerca sulla rete…</string>
     <string name="bridge_search_tv">Cerca il mio PC sulla rete</string>
@@ -191,6 +190,7 @@
     <string name="duration_onboarding_desc">Puoi nascondere automaticamente i video troppo brevi (Reel, registrazioni schermo, clip WhatsApp…) o troppo lunghi nella scheda Dispositivo:</string>
     <string name="duration_onboarding_apply">Applica questo filtro</string>
     <string name="duration_onboarding_disable">Disattiva filtro (mostra tutto)</string>
+    <string name="duration_onboarding_skip">Salta per ora</string>
     <string name="duration_onboarding_hint">Promemoria: puoi modificare questi limiti o attivare/disattivare questa opzione in qualsiasi momento nelle Impostazioni (⚙️).</string>
     <string name="settings_duration_title_tv">Filtro durata (video locali / USB)</string>
     <string name="settings_duration_title_phone">Filtro durata (video del dispositivo)</string>
@@ -199,9 +199,8 @@
     <string name="settings_duration_disabled">Filtro durata disattivato</string>
     <string name="settings_duration_enabled_sub">Disattiva per mostrare tutti i video</string>
     <string name="settings_duration_disabled_sub">Attiva per nascondere i video fuori intervallo</string>
-    <string name="settings_player_zoom_section">Lettore video (zoom pizzico)</string>
-    <string name="settings_manual_zoom_on" formatted="false">ON: pizzica per fare zoom liberamente (dal 100% al 400%).</string>
-    <string name="settings_manual_zoom_off">OFF: pizzica per riempire automaticamente tutti e 4 i bordi senza bande nere.</string>
+    <string name="settings_manual_zoom_on" formatted="false">ON: usa 2 dita per fare zoom liberamente (dal 100% al 400%).</string>
+    <string name="settings_manual_zoom_off">OFF: usa 2 dita per riempire automaticamente tutti e 4 i bordi senza bande nere.</string>
     <string name="settings_tmdb_section">Metadati TMDB (%1$d schede in cache)</string>
     <string name="settings_tmdb_builtin_hint">Chiave TMDB ufficiale integrata attiva. Lascia vuoto o inserisci la tua chiave personale (crittografata in Android Keystore).</string>
     <string name="settings_tmdb_custom_hint">Inserisci la tua chiave API TMDB v3 personale (crittografata in Android Keystore).</string>
@@ -320,7 +319,7 @@
     <string name="audio_lang_pt">Portoghese (PT)</string>
     <string name="audio_lang_de">Tedesco (DE)</string>
     <string name="audio_lang_it">Italiano (IT)</string>
-    <string name="audio_lang_ja">Giapponese / VO (JA)</string>
+    <string name="audio_lang_ja">Giapponese (JA)</string>
     <string name="audio_lang_default">Predefinito del file</string>
 
     <!-- Interface language, playback, sorting & watch controls -->

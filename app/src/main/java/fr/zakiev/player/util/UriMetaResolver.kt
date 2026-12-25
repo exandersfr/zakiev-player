@@ -20,15 +20,18 @@ object UriMetaResolver {
         uri: Uri,
         explicitTitle: String? = null,
         explicitPath: String? = null,
+        allowContentDataPath: Boolean = true,
     ): ResolvedMediaMeta {
-        val resolvedPath = explicitPath?.takeIf { it.isNotBlank() } ?: resolveFilePath(context, uri)
+        val resolvedPath = explicitPath?.takeIf { it.isNotBlank() }
+            ?: if (allowContentDataPath || uri.scheme == "file") resolveFilePath(context, uri) else null
         val rawName = explicitTitle?.takeIf { it.isNotBlank() }
             ?: queryDisplayName(context, uri)
             ?: resolvedPath?.let { File(it).name }
             ?: uri.lastPathSegment
             ?: context.getString(R.string.local_video_fallback)
         val cleanTitle = stripExtension(rawName)
-        val key = resolvedPath?.takeIf { it.isNotBlank() } ?: uri.toString()
+        val key = resolvedPath?.takeIf { it.isNotBlank() }
+            ?: NetBounds.stripQueryAndFragmentIfHttp(uri.toString())
         return ResolvedMediaMeta(
             uri = uri,
             title = cleanTitle,
@@ -74,7 +77,10 @@ object UriMetaResolver {
         if (uri.scheme == "file") {
             return uri.path
         }
-        if (uri.scheme != "content") return null
+        // Only trust _data from Android's system MediaStore provider (blocks third-party ContentProvider _data spoofing)
+        if (uri.scheme != "content" || !uri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true)) {
+            return null
+        }
         return runCatching {
             context.contentResolver.query(
                 uri,

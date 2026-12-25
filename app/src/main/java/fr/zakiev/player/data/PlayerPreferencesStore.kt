@@ -42,6 +42,10 @@ data class PlayerPreferences(
      */
     val autoPlayNextEpisode: Boolean = true,
     /**
+     * Automatically enter Picture-in-Picture when pressing Home during active playback.
+     */
+    val autoPipEnabled: Boolean = true,
+    /**
      * Active sort order for local and remote catalogs.
      */
     val librarySortOrder: LibrarySortOrder = LibrarySortOrder.TITLE,
@@ -60,6 +64,7 @@ class PlayerPreferencesStore(private val context: Context) {
         ),
         appLanguage = AppLanguageManager.getSelectedLanguage(context),
         autoPlayNextEpisode = prefs.getBoolean(KEY_AUTO_PLAY_NEXT_EPISODE, true),
+        autoPipEnabled = prefs.getBoolean(KEY_AUTO_PIP_ENABLED, true),
         librarySortOrder = LibrarySortOrder.fromCode(
             prefs.getString(KEY_LIBRARY_SORT_ORDER, LibrarySortOrder.TITLE.code)
         ),
@@ -99,6 +104,12 @@ class PlayerPreferencesStore(private val context: Context) {
         _preferences.value = _preferences.value.copy(autoPlayNextEpisode = enabled)
     }
 
+    fun setAutoPipEnabled(enabled: Boolean) {
+        if (_preferences.value.autoPipEnabled == enabled) return
+        prefs.edit().putBoolean(KEY_AUTO_PIP_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(autoPipEnabled = enabled)
+    }
+
     fun setLibrarySortOrder(order: LibrarySortOrder) {
         if (_preferences.value.librarySortOrder == order) return
         prefs.edit().putString(KEY_LIBRARY_SORT_ORDER, order.code).apply()
@@ -110,6 +121,7 @@ class PlayerPreferencesStore(private val context: Context) {
         private const val KEY_MANUAL_ZOOM_ENABLED = "manual_zoom_enabled"
         private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_lang"
         private const val KEY_AUTO_PLAY_NEXT_EPISODE = "auto_play_next_episode"
+        private const val KEY_AUTO_PIP_ENABLED = "auto_pip_enabled"
         private const val KEY_LIBRARY_SORT_ORDER = "library_sort_order"
     }
 }

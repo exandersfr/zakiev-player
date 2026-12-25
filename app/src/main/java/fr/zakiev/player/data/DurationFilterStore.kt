@@ -128,7 +128,7 @@ class DurationFilterStore(context: Context) {
         val rawMin = prefs.getInt(KEY_MIN_INDEX, DurationFilterSteps.DEFAULT_MIN_INDEX)
         val rawMax = prefs.getInt(KEY_MAX_INDEX, DurationFilterSteps.DEFAULT_MAX_INDEX)
         val (clampedMin, clampedMax) = DurationFilterSteps.clampRange(rawMin, rawMax)
-        val done = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
+        val done = prefs.getBoolean(KEY_ONBOARDING_DONE, false) || prefs.contains(KEY_ENABLED)
         return DurationFilterConfig(
             enabled = enabled,
             minStepIndex = clampedMin,

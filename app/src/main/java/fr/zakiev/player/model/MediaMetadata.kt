@@ -1,6 +1,7 @@
 package fr.zakiev.player.model
 
 import android.net.Uri
+import fr.zakiev.player.util.AppLanguageManager
 import java.util.Locale
 
 data class MediaMetadata(
@@ -53,10 +54,14 @@ data class MediaMetadata(
 
     companion object {
         fun formatRating(value: Double): String {
-            val locale = if (Locale.getDefault().language.equals("fr", ignoreCase = true)) {
-                Locale.FRANCE
-            } else {
-                Locale.US
+            val lang = AppLanguageManager.effectiveFormatLanguageCode()
+            val locale = when (lang) {
+                "fr" -> Locale.FRANCE
+                "de" -> Locale.GERMANY
+                "it" -> Locale.ITALY
+                "es" -> Locale.forLanguageTag("es-ES")
+                "pt" -> Locale.forLanguageTag("pt-BR")
+                else -> Locale.US
             }
             return String.format(locale, "%.1f", value)
         }
@@ -83,5 +88,9 @@ data class PlaylistItem(
     val isAvailable: Boolean = true,
     val driveLabel: String? = null,
     val remoteSubtitleUrls: List<Pair<String, String>> = emptyList(),
+    val remoteSubtitles: List<RemoteSubtitleItem> = emptyList(),
     val remoteItemId: String? = null,
+    val remoteProgressPositionMs: Long = 0L,
+    val remoteProgressDurationMs: Long = 0L,
+    val remoteProgressUpdatedAtSec: Long = 0L,
 )

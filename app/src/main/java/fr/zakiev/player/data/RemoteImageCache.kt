@@ -5,11 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import fr.zakiev.player.util.NetBounds
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -29,7 +32,8 @@ class RemoteImageCache(context: Context) {
     private val memoryCache: LruCache<String, Bitmap>
     private val diskLock = Any()
     private val fetchSemaphore = Semaphore(5)
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+    private val inFlight = ConcurrentHashMap<String, Deferred<Bitmap?>>()
     private val writesSincePrune = AtomicInteger(0)
     private val tmpFileSeq = AtomicInteger(0)
 
@@ -58,56 +62,49 @@ class RemoteImageCache(context: Context) {
         if (!NetBounds.isAllowedTmdbImageUrl(url)) return null
         memoryCache.get(url)?.let { return it }
 
-        val newDeferred = CompletableDeferred<Bitmap?>()
-        val existing = inFlight.putIfAbsent(url, newDeferred)
-        if (existing != null) {
-            return existing.await()
-        }
-        return try {
-            val result = withContext(Dispatchers.IO) {
-                memoryCache.get(url)?.let { return@withContext it }
+        val deferred = inFlight.computeIfAbsent(url) {
+            loadScope.async {
+                try {
+                    memoryCache.get(url)?.let { return@async it }
 
-                val hashKey = NetBounds.sha256Hex(url.toByteArray(Charsets.UTF_8)).take(32)
-                val diskFile = File(diskDir, "$hashKey.img")
-                if (diskFile.exists() && diskFile.length() in 1..MAX_IMAGE_BYTES) {
-                    val decoded = decodeBoundedFile(diskFile)
-                    if (decoded != null) {
-                        runCatching { diskFile.setLastModified(System.currentTimeMillis()) }
-                        memoryCache.put(url, decoded)
-                        return@withContext decoded
-                    }
-                }
-
-                fetchSemaphore.withPermit {
-                    memoryCache.get(url)?.let { return@withPermit it }
-                    val bytes = downloadBytes(url) ?: return@withPermit null
-                    val decoded = decodeBoundedBytes(bytes) ?: return@withPermit null
-                    synchronized(diskLock) {
-                        runCatching {
-                            val tmp = File(diskDir, "$hashKey.${tmpFileSeq.incrementAndGet()}.tmp")
-                            tmp.writeBytes(bytes)
-                            if (!tmp.renameTo(diskFile)) {
-                                tmp.copyTo(diskFile, overwrite = true)
-                                tmp.delete()
-                            }
-                            if (writesSincePrune.incrementAndGet() >= 12) {
-                                writesSincePrune.set(0)
-                                pruneDiskCacheLocked()
-                            }
+                    val hashKey = NetBounds.sha256Hex(url.toByteArray(Charsets.UTF_8)).take(32)
+                    val diskFile = File(diskDir, "$hashKey.img")
+                    if (diskFile.exists() && diskFile.length() in 1..MAX_IMAGE_BYTES) {
+                        val decoded = decodeBoundedFile(diskFile)
+                        if (decoded != null) {
+                            runCatching { diskFile.setLastModified(System.currentTimeMillis()) }
+                            memoryCache.put(url, decoded)
+                            return@async decoded
                         }
                     }
-                    memoryCache.put(url, decoded)
-                    decoded
+
+                    fetchSemaphore.withPermit {
+                        memoryCache.get(url)?.let { return@withPermit it }
+                        val bytes = downloadBytes(url) ?: return@withPermit null
+                        val decoded = decodeBoundedBytes(bytes) ?: return@withPermit null
+                        synchronized(diskLock) {
+                            runCatching {
+                                val tmp = File(diskDir, "$hashKey.${tmpFileSeq.incrementAndGet()}.tmp")
+                                tmp.writeBytes(bytes)
+                                if (!tmp.renameTo(diskFile)) {
+                                    tmp.copyTo(diskFile, overwrite = true)
+                                    tmp.delete()
+                                }
+                                if (writesSincePrune.incrementAndGet() >= 12) {
+                                    writesSincePrune.set(0)
+                                    pruneDiskCacheLocked()
+                                }
+                            }
+                        }
+                        memoryCache.put(url, decoded)
+                        decoded
+                    }
+                } finally {
+                    inFlight.remove(url)
                 }
             }
-            newDeferred.complete(result)
-            result
-        } catch (t: Throwable) {
-            newDeferred.complete(null)
-            throw t
-        } finally {
-            inFlight.remove(url, newDeferred)
         }
+        return deferred.await()
     }
 
     fun clear() {

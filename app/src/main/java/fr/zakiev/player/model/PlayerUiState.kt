@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import fr.zakiev.player.R
 import fr.zakiev.player.util.ChapterMarkerDetector
 import fr.zakiev.player.util.DetectedPlaybackMarkers
+import fr.zakiev.player.util.MediaChapter
 import org.videolan.libvlc.MediaPlayer
 
 enum class SleepTimerOption(val minutes: Int?) {
@@ -12,7 +13,8 @@ enum class SleepTimerOption(val minutes: Int?) {
     MIN_30(30),
     MIN_45(45),
     MIN_60(60),
-    END_OF_VIDEO(-1);
+    END_OF_VIDEO(-1),
+    CUSTOM(null);
 
     val isActive: Boolean
         get() = this != OFF
@@ -83,8 +85,10 @@ data class PlayerUiState(
     val currentPlaylistIndex: Int = -1,
     val isSeriesPlaylist: Boolean = false,
     val autoPlayNextEpisode: Boolean = true,
+    val chapters: List<MediaChapter> = emptyList(),
     val playbackMarkers: DetectedPlaybackMarkers = DetectedPlaybackMarkers(),
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
+    val sleepTimerCustomMinutes: Int? = null,
     val sleepTimerRemainingMs: Long? = null,
     val sleepTimerEndedPlayback: Boolean = false,
     val resumedFromMs: Long? = null,
@@ -104,17 +108,35 @@ data class PlayerUiState(
     val hasMultipleEpisodes: Boolean
         get() = playlist.size > 1
 
+    val previousAvailablePlaylistIndex: Int?
+        get() {
+            if (currentPlaylistIndex <= 0) return null
+            for (i in (currentPlaylistIndex - 1) downTo 0) {
+                if (playlist[i].isAvailable) return i
+            }
+            return null
+        }
+
+    val nextAvailablePlaylistIndex: Int?
+        get() {
+            if (currentPlaylistIndex < 0) return null
+            for (i in (currentPlaylistIndex + 1) until playlist.size) {
+                if (playlist[i].isAvailable) return i
+            }
+            return null
+        }
+
     val hasPreviousInPlaylist: Boolean
-        get() = currentPlaylistIndex > 0
+        get() = previousAvailablePlaylistIndex != null
 
     val hasNextInPlaylist: Boolean
-        get() = currentPlaylistIndex >= 0 && currentPlaylistIndex < playlist.lastIndex
+        get() = nextAvailablePlaylistIndex != null
 
     val nextPlaylistItem: PlaylistItem?
-        get() = if (hasNextInPlaylist) playlist[currentPlaylistIndex + 1] else null
+        get() = nextAvailablePlaylistIndex?.let { playlist.getOrNull(it) }
 
     val previousPlaylistItem: PlaylistItem?
-        get() = if (hasPreviousInPlaylist) playlist[currentPlaylistIndex - 1] else null
+        get() = previousAvailablePlaylistIndex?.let { playlist.getOrNull(it) }
 
     val canAutoPlayNext: Boolean
         get() = isSeriesPlaylist && autoPlayNextEpisode && hasNextInPlaylist && !sleepTimerEndedPlayback

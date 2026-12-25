@@ -54,6 +54,7 @@ class PlaybackService : Service() {
     private var lastSessionPosSyncMs: Long = -1L
     private var lastSessionSyncElapsedMs: Long = 0L
     private var isForegroundStarted: Boolean = false
+    private var hasPostedNotification: Boolean = false
 
     private val app: ZakievApp
         get() = application as ZakievApp
@@ -85,11 +86,18 @@ class PlaybackService : Service() {
         val state = app.playerController.state.value
         if (state.hasMedia) {
             updateMediaSession(state)
-            postForegroundNotification(state)
-        } else if (!isForegroundStarted) {
+            postForegroundNotification(state, fromStartCommand = true)
+        } else {
             // Safeguard for Android 8+ startForegroundService contract
-            val placeholder = buildNotification(state)
-            startForegroundCompat(placeholder)
+            if (!isForegroundStarted) {
+                val placeholder = buildNotification(state)
+                startForegroundCompat(placeholder)
+            }
+            if (isForegroundStarted) {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                isForegroundStarted = false
+            }
+            hasPostedNotification = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -197,8 +205,12 @@ class PlaybackService : Service() {
                     lastMetaKey = null
                     lastMetaArtwork = null
                     if (isForegroundStarted) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                         isForegroundStarted = false
+                    }
+                    if (hasPostedNotification) {
+                        runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+                        hasPostedNotification = false
                     }
                     return@collectLatest
                 }
@@ -207,16 +219,16 @@ class PlaybackService : Service() {
                 loadArtworkIfNeeded(state)
                 updateMediaSession(state)
 
-                val shouldUpdateNotif = !isForegroundStarted ||
-                    lastNotifiedPlaying != state.isPlaying ||
+                val shouldUpdateNotif = !hasPostedNotification ||
+                    lastNotifiedPlaying != (state.isPlaying || state.isBuffering) ||
                     lastNotifiedTitle != state.title ||
                     lastNotifiedDuration != state.durationMs
 
                 if (shouldUpdateNotif) {
-                    lastNotifiedPlaying = state.isPlaying
+                    lastNotifiedPlaying = (state.isPlaying || state.isBuffering)
                     lastNotifiedTitle = state.title
                     lastNotifiedDuration = state.durationMs
-                    postForegroundNotification(state)
+                    postForegroundNotification(state, fromStartCommand = false)
                 }
             }
         }
@@ -243,7 +255,7 @@ class PlaybackService : Service() {
                         val latest = app.playerController.state.value
                         if (latest.hasMedia) {
                             updateMediaSession(latest)
-                            postForegroundNotification(latest)
+                            postForegroundNotification(latest, fromStartCommand = false)
                         }
                     }
                 }
@@ -262,7 +274,7 @@ class PlaybackService : Service() {
                 val latest = app.playerController.state.value
                 if (latest.hasMedia) {
                     updateMediaSession(latest)
-                    postForegroundNotification(latest)
+                    postForegroundNotification(latest, fromStartCommand = false)
                 }
             }
         }
@@ -340,36 +352,48 @@ class PlaybackService : Service() {
         }
     }
 
-    private fun postForegroundNotification(state: PlayerUiState) {
+    private fun postForegroundNotification(state: PlayerUiState, fromStartCommand: Boolean) {
         val notification = buildNotification(state)
-        if (state.isPlaying) {
+        val keepForeground = state.isPlaying || state.isBuffering
+        if (keepForeground) {
             if (!isForegroundStarted) {
-                startForegroundCompat(notification)
+                val started = startForegroundCompat(notification)
+                if (!started) {
+                    // Android 12–16 background FGS restriction fallback: update notification safely without crashing
+                    runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+                }
             } else {
-                notificationManager.notify(NOTIFICATION_ID, notification)
+                runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
             }
+            hasPostedNotification = true
         } else {
-            if (!isForegroundStarted) {
-                // Satisfy startForegroundService contract first, then detach cleanly so paused notif is swipeable
+            // Only enter foreground briefly when strictly required by startForegroundService() in onStartCommand
+            if (fromStartCommand && !isForegroundStarted) {
                 startForegroundCompat(notification)
             }
-            stopForeground(STOP_FOREGROUND_DETACH)
-            isForegroundStarted = false
-            notificationManager.notify(NOTIFICATION_ID, notification)
+            if (isForegroundStarted) {
+                runCatching { stopForeground(STOP_FOREGROUND_DETACH) }
+                isForegroundStarted = false
+            }
+            runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+            hasPostedNotification = true
         }
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-        isForegroundStarted = true
+    private fun startForegroundCompat(notification: Notification): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundStarted = true
+            true
+        }.getOrDefault(false)
     }
 
     private fun buildNotification(state: PlayerUiState): Notification {
@@ -415,9 +439,11 @@ class PlaybackService : Service() {
             )
             .setLargeIcon(currentArtwork)
             .setContentIntent(contentIntent)
+            .setDeleteIntent(servicePendingIntent(ACTION_STOP, 5))
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
-            .setOngoing(state.isPlaying)
+            .setOngoing(state.isPlaying || state.isBuffering)
             .setShowWhen(false)
             .addAction(rewindAction)
             .addAction(playPauseAction)
@@ -433,7 +459,7 @@ class PlaybackService : Service() {
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, PlaybackService::class.java).setAction(action)
-        return PendingIntent.getService(
+        return PendingIntent.getForegroundService(
             this,
             requestCode,
             intent,

@@ -8,9 +8,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,15 +18,19 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,7 +49,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +61,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -76,6 +88,9 @@ import fr.zakiev.player.ui.tv.LocalIsTv
 import fr.zakiev.player.ui.tv.TvIconButton
 import fr.zakiev.player.ui.tv.tvClickable
 import fr.zakiev.player.util.TimeFormatter
+import kotlinx.coroutines.launch
+
+private val InfoBannerScrimBrush = Brush.verticalGradient(listOf(Color.Transparent, Color(0xB30E0E13)))
 
 enum class PlayerSidePanelType {
     NONE,
@@ -107,8 +122,20 @@ fun PlayerSidePanelOverlay(
     val isVisible = panelType != PlayerSidePanelType.NONE
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    // Preserve last rendered panel content during slide-out exit animation
+    var renderedPanel by remember {
+        mutableStateOf(
+            panelType.takeIf { it != PlayerSidePanelType.NONE } ?: PlayerSidePanelType.EPISODES
+        )
+    }
+    LaunchedEffect(panelType) {
+        if (panelType != PlayerSidePanelType.NONE) {
+            renderedPanel = panelType
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // Click-outside scrim (left area stays visible so the video keeps playing cleanly)
+        // Click-outside scrim (left area stays visible so the video keeps playing cleanly; non-focusable on TV)
         AnimatedVisibility(
             visible = isVisible,
             enter = fadeIn(),
@@ -118,11 +145,9 @@ fun PlayerSidePanelOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0x4D000000))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClose,
-                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures { onClose() }
+                    }
             )
         }
 
@@ -142,9 +167,13 @@ fun PlayerSidePanelOverlay(
                     .pointerInput(Unit) {
                         detectTapGestures { /* Consume touch taps inside panel without stealing D-Pad focus */ }
                     }
-                    .safeDrawingPadding(),
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End
+                        )
+                    ),
             ) {
-                when (panelType) {
+                when (renderedPanel) {
                     PlayerSidePanelType.EPISODES -> EpisodesPanelContent(
                         folderName = folderName,
                         playlist = playlist,
@@ -217,6 +246,8 @@ private fun EpisodesPanelContent(
                 color = Color.White,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             val subtitle = buildString {
                 if (folderName.isNotBlank()) append(folderName)
@@ -384,8 +415,16 @@ private fun EpisodeDrawerRow(
                 )
             }
 
-            if (record != null) {
-                when (ResumePolicy.watchStatus(record.positionMs, record.durationMs)) {
+            val remoteUpdatedMs = item.remoteProgressUpdatedAtSec * 1000L
+            val (effectivePos, effectiveDur) = when {
+                item.remoteProgressDurationMs > 0L && (record == null || remoteUpdatedMs > record.lastPlayedAt) ->
+                    item.remoteProgressPositionMs to item.remoteProgressDurationMs
+                record != null && record.durationMs > 0L ->
+                    record.positionMs to record.durationMs
+                else -> 0L to 0L
+            }
+            if (effectiveDur > 0L) {
+                when (ResumePolicy.watchStatus(effectivePos, effectiveDur)) {
                     WatchStatus.UNWATCHED -> Unit
                     WatchStatus.COMPLETED -> {
                         Box(
@@ -397,7 +436,7 @@ private fun EpisodeDrawerRow(
                         )
                     }
                     WatchStatus.IN_PROGRESS -> {
-                        val frac = ResumePolicy.progressFraction(record.positionMs, record.durationMs)
+                        val frac = ResumePolicy.progressFraction(effectivePos, effectiveDur)
                             .coerceIn(0.04f, 1f)
                         Box(
                             modifier = Modifier
@@ -488,6 +527,8 @@ private fun MediaInfoPanelContent(
             color = Color.White,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (hasEpisodes) {
@@ -524,10 +565,49 @@ private fun MediaInfoPanelContent(
 
     HorizontalDivider(color = Color(0x22FFFFFF))
 
+    val infoScrollState = rememberScrollState()
+    val infoScope = rememberCoroutineScope()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .then(
+                if (isTv) {
+                    Modifier
+                        .focusable()
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                when (keyEvent.key) {
+                                    Key.DirectionDown -> {
+                                        infoScope.launch {
+                                            infoScrollState.animateScrollTo(
+                                                (infoScrollState.value + 160).coerceAtMost(infoScrollState.maxValue)
+                                            )
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        if (infoScrollState.value > 0) {
+                                            infoScope.launch {
+                                                infoScrollState.animateScrollTo(
+                                                    (infoScrollState.value - 160).coerceAtLeast(0)
+                                                )
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
+            .verticalScroll(infoScrollState)
             .padding(14.dp),
     ) {
         if (metadata == null) {
@@ -565,9 +645,7 @@ private fun MediaInfoPanelContent(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xB30E0E13)))
-                        )
+                        .background(InfoBannerScrimBrush)
                 )
                 metadata.formattedRating?.let { rating ->
                     Row(

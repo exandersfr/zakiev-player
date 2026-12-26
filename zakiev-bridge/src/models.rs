@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const BRIDGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Internal micro-patch revision for same-version hotfixes (0 = base release, 1+ = hotfix).
-pub const BRIDGE_PATCH_REV: u32 = 0;
+pub const BRIDGE_PATCH_REV: u32 = 1;
 /// Additive LAN protocol contract version (kept backwards-compatible across app/Bridge versions).
 pub const BRIDGE_API_VERSION: u32 = 1;
 pub const MIN_CLIENT_API_VERSION: u32 = 1;

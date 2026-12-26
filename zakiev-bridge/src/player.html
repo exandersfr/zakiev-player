@@ -196,19 +196,39 @@
       position: absolute;
       bottom: 0; left: 0; right: 0;
       background: linear-gradient(0deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.48) 62%, rgba(0, 0, 0, 0) 100%);
-      padding: 34px 20px 16px;
+      padding: 24px 20px 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
-      pointer-events: auto;
+      pointer-events: none;
+    }
+
+    .seek-top-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      margin-bottom: -2px;
+      pointer-events: none;
+    }
+    .icon-btn.fs-corner-btn {
+      width: 36px;
+      height: 36px;
+      background: rgba(15, 17, 23, 0.56);
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+    .icon-btn.fs-corner-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+      border-color: rgba(255, 255, 255, 0.28);
     }
 
     .seek-wrap {
       position: relative;
+      z-index: 5;
       height: 22px;
       display: flex;
       align-items: center;
       cursor: pointer;
+      pointer-events: auto;
     }
     .seek-track {
       position: relative;
@@ -288,6 +308,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 14px;
+      pointer-events: auto;
     }
     .bottom-left, .bottom-right {
       display: flex;
@@ -391,7 +412,7 @@
     .next-ep-toast {
       position: absolute;
       right: 22px;
-      bottom: 92px;
+      bottom: 138px;
       z-index: 28;
       background: var(--panel-bg);
       border: 1px solid rgba(255, 59, 29, 0.5);
@@ -402,7 +423,9 @@
       flex-direction: column;
       gap: 9px;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+      transition: bottom 0.2s ease;
     }
+    .stage.controls-hidden .next-ep-toast { bottom: 92px; }
     .next-ep-toast.show { display: flex; }
     .next-ep-head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #ff7a63; }
     .next-ep-title { font-size: 13.5px; font-weight: 700; color: #fff; }
@@ -442,7 +465,13 @@
     }
     .smart-overlay-pill.show { display: inline-flex; }
     .smart-overlay-pill.left { left: 22px; }
-    .smart-overlay-pill.right { right: 22px; border-color: rgba(255, 59, 29, 0.55); }
+    .smart-overlay-pill.right {
+      right: 22px;
+      bottom: 138px;
+      border-color: rgba(255, 59, 29, 0.55);
+      transition: bottom 0.2s ease;
+    }
+    .stage.controls-hidden .smart-overlay-pill.right { bottom: 94px; }
     .smart-overlay-main {
       display: inline-flex;
       align-items: center;
@@ -773,9 +802,6 @@
           <button class="icon-btn" id="btnSettings" data-i18n-title="titleSettings" title="Audio, sous-titres, vitesse &amp; format">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
-          <button class="icon-btn" id="btnFullscreen" data-i18n-title="titleFullscreen" title="Plein écran (F)">
-            <svg id="fsIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-          </button>
           <span class="top-divider"></span>
           <button class="icon-btn" id="btnMinimize" data-i18n-title="titleMinimize" title="Réduire la fenêtre">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>
@@ -807,6 +833,11 @@
 
       <!-- Bottom seekbar & bar -->
       <div class="bottom-scrim">
+        <div class="seek-top-actions">
+          <button class="icon-btn fs-corner-btn" id="btnFullscreen" data-i18n-title="titleFullscreen" title="Plein écran (F)">
+            <svg id="fsIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
+        </div>
         <div class="seek-wrap" id="seekWrap">
           <div class="seek-tooltip" id="seekTooltip">00:00</div>
           <div class="seek-track">

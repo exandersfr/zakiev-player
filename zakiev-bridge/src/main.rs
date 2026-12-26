@@ -231,7 +231,7 @@ mod win_instance {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, FindWindowW, GetWindowPlacement, PeekMessageW, PostMessageW,
         RegisterWindowMessageW, SetWindowPlacement, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
-        SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        SW_HIDE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
         WPF_RESTORETOMAXIMIZED,
     };
 
@@ -411,6 +411,26 @@ mod win_instance {
         }
     }
 
+    pub fn is_hwnd_maximized(hwnd: isize) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        if unsafe { GetWindowPlacement(hwnd as HWND, &mut wp) } == 0 {
+            return false;
+        }
+        wp.showCmd == SW_SHOWMAXIMIZED as u32
+    }
+
+    pub fn restore_if_maximized(hwnd: isize) {
+        if is_hwnd_maximized(hwnd) {
+            unsafe {
+                let _ = ShowWindow(hwnd as HWND, SW_RESTORE);
+            }
+        }
+    }
+
     pub fn pump_pending_messages() {
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
@@ -447,6 +467,10 @@ mod win_instance {
         _show: bool,
     ) {
     }
+    pub fn is_hwnd_maximized(_hwnd: isize) -> bool {
+        false
+    }
+    pub fn restore_if_maximized(_hwnd: isize) {}
     pub fn pump_pending_messages() {}
 }
 
@@ -3024,8 +3048,10 @@ fn main() {
             if want_maximized_default {
                 window.set_maximized(true);
             }
-            window.set_visible(true);
         }
+        // Keep `tao`'s internal `WindowFlags::VISIBLE` in sync with Win32 `SetWindowPlacement`/
+        // `ShowWindow` so later `set_decorations`/`set_fullscreen` flag diffs never hide `main_hwnd`.
+        window.set_visible(true);
         initial_placement_applied = true;
     }
 
@@ -3202,6 +3228,8 @@ fn main() {
 
     let mut mpv_player: Option<MpvPlayer> = None;
     let mut player_active = false;
+    let mut maximized_before_fullscreen = false;
+    let mut placement_before_fullscreen: Option<SavedPlacement> = None;
     let mut last_media_json: Option<String> = None;
     let current_playing_id: Arc<std::sync::Mutex<Option<String>>> =
         Arc::new(std::sync::Mutex::new(None));
@@ -3256,6 +3284,7 @@ fn main() {
                         want_maximized_default,
                         true,
                     );
+                    window.set_visible(true);
                     initial_placement_applied = true;
                 } else {
                     window.set_visible(true);
@@ -3455,6 +3484,10 @@ fn main() {
                         }
                         Err(err) => {
                             player_active = false;
+                            maximized_before_fullscreen = false;
+                            placement_before_fullscreen = None;
+                            #[cfg(target_os = "windows")]
+                            window.set_undecorated_shadow(true);
                             window.set_decorations(true);
                             win_video_host::sync_video_and_overlay(
                                 main_hwnd,
@@ -3528,10 +3561,23 @@ fn main() {
                 last_media_json = None;
                 push_player_event(&px_player, serde_json::json!({ "type": "reset" }));
 
-                if window.fullscreen().is_some() {
+                let was_fs = window.fullscreen().is_some();
+                if was_fs {
                     window.set_fullscreen(None);
                 }
+                #[cfg(target_os = "windows")]
+                window.set_undecorated_shadow(true);
                 window.set_decorations(true);
+                let saved_pre_fs = placement_before_fullscreen.take();
+                if was_fs {
+                    if maximized_before_fullscreen {
+                        window.set_maximized(true);
+                    } else if let Some(mut p) = saved_pre_fs {
+                        p.maximized = false;
+                        win_instance::apply_window_placement(main_hwnd, Some(p), false, true);
+                    }
+                }
+                maximized_before_fullscreen = false;
                 win_video_host::sync_video_and_overlay(
                     main_hwnd,
                     video_hwnd,
@@ -3704,11 +3750,39 @@ fn main() {
                 }
                 PlayerIpcCommand::ToggleFullscreen => {
                     let next_fs = window.fullscreen().is_none();
-                    window.set_fullscreen(if next_fs {
-                        Some(Fullscreen::Borderless(None))
+                    if next_fs {
+                        let current_monitor = window.current_monitor();
+                        let was_max =
+                            window.is_maximized() || win_instance::is_hwnd_maximized(main_hwnd);
+                        maximized_before_fullscreen = was_max;
+                        // `tao-0.30.8`'s `set_fullscreen` uses `WINDOWPLACEMENT::default()` (`length == 0`),
+                        // which fails silently on Windows. Capture normal bounds explicitly so exiting
+                        // fullscreen from a non-maximized window always restores its exact rect.
+                        placement_before_fullscreen =
+                            win_instance::capture_window_placement(main_hwnd);
+                        if was_max {
+                            // `tao`'s Windows WM_NCCALCSIZE clips maximized borderless windows to
+                            // `rcWork` (excluding the taskbar). Restore out of maximized state
+                            // before entering fullscreen so the client rect covers 100% of the monitor.
+                            window.set_maximized(false);
+                            win_instance::restore_if_maximized(main_hwnd);
+                        }
+                        #[cfg(target_os = "windows")]
+                        window.set_undecorated_shadow(false);
+                        window.set_fullscreen(Some(Fullscreen::Borderless(current_monitor)));
                     } else {
-                        None
-                    });
+                        window.set_fullscreen(None);
+                        #[cfg(target_os = "windows")]
+                        window.set_undecorated_shadow(true);
+                        let saved_pre_fs = placement_before_fullscreen.take();
+                        if maximized_before_fullscreen {
+                            maximized_before_fullscreen = false;
+                            window.set_maximized(true);
+                        } else if let Some(mut p) = saved_pre_fs {
+                            p.maximized = false;
+                            win_instance::apply_window_placement(main_hwnd, Some(p), false, true);
+                        }
+                    }
                     win_video_host::sync_video_and_overlay(
                         main_hwnd,
                         video_hwnd,
@@ -3722,7 +3796,9 @@ fn main() {
                     );
                     let px_sync = px_player.clone();
                     rt_player.spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(70)).await;
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        let _ = px_sync.send_event(UiEvent::SyncPlayerGeometry);
+                        tokio::time::sleep(Duration::from_millis(120)).await;
                         let _ = px_sync.send_event(UiEvent::SyncPlayerGeometry);
                     });
                 }

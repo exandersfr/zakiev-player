@@ -585,6 +585,8 @@
     dragSecs: 0,
     controlsHidden: false,
     hideTimer: null,
+    lastMouseX: -1,
+    lastMouseY: -1,
     hudTimer: null,
     clickTimer: null,
     nextCountdownTimer: null,
@@ -610,13 +612,32 @@
     }
   }
 
+  function clearHideTimer() {
+    if (pState.hideTimer != null) {
+      clearTimeout(pState.hideTimer);
+      pState.hideTimer = null;
+    }
+  }
+
   function showControls(autoHide = true) {
     pState.controlsHidden = false;
     $("stage").classList.remove("controls-hidden", "cursor-hidden");
-    clearTimeout(pState.hideTimer);
-    if (autoHide && !pState.mpv.paused && !pState.drawerMode && !pState.draggingSeek) {
+    clearHideTimer();
+    if (
+      autoHide &&
+      !pState.mpv.paused &&
+      !pState.drawerMode &&
+      !pState.draggingSeek &&
+      !pState.nextCountdownTimer
+    ) {
       pState.hideTimer = setTimeout(() => {
-        if (!pState.mpv.paused && !pState.drawerMode && !pState.draggingSeek) {
+        pState.hideTimer = null;
+        if (
+          !pState.mpv.paused &&
+          !pState.drawerMode &&
+          !pState.draggingSeek &&
+          !pState.nextCountdownTimer
+        ) {
           pState.controlsHidden = true;
           $("stage").classList.add("controls-hidden", "cursor-hidden");
         }
@@ -628,6 +649,9 @@
     clearInterval(pState.nextCountdownTimer);
     pState.nextCountdownTimer = null;
     $("nextEpToast").classList.remove("show");
+    if (!pState.mpv.paused && !pState.controlsHidden && pState.hideTimer == null) {
+      showControls(true);
+    }
   }
 
   function findPlaylistNeighbors() {
@@ -852,6 +876,14 @@
 
     if (s.paused) {
       showControls(false);
+    } else if (
+      !pState.controlsHidden &&
+      pState.hideTimer == null &&
+      !pState.drawerMode &&
+      !pState.draggingSeek &&
+      !pState.nextCountdownTimer
+    ) {
+      showControls(true);
     }
 
     updateSmartOverlays();
@@ -1138,7 +1170,13 @@
   // Event handlers
   // =========================================================================
 
-  $("stage").addEventListener("mousemove", () => showControls(true));
+  // Ignore stationary synthetic mousemove events fired by WebView2/Blink on DOM updates
+  $("stage").addEventListener("mousemove", (e) => {
+    if (e.clientX === pState.lastMouseX && e.clientY === pState.lastMouseY) return;
+    pState.lastMouseX = e.clientX;
+    pState.lastMouseY = e.clientY;
+    showControls(true);
+  });
 
   // Click on video surface: single click toggles play/pause (or closes drawer); double click toggles fullscreen; press-and-hold -> 2x speed!
   const surface = $("clickSurface");
@@ -1563,8 +1601,12 @@
         break;
       case "state":
         if (msg.state) {
+          const wasPaused = Boolean(pState.mpv.paused);
           pState.mpv = { ...pState.mpv, ...msg.state };
           updatePlaybackChrome();
+          if (wasPaused && !pState.mpv.paused) {
+            showControls(true);
+          }
         }
         break;
       case "fullscreen":

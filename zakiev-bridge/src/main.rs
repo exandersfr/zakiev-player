@@ -2833,13 +2833,15 @@ fn main() {
     let state = Arc::new(AppState::load_or_init(data_dir()));
     let (init_ui_lang, init_min_to_tray, init_launch_startup, saved_placement, want_maximized_default) = {
         let cfg = state.config.blocking_read();
+        // Always launch maximized by default (preserving saved monitor / normal restore bounds
+        // if the user chooses to unmaximize manually during the session).
         let placement = match (cfg.window_x, cfg.window_y, cfg.window_width, cfg.window_height) {
             (Some(x), Some(y), Some(w), Some(h)) => Some(SavedPlacement {
                 x,
                 y,
                 width: w,
                 height: h,
-                maximized: cfg.window_maximized,
+                maximized: true,
             }),
             _ => None,
         };
@@ -2848,7 +2850,7 @@ fn main() {
             cfg.minimize_to_tray,
             cfg.launch_at_startup,
             placement,
-            cfg.window_maximized,
+            true,
         )
     };
     i18n::set_override_code(&init_ui_lang);
@@ -3405,12 +3407,19 @@ fn main() {
                 };
 
                 // Hide library WebView, remove Windows titlebar (cinema mode: hides Windows close X),
+                // maximize to full screen work area (windowed maximized, not borderless fullscreen),
                 // and expose dedicated Win32 child video host HWND.
                 let _ = webview.set_visible(false);
-                if !player_active {
-                    window.set_decorations(false);
-                }
+                let entering_player = !player_active;
                 player_active = true;
+                if entering_player {
+                    window.set_decorations(false);
+                    if window.fullscreen().is_none()
+                        && !(window.is_maximized() || win_instance::is_hwnd_maximized(main_hwnd))
+                    {
+                        window.set_maximized(true);
+                    }
+                }
                 win_video_host::sync_video_and_overlay(
                     main_hwnd,
                     video_hwnd,

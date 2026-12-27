@@ -563,9 +563,9 @@ mod win_video_host {
     use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, BLACK_BRUSH, HBRUSH};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, RegisterClassW, SetWindowPos,
-        ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IsWindowVisible,
+        RegisterClassW, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_HIDE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     };
 
     unsafe extern "system" fn video_host_wnd_proc(
@@ -621,7 +621,8 @@ mod win_video_host {
         is_minimized: bool,
     ) {
         unsafe {
-            if !active || is_minimized {
+            let main_visible = main_hwnd != 0 && IsWindowVisible(main_hwnd as HWND) != 0;
+            if !active || is_minimized || !main_visible {
                 ShowWindow(overlay_hwnd as HWND, SW_HIDE);
                 if !active && video_hwnd != 0 {
                     ShowWindow(video_hwnd as HWND, SW_HIDE);
@@ -3260,10 +3261,25 @@ fn main() {
                     save_placement_to_config_sync(captured, &st_exit, &rt_exit);
 
                     if tray_flag_close.load(Ordering::Acquire) {
+                        // Always hide any player overlay before minimizing main window to tray.
+                        win_video_host::sync_video_and_overlay(
+                            main_hwnd,
+                            video_hwnd,
+                            overlay_hwnd,
+                            false,
+                            true,
+                        );
                         window.set_visible(false);
                         tray_icon.notify_minimized_once();
                         return;
                     }
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        false,
+                        true,
+                    );
                     tray_icon.destroy();
                     if let Some(p) = mpv_player.take() {
                         persist_active_playback_sync(&p, &current_playing_id, &st_exit, &rt_exit);
@@ -3275,6 +3291,15 @@ fn main() {
                     }
                     single_instance_guard.release();
                     *control_flow = ControlFlow::Exit;
+                } else {
+                    // CloseRequested on overlay window when playback is inactive -> force hide overlay.
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        false,
+                        false,
+                    );
                 }
             }
             Event::UserEvent(UiEvent::TrayRestore) => {
@@ -3405,6 +3430,19 @@ fn main() {
                     );
                     return;
                 };
+
+                if !window.is_visible() {
+                    // Main window was closed to tray while playback preparation was in flight;
+                    // abort so an orphaned transparent player overlay can never appear alone.
+                    win_video_host::sync_video_and_overlay(
+                        main_hwnd,
+                        video_hwnd,
+                        overlay_hwnd,
+                        false,
+                        true,
+                    );
+                    return;
+                }
 
                 // Hide library WebView, remove Windows titlebar (cinema mode: hides Windows close X),
                 // maximize to full screen work area (windowed maximized, not borderless fullscreen),
@@ -3554,7 +3592,17 @@ fn main() {
                 });
             }
             Event::UserEvent(UiEvent::ClosePlayback) => {
+                // Always hide the overlay immediately — even if `player_active` is already false
+                // — so an orphaned transparent overlay can always be dismissed cleanly.
+                win_video_host::sync_video_and_overlay(
+                    main_hwnd,
+                    video_hwnd,
+                    overlay_hwnd,
+                    false,
+                    false,
+                );
                 if !player_active {
+                    let _ = webview.set_visible(true);
                     return;
                 }
                 // Persist final position and release libmpv immediately (0 VRAM / 0 CPU in library & tray, P2-M10)

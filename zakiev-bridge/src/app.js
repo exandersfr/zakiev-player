@@ -16,6 +16,7 @@
   const I18N = {
     fr: {
       brandSub: "Passerelle PC Windows pour Zakiev Player (zéro copie)",
+      brandHomeTitle: "Retour à l'accueil de la bibliothèque",
       btnPickFiles: "+ Fichiers",
       btnPickFolder: "+ Dossier",
       btnRescan: "Actualiser",
@@ -191,6 +192,7 @@
     },
     en: {
       brandSub: "Windows PC bridge for Zakiev Player (zero copy)",
+      brandHomeTitle: "Back to library home",
       btnPickFiles: "+ Files",
       btnPickFolder: "+ Folder",
       btnRescan: "Refresh",
@@ -366,6 +368,7 @@
     },
     es: {
       brandSub: "Pasarela PC Windows para Zakiev Player (sin copias)",
+      brandHomeTitle: "Volver al inicio de la biblioteca",
       btnPickFiles: "+ Archivos",
       btnPickFolder: "+ Carpeta",
       btnRescan: "Actualizar",
@@ -541,6 +544,7 @@
     },
     pt: {
       brandSub: "Ponte PC Windows para o Zakiev Player (zero cópia)",
+      brandHomeTitle: "Voltar ao início da biblioteca",
       btnPickFiles: "+ Arquivos",
       btnPickFolder: "+ Pasta",
       btnRescan: "Atualizar",
@@ -716,6 +720,7 @@
     },
     de: {
       brandSub: "Windows-PC-Bridge für Zakiev Player (ohne Kopieren)",
+      brandHomeTitle: "Zurück zur Bibliotheks-Startseite",
       btnPickFiles: "+ Dateien",
       btnPickFolder: "+ Ordner",
       btnRescan: "Aktualisieren",
@@ -891,6 +896,7 @@
     },
     it: {
       brandSub: "Bridge PC Windows per Zakiev Player (zero copie)",
+      brandHomeTitle: "Torna alla home della libreria",
       btnPickFiles: "+ File",
       btnPickFolder: "+ Cartella",
       btnRescan: "Aggiorna",
@@ -2136,6 +2142,26 @@
       renderCatalog();
     }, 120);
   });
+
+  const brandHomeBtn = document.getElementById("btnBrandHome");
+  if (brandHomeBtn) {
+    brandHomeBtn.addEventListener("click", () => {
+      if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      state.nav = { mode: "root" };
+      state.filter = "all";
+      state.search = "";
+      const searchEl = document.getElementById("searchInput");
+      if (searchEl) searchEl.value = "";
+      document.querySelectorAll(".chip[data-filter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.filter === "all");
+      });
+      renderCatalog();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
 
   document.querySelectorAll(".chip[data-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {

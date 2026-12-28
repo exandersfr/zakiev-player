@@ -211,6 +211,35 @@
       color: #86efac;
     }
     .btn-green:hover { background: rgba(34, 197, 94, 0.24); }
+    .btn-peers {
+      background: rgba(34, 197, 94, 0.1);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #e2f9ea;
+    }
+    .btn-peers:hover {
+      background: rgba(34, 197, 94, 0.18);
+      border-color: rgba(34, 197, 94, 0.7);
+    }
+    .btn-peers.zero {
+      background: var(--elevated);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-peers.zero:hover { background: #232732; border-color: #3a4050; }
+    .peer-count-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.22);
+      color: #86efac;
+    }
+    .peer-count-pill.amber {
+      background: rgba(245, 158, 11, 0.22);
+      color: #fcd34d;
+    }
     .btn-danger {
       background: rgba(239, 68, 68, 0.14);
       border-color: rgba(239, 68, 68, 0.4);
@@ -257,15 +286,80 @@
       border: 1px solid var(--border);
       border-radius: 16px;
       padding: 16px 18px;
+      margin-bottom: 16px;
+    }
+    .connect-top {
       display: grid;
       grid-template-columns: 1.3fr 1fr auto;
       gap: 16px;
       align-items: center;
-      margin-bottom: 16px;
     }
     @media (max-width: 980px) {
-      .connect-card { grid-template-columns: 1fr; }
+      .connect-top { grid-template-columns: 1fr; }
     }
+    .connect-pc-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 11px;
+      border-top: 1px solid var(--border);
+    }
+    .connect-pc-note {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pc-chips-scroll {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .pc-chips-scroll::-webkit-scrollbar { display: none; }
+    .pc-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--elevated);
+      color: #c2c8d4;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s, border-color 0.14s, color 0.14s;
+    }
+    .pc-chip:hover { border-color: #404759; color: var(--text); }
+    .pc-chip.active {
+      background: rgba(34, 197, 94, 0.16);
+      border-color: rgba(34, 197, 94, 0.68);
+      color: var(--text);
+    }
+    .pc-chip.offline { opacity: 0.72; }
+    .pc-chip.offline.active {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.7);
+      color: #fef3c7;
+      opacity: 1;
+    }
+    .dot-sm {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot-sm.green { background: var(--green); }
+    .dot-sm.amber { background: var(--amber); }
     .status-row {
       display: flex;
       align-items: center;
@@ -299,7 +393,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -307,12 +401,16 @@
       margin-bottom: 14px;
       min-height: 42px;
     }
+    @media (max-width: 920px) {
+      .compact-header-bar { flex-wrap: wrap; }
+    }
     .compact-header-bar.visible { display: flex; }
     .compact-group {
       display: flex;
       align-items: center;
       gap: 8px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      flex-shrink: 0;
       min-width: 0;
     }
     .compact-sep {
@@ -1111,6 +1209,273 @@
     }
     .legal-block h4 { color: var(--text); font-size: 13px; margin-bottom: 4px; }
 
+    /* Bridge PC <-> PC badges, offline panel & modal */
+    .badge-pc-local {
+      background: rgba(15, 18, 25, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #e2e8f0;
+      max-width: 112px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge-pc-remote {
+      background: rgba(14, 116, 144, 0.36);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #bae6fd;
+      max-width: 118px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge-pc-merged {
+      background: rgba(34, 197, 94, 0.24);
+      border: 1px solid rgba(34, 197, 94, 0.62);
+      color: #bbf7d0;
+      max-width: 132px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .offline-peer-panel {
+      background: var(--surface);
+      border: 1.5px dashed #383f52;
+      border-radius: 16px;
+      padding: 44px 22px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .offline-peer-panel h3 { color: var(--text); font-size: 16px; margin-bottom: 6px; }
+    .offline-peer-panel p { font-size: 13px; margin-bottom: 14px; }
+    .modal-wide { max-width: 580px; }
+    .peers-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .peers-head h3 { margin-bottom: 3px; }
+    .peers-sub { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .peers-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 12px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+    .peer-card {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+    }
+    .peer-card.is-off { background: #161820; border-color: #272b36; }
+    .peer-card.is-hidden { opacity: 0.68; }
+    .peer-card-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .peer-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: rgba(34, 197, 94, 0.12);
+      border: 1px solid rgba(34, 197, 94, 0.34);
+      display: grid;
+      place-items: center;
+      color: var(--green);
+      flex-shrink: 0;
+    }
+    .peer-card.is-off .peer-icon {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.36);
+      color: var(--amber);
+    }
+    .peer-info { flex: 1; min-width: 0; }
+    .peer-name-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .peer-name { font-size: 13.5px; font-weight: 700; color: var(--text); }
+    .peer-status-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .peer-card.is-off .peer-status-pill {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+    }
+    .peer-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .peer-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .vis-btn {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 5.5px 10px 6.5px;
+      border-radius: 8px;
+      border: 1px solid rgba(34, 197, 94, 0.48);
+      background: rgba(34, 197, 94, 0.14);
+      color: #86efac;
+      cursor: pointer;
+      min-width: 68px;
+      text-align: center;
+    }
+    .vis-btn:hover { background: rgba(34, 197, 94, 0.22); }
+    .vis-btn.masked {
+      border-color: #363c4d;
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .vis-btn.masked:hover { color: var(--text); }
+    .kebab-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: #cbd5e1;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .kebab-btn:hover { background: #232732; color: #fff; }
+    .kebab-menu {
+      position: absolute;
+      right: 12px;
+      top: 46px;
+      background: #101218;
+      border: 1px solid #353b4b;
+      border-radius: 10px;
+      padding: 5px;
+      min-width: 175px;
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.65);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .kebab-menu.open { display: flex; }
+    .kebab-item {
+      background: transparent;
+      border: none;
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .kebab-item:hover { background: #1f2430; }
+    .kebab-item.danger { color: #fca5a5; }
+    .peer-inline-form {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      border-top: 1px solid #2a303f;
+    }
+    .peer-inline-input {
+      flex: 1;
+      min-width: 120px;
+      background: #11131a;
+      border: 1px solid #353b4b;
+      border-radius: 8px;
+      padding: 6.5px 9px;
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .peer-inline-input:focus { border-color: var(--accent); }
+    .peers-discovery-box {
+      background: #151922;
+      border: 1px solid #273043;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .peers-discovery-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #93c5fd;
+      margin-bottom: 8px;
+    }
+    .peers-discovered-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .peer-disc-row {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .peer-disc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .peer-guard-note {
+      background: rgba(34, 197, 94, 0.06);
+      border: 1px solid rgba(34, 197, 94, 0.25);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 11.5px;
+      color: #b7c4d6;
+      line-height: 1.45;
+      margin-bottom: 10px;
+    }
+    .peer-guard-note strong { color: #86efac; }
+    .peer-error-banner {
+      display: none;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.42);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 12px;
+      color: #fecaca;
+      margin-bottom: 10px;
+    }
+    .peer-error-banner.visible { display: block; }
+    .peer-manual-form {
+      display: none;
+      background: var(--elevated);
+      border: 1px solid #2e3444;
+      border-radius: 10px;
+      padding: 10px;
+      gap: 7px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .peer-manual-form.open { display: flex; }
+
     .toast {
       position: fixed;
       bottom: 20px;
@@ -1164,6 +1529,10 @@
       <div class="actions">
         <button class="btn btn-primary" id="btnPickFiles" data-i18n="btnPickFiles">+ Fichiers</button>
         <button class="btn" id="btnPickFolder" data-i18n="btnPickFolder">+ Dossier</button>
+        <button class="btn btn-peers zero" id="btnPeers" type="button">
+          <span data-i18n="btnPeers">Autres PC</span>
+          <span class="peer-count-pill" id="peerCountPill" style="display:none;"></span>
+        </button>
         <button class="btn" id="btnRescan" data-i18n="btnRescan">Actualiser</button>
         <button class="btn" id="btnSettings" data-i18n="btnSettings">Paramètres</button>
         <button class="btn" id="btnAbout" data-i18n="btnAbout">À propos</button>
@@ -1185,7 +1554,7 @@
       </div>
     </section>
 
-    <!-- Compact 1-line header ("Réduit : Tout") -->
+    <!-- Compact 1-line header ("Réduit : Tout" + inline PC source chips when multi-PC active) -->
     <section class="compact-header-bar" id="compactHeaderBar">
       <div class="compact-group">
         <span class="led-dot" id="compactLanLed"></span>
@@ -1195,10 +1564,12 @@
         <span class="compact-pin-val" id="compactPinDisplay">••••••</span>
         <button class="btn btn-sm" id="btnCompactTogglePin" data-i18n="pinShow" data-i18n-title="pinToggleTitle" title="Afficher ou masquer">Afficher</button>
         <button class="btn btn-sm" id="btnCompactCopyPin" data-i18n="pinCopy" data-i18n-title="pinCopyTitle" title="Copier le PIN">Copier</button>
-      </div>
-      <div class="compact-group">
         <span class="clients-pill" id="compactClientsBadge">0</span>
-        <span class="compact-stats">
+      </div>
+      <span class="compact-sep" id="compactPcSep" style="display:none;"></span>
+      <div class="pc-chips-scroll" id="compactPcChips" style="display:none;"></div>
+      <div class="compact-group">
+        <span class="compact-stats" id="compactStatsWrap">
           <span class="online" id="compactStatOnline">0</span>
           <span style="color:var(--dim);">·</span>
           <span class="offline" id="compactStatOffline">0</span>
@@ -1209,39 +1580,46 @@
     </section>
 
     <section class="connect-card" id="connectCard">
-      <div>
-        <div class="status-row">
-          <span class="led-dot" id="lanLed"></span>
-          <span id="lanStatusText" data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
-          <span class="clients-pill" id="clientsBadge">0</span>
-        </div>
-        <div style="font-size:12px;color:var(--muted);" data-i18n="lanHint">
-          Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
-        </div>
-        <div class="lan-urls" id="lanUrls"></div>
-      </div>
-
-      <div class="pin-box">
+      <div class="connect-top">
         <div>
-          <div class="pin-label" data-i18n="pinLabel">Code PIN d'accès</div>
-          <div class="pin-value" id="pinDisplay">••••••</div>
+          <div class="status-row">
+            <span class="led-dot" id="lanLed"></span>
+            <span id="lanStatusText" data-i18n="lanStatusActive">Serveur LAN actif — prêt pour Zakiev Player</span>
+            <span class="clients-pill" id="clientsBadge">0</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);" data-i18n="lanHint">
+            Détection automatique en Wi-Fi (UDP 8766) ou saisis cette adresse dans Zakiev Player :
+          </div>
+          <div class="lan-urls" id="lanUrls"></div>
         </div>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm" id="btnTogglePin" data-i18n="pinShow" data-i18n-title="pinToggleTitle" title="Afficher ou masquer">Afficher</button>
-          <button class="btn btn-sm" id="btnCopyPin" data-i18n="pinCopy" data-i18n-title="pinCopyTitle" title="Copier le PIN">Copier</button>
-          <button class="btn btn-sm" id="btnRegenPin" data-i18n="pinNew" data-i18n-title="pinNewTitle" title="Générer un nouveau PIN">Nouveau</button>
+
+        <div class="pin-box">
+          <div>
+            <div class="pin-label" data-i18n="pinLabel">Code PIN d'accès</div>
+            <div class="pin-value" id="pinDisplay">••••••</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm" id="btnTogglePin" data-i18n="pinShow" data-i18n-title="pinToggleTitle" title="Afficher ou masquer">Afficher</button>
+            <button class="btn btn-sm" id="btnCopyPin" data-i18n="pinCopy" data-i18n-title="pinCopyTitle" title="Copier le PIN">Copier</button>
+            <button class="btn btn-sm" id="btnRegenPin" data-i18n="pinNew" data-i18n-title="pinNewTitle" title="Générer un nouveau PIN">Nouveau</button>
+          </div>
+        </div>
+
+        <div class="stats-col">
+          <div class="stat-pill">
+            <div class="stat-num online" id="statOnline">0</div>
+            <div class="stat-lbl" data-i18n="statOnline">En ligne</div>
+          </div>
+          <div class="stat-pill">
+            <div class="stat-num offline" id="statOffline">0</div>
+            <div class="stat-lbl" data-i18n="statOffline">Hors ligne</div>
+          </div>
         </div>
       </div>
 
-      <div class="stats-col">
-        <div class="stat-pill">
-          <div class="stat-num online" id="statOnline">0</div>
-          <div class="stat-lbl" data-i18n="statOnline">En ligne</div>
-        </div>
-        <div class="stat-pill">
-          <div class="stat-num offline" id="statOffline">0</div>
-          <div class="stat-lbl" data-i18n="statOffline">Hors ligne</div>
-        </div>
+      <div class="connect-pc-strip" id="connectPcStrip" style="display:none;">
+        <div class="pc-chips-scroll" id="expandedPcChips"></div>
+        <span class="connect-pc-note" id="expandedPcNote"></span>
       </div>
     </section>
 
@@ -1486,6 +1864,50 @@
       <div class="modal-footer">
         <button class="btn" id="btnCancelEngine" data-i18n="btnCancel">Annuler</button>
         <button class="btn btn-play" id="btnConfirmEngine" data-i18n="btnConfirmEngine">▶ Télécharger et regarder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remote PCs Modal (Bridge PC <-> PC) -->
+  <div class="modal-backdrop" id="peersModal">
+    <div class="modal modal-wide">
+      <div class="peers-head">
+        <div>
+          <h3 data-i18n="peersModalTitle">Autres PC Zakiev Bridge</h3>
+          <div class="peers-sub" data-i18n="peersModalSub">Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe sans copie).</div>
+        </div>
+        <button class="btn btn-sm" id="btnClosePeersTop" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="peer-error-banner" id="peersFormError"></div>
+
+      <div class="peers-list" id="peersList"></div>
+
+      <div class="peers-discovery-box" id="peersDiscoveryBox">
+        <div class="peers-discovery-head">
+          <span id="peersDiscoveryTitle" data-i18n="peerDiscoveryScanning">Recherche sur le réseau local...</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="color:var(--dim);font-weight:500;font-size:11px;">UDP 8766</span>
+            <button class="btn btn-sm" id="btnScanPeers" type="button" data-i18n="peerBtnScan">Scanner</button>
+          </div>
+        </div>
+        <div class="peers-discovered-list" id="peersDiscoveredList"></div>
+      </div>
+
+      <div class="peer-guard-note" data-i18n-html="peerGuardNoteHtml">
+        <strong>Sécurité anti-boucle :</strong> les vidéos des autres PC restent strictement locales à cette fenêtre (jamais relayées dans ton propre serveur LAN). Sessions chiffrées via Windows DPAPI.
+      </div>
+
+      <div class="peer-manual-form" id="peerManualForm">
+        <input class="peer-inline-input" id="peerManualUrl" type="text" data-i18n-placeholder="peerManualUrlPlaceholder" placeholder="Ex. 192.168.1.42:8765" />
+        <input class="peer-inline-input" id="peerManualPin" type="password" maxlength="32" data-i18n-placeholder="peerManualPinPlaceholder" placeholder="Code PIN" style="max-width:125px;" autocomplete="off" />
+        <input class="peer-inline-input" id="peerManualName" type="text" maxlength="48" data-i18n-placeholder="peerManualNamePlaceholder" placeholder="Nom (optionnel)" style="max-width:140px;" />
+        <button class="btn btn-sm btn-primary" id="btnConnectManualPeer" type="button" data-i18n="peerBtnAdd">Ajouter</button>
+      </div>
+
+      <div class="modal-footer" style="justify-content:space-between;margin-top:6px;">
+        <button class="btn" id="btnToggleManualPeer" type="button" data-i18n="peerBtnAddManual">+ Ajouter un PC manuellement</button>
+        <button class="btn btn-primary" id="btnClosePeers" type="button" data-i18n="btnDone">Terminer</button>
       </div>
     </div>
   </div>

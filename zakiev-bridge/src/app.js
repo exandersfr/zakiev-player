@@ -189,6 +189,53 @@
       btnRemoveCatalog: "Retirer du catalogue",
       btnMarkWatched: "Marquer vu",
       btnResetProgress: "Réinitialiser la progression",
+      btnPeers: "Autres PC",
+      pcAll: "Tous ({count})",
+      pcThisPc: "Ce PC",
+      badgePcMerged: "{count} PC · fusionné",
+      peersMergedNote: "Bibliothèques fusionnées",
+      peersOneOfflineNote: "{name} hors ligne",
+      peersManyOfflineNote: "{count} PC hors ligne",
+      peerOfflineTitle: "{name} est hors ligne",
+      peerOfflineDesc: "Impossible de joindre {url} sur le réseau local. Vérifie que Zakiev Bridge est ouvert sur ce PC.",
+      btnRetryConnection: "↻ Réessayer la connexion",
+      btnReconnectPeer: "Reconnecter (PIN)",
+      peerStreamTechHint: "Sur {name} • streaming LAN direct via libmpv (zéro copie)",
+      peersModalTitle: "Autres PC Zakiev Bridge",
+      peersModalSub: "Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe sans copie).",
+      peersEmptyList: "Aucun autre PC enregistré. Connecte un Zakiev Bridge détecté ci-dessous ou ajoute une adresse IP.",
+      peerStatusOnline: "En ligne",
+      peerStatusOffline: "Hors ligne",
+      peerStatusAuthReq: "PIN requis",
+      peerVideoCount: "{count} vidéo(s)",
+      peerSessionActive: "Session active",
+      peerUnreachable: "Inaccessible",
+      peerBtnRetry: "Réessayer",
+      peerBtnReconnect: "Reconnecter",
+      peerVisibleShown: "Affiché",
+      peerVisibleHidden: "Masqué",
+      peerMenuRefresh: "↻ Actualiser",
+      peerMenuRename: "✎ Renommer",
+      peerMenuEdit: "⚙ Modifier adresse / PIN",
+      peerMenuRemove: "✕ Supprimer",
+      peerDiscoveryScanning: "Recherche sur le réseau local...",
+      peerDiscoveryFound: "{count} Zakiev Bridge détecté(s) sur le réseau",
+      peerDiscoveryNone: "Aucun autre Zakiev Bridge détecté sur le Wi-Fi / LAN",
+      peerBtnScan: "Scanner",
+      peerAlreadyAdded: "Déjà connecté",
+      peerBtnConnect: "+ Connecter",
+      peerPinPlaceholder: "Code PIN affiché sur {name}...",
+      peerBtnValidate: "Valider",
+      peerGuardNoteHtml: "<strong>Sécurité anti-boucle :</strong> les vidéos des autres PC restent strictement locales à cette fenêtre (jamais relayées dans ton propre serveur LAN). Sessions chiffrées via Windows DPAPI.",
+      peerBtnAddManual: "+ Ajouter un PC manuellement",
+      peerManualUrlPlaceholder: "Ex. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "Code PIN",
+      peerManualNamePlaceholder: "Nom (optionnel)",
+      peerBtnAdd: "Ajouter",
+      peerRenamePlaceholder: "Nouveau nom du PC...",
+      peerEditPinPlaceholder: "Nouveau PIN (optionnel)",
+      peerConnecting: "Connexion...",
+      btnDone: "Terminer",
     },
     en: {
       brandSub: "Windows PC bridge for Zakiev Player (zero copy)",
@@ -365,6 +412,53 @@
       btnRemoveCatalog: "Remove from library",
       btnMarkWatched: "Mark as watched",
       btnResetProgress: "Reset progress",
+      btnPeers: "Other PCs",
+      pcAll: "All ({count})",
+      pcThisPc: "This PC",
+      badgePcMerged: "{count} PCs · merged",
+      peersMergedNote: "Merged libraries",
+      peersOneOfflineNote: "{name} offline",
+      peersManyOfflineNote: "{count} PCs offline",
+      peerOfflineTitle: "{name} is offline",
+      peerOfflineDesc: "Unable to reach {url} on the local network. Make sure Zakiev Bridge is running on this PC.",
+      btnRetryConnection: "↻ Retry connection",
+      btnReconnectPeer: "Reconnect (PIN)",
+      peerStreamTechHint: "On {name} • direct LAN streaming via libmpv (zero copy)",
+      peersModalTitle: "Other Zakiev Bridge PCs",
+      peersModalSub: "Merge libraries from your other Windows PCs on the local network (direct streaming, zero copy).",
+      peersEmptyList: "No other PC configured. Connect a detected Zakiev Bridge below or add an IP address.",
+      peerStatusOnline: "Online",
+      peerStatusOffline: "Offline",
+      peerStatusAuthReq: "PIN required",
+      peerVideoCount: "{count} video(s)",
+      peerSessionActive: "Active session",
+      peerUnreachable: "Unreachable",
+      peerBtnRetry: "Retry",
+      peerBtnReconnect: "Reconnect",
+      peerVisibleShown: "Shown",
+      peerVisibleHidden: "Hidden",
+      peerMenuRefresh: "↻ Refresh",
+      peerMenuRename: "✎ Rename",
+      peerMenuEdit: "⚙ Edit address / PIN",
+      peerMenuRemove: "✕ Remove",
+      peerDiscoveryScanning: "Scanning local network...",
+      peerDiscoveryFound: "{count} Zakiev Bridge detected on the network",
+      peerDiscoveryNone: "No other Zakiev Bridge detected on Wi-Fi / LAN",
+      peerBtnScan: "Scan",
+      peerAlreadyAdded: "Already connected",
+      peerBtnConnect: "+ Connect",
+      peerPinPlaceholder: "PIN shown on {name}...",
+      peerBtnValidate: "Confirm",
+      peerGuardNoteHtml: "<strong>Anti-loop security:</strong> videos from other PCs stay strictly local to this window (never relayed on your own LAN server). Sessions encrypted via Windows DPAPI.",
+      peerBtnAddManual: "+ Add a PC manually",
+      peerManualUrlPlaceholder: "e.g. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "PIN code",
+      peerManualNamePlaceholder: "Name (optional)",
+      peerBtnAdd: "Add",
+      peerRenamePlaceholder: "New PC name...",
+      peerEditPinPlaceholder: "New PIN (optional)",
+      peerConnecting: "Connecting...",
+      btnDone: "Done",
     },
     es: {
       brandSub: "Pasarela PC Windows para Zakiev Player (sin copias)",
@@ -541,6 +635,53 @@
       btnRemoveCatalog: "Quitar del catálogo",
       btnMarkWatched: "Marcar como visto",
       btnResetProgress: "Restablecer progreso",
+      btnPeers: "Otros PC",
+      pcAll: "Todos ({count})",
+      pcThisPc: "Este PC",
+      badgePcMerged: "{count} PC · fusionado",
+      peersMergedNote: "Bibliotecas fusionadas",
+      peersOneOfflineNote: "{name} sin conexión",
+      peersManyOfflineNote: "{count} PC sin conexión",
+      peerOfflineTitle: "{name} está sin conexión",
+      peerOfflineDesc: "No se puede conectar con {url} en la red local. Verifica que Zakiev Bridge esté abierto en ese PC.",
+      btnRetryConnection: "↻ Reintentar conexión",
+      btnReconnectPeer: "Reconectar (PIN)",
+      peerStreamTechHint: "En {name} • transmisión LAN directa vía libmpv (sin copias)",
+      peersModalTitle: "Otros PC con Zakiev Bridge",
+      peersModalSub: "Fusiona las bibliotecas de tus otros PC Windows en la red local (reproducción directa sin copias).",
+      peersEmptyList: "Ningún otro PC registrado. Conecta un Zakiev Bridge detectado abajo o añade una dirección IP.",
+      peerStatusOnline: "En línea",
+      peerStatusOffline: "Sin conexión",
+      peerStatusAuthReq: "PIN requerido",
+      peerVideoCount: "{count} vídeo(s)",
+      peerSessionActive: "Sesión activa",
+      peerUnreachable: "Inaccesible",
+      peerBtnRetry: "Reintentar",
+      peerBtnReconnect: "Reconectar",
+      peerVisibleShown: "Visible",
+      peerVisibleHidden: "Oculto",
+      peerMenuRefresh: "↻ Actualizar",
+      peerMenuRename: "✎ Renombrar",
+      peerMenuEdit: "⚙ Editar dirección / PIN",
+      peerMenuRemove: "✕ Eliminar",
+      peerDiscoveryScanning: "Buscando en la red local...",
+      peerDiscoveryFound: "{count} Zakiev Bridge detectado(s) en la red",
+      peerDiscoveryNone: "No se detectó otro Zakiev Bridge en Wi-Fi / LAN",
+      peerBtnScan: "Buscar",
+      peerAlreadyAdded: "Ya conectado",
+      peerBtnConnect: "+ Conectar",
+      peerPinPlaceholder: "Código PIN en {name}...",
+      peerBtnValidate: "Validar",
+      peerGuardNoteHtml: "<strong>Seguridad antibucle:</strong> los vídeos de otros PC son estrictamente locales a esta ventana (nunca se retransmiten en tu servidor LAN). Sesiones cifradas con Windows DPAPI.",
+      peerBtnAddManual: "+ Añadir un PC manualmente",
+      peerManualUrlPlaceholder: "Ej. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "Código PIN",
+      peerManualNamePlaceholder: "Nombre (opcional)",
+      peerBtnAdd: "Añadir",
+      peerRenamePlaceholder: "Nuevo nombre del PC...",
+      peerEditPinPlaceholder: "Nuevo PIN (opcional)",
+      peerConnecting: "Conectando...",
+      btnDone: "Listo",
     },
     pt: {
       brandSub: "Ponte PC Windows para o Zakiev Player (zero cópia)",
@@ -717,6 +858,53 @@
       btnRemoveCatalog: "Remover do catálogo",
       btnMarkWatched: "Marcar como assistido",
       btnResetProgress: "Redefinir progresso",
+      btnPeers: "Outros PCs",
+      pcAll: "Todos ({count})",
+      pcThisPc: "Este PC",
+      badgePcMerged: "{count} PCs · mesclado",
+      peersMergedNote: "Bibliotecas mescladas",
+      peersOneOfflineNote: "{name} offline",
+      peersManyOfflineNote: "{count} PCs offline",
+      peerOfflineTitle: "{name} está offline",
+      peerOfflineDesc: "Não foi possível conectar a {url} na rede local. Verifique se o Zakiev Bridge está aberto neste PC.",
+      btnRetryConnection: "↻ Tentar reconectar",
+      btnReconnectPeer: "Reconectar (PIN)",
+      peerStreamTechHint: "Em {name} • streaming LAN direto via libmpv (zero cópia)",
+      peersModalTitle: "Outros PCs Zakiev Bridge",
+      peersModalSub: "Mescle as bibliotecas dos seus outros PCs Windows na rede local (reprodução direta sem cópia).",
+      peersEmptyList: "Nenhum outro PC salvo. Conecte um Zakiev Bridge detectado abaixo ou adicione um endereço IP.",
+      peerStatusOnline: "Online",
+      peerStatusOffline: "Offline",
+      peerStatusAuthReq: "PIN necessário",
+      peerVideoCount: "{count} vídeo(s)",
+      peerSessionActive: "Sessão ativa",
+      peerUnreachable: "Inacessível",
+      peerBtnRetry: "Tentar",
+      peerBtnReconnect: "Reconectar",
+      peerVisibleShown: "Exibido",
+      peerVisibleHidden: "Oculto",
+      peerMenuRefresh: "↻ Atualizar",
+      peerMenuRename: "✎ Renomear",
+      peerMenuEdit: "⚙ Editar endereço / PIN",
+      peerMenuRemove: "✕ Remover",
+      peerDiscoveryScanning: "Procurando na rede local...",
+      peerDiscoveryFound: "{count} Zakiev Bridge detectado(s) na rede",
+      peerDiscoveryNone: "Nenhum outro Zakiev Bridge detectado no Wi-Fi / LAN",
+      peerBtnScan: "Procurar",
+      peerAlreadyAdded: "Já conectado",
+      peerBtnConnect: "+ Conectar",
+      peerPinPlaceholder: "Código PIN em {name}...",
+      peerBtnValidate: "Confirmar",
+      peerGuardNoteHtml: "<strong>Segurança antiloop:</strong> os vídeos de outros PCs ficam estritamente locais a esta janela (nunca retransmitidos no seu servidor LAN). Sessões criptografadas via Windows DPAPI.",
+      peerBtnAddManual: "+ Adicionar PC manualmente",
+      peerManualUrlPlaceholder: "Ex. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "Código PIN",
+      peerManualNamePlaceholder: "Nome (opcional)",
+      peerBtnAdd: "Adicionar",
+      peerRenamePlaceholder: "Novo nome do PC...",
+      peerEditPinPlaceholder: "Novo PIN (opcional)",
+      peerConnecting: "Conectando...",
+      btnDone: "Concluir",
     },
     de: {
       brandSub: "Windows-PC-Bridge für Zakiev Player (ohne Kopieren)",
@@ -893,6 +1081,53 @@
       btnRemoveCatalog: "Aus Bibliothek entfernen",
       btnMarkWatched: "Als gesehen markieren",
       btnResetProgress: "Fortschritt zurücksetzen",
+      btnPeers: "Andere PCs",
+      pcAll: "Alle ({count})",
+      pcThisPc: "Dieser PC",
+      badgePcMerged: "{count} PCs · vereint",
+      peersMergedNote: "Vereinte Bibliotheken",
+      peersOneOfflineNote: "{name} offline",
+      peersManyOfflineNote: "{count} PCs offline",
+      peerOfflineTitle: "{name} ist offline",
+      peerOfflineDesc: "{url} ist im lokalen Netzwerk nicht erreichbar. Prüfe, ob Zakiev Bridge auf diesem PC läuft.",
+      btnRetryConnection: "↻ Verbindung erneut prüfen",
+      btnReconnectPeer: "Neu verbinden (PIN)",
+      peerStreamTechHint: "Auf {name} • direktes LAN-Streaming via libmpv (ohne Kopieren)",
+      peersModalTitle: "Andere Zakiev Bridge-PCs",
+      peersModalSub: "Vereine Bibliotheken deiner anderen Windows-PCs im Heimnetz (direkte Wiedergabe ohne Kopieren).",
+      peersEmptyList: "Kein anderer PC gespeichert. Verbinde einen erkannten Zakiev Bridge unten oder füge eine IP-Adresse hinzu.",
+      peerStatusOnline: "Online",
+      peerStatusOffline: "Offline",
+      peerStatusAuthReq: "PIN erforderlich",
+      peerVideoCount: "{count} Video(s)",
+      peerSessionActive: "Sitzung aktiv",
+      peerUnreachable: "Nicht erreichbar",
+      peerBtnRetry: "Erneut",
+      peerBtnReconnect: "Verbinden",
+      peerVisibleShown: "Angezeigt",
+      peerVisibleHidden: "Ausgeblendet",
+      peerMenuRefresh: "↻ Aktualisieren",
+      peerMenuRename: "✎ Umbenennen",
+      peerMenuEdit: "⚙ Adresse / PIN ändern",
+      peerMenuRemove: "✕ Entfernen",
+      peerDiscoveryScanning: "Suche im lokalen Netzwerk...",
+      peerDiscoveryFound: "{count} Zakiev Bridge im Netzwerk erkannt",
+      peerDiscoveryNone: "Kein anderer Zakiev Bridge im WLAN / LAN erkannt",
+      peerBtnScan: "Suchen",
+      peerAlreadyAdded: "Bereits verbunden",
+      peerBtnConnect: "+ Verbinden",
+      peerPinPlaceholder: "PIN von {name}...",
+      peerBtnValidate: "Bestätigen",
+      peerGuardNoteHtml: "<strong>Anti-Loop-Schutz:</strong> Videos anderer PCs bleiben strikt lokal in diesem Fenster (werden nie über deinen eigenen LAN-Server weitergeleitet). Sitzungen per Windows DPAPI verschlüsselt.",
+      peerBtnAddManual: "+ PC manuell hinzufügen",
+      peerManualUrlPlaceholder: "z. B. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "PIN-Code",
+      peerManualNamePlaceholder: "Name (optional)",
+      peerBtnAdd: "Hinzufügen",
+      peerRenamePlaceholder: "Neuer PC-Name...",
+      peerEditPinPlaceholder: "Neue PIN (optional)",
+      peerConnecting: "Verbinde...",
+      btnDone: "Fertig",
     },
     it: {
       brandSub: "Bridge PC Windows per Zakiev Player (zero copie)",
@@ -1069,6 +1304,53 @@
       btnRemoveCatalog: "Rimuovi dalla libreria",
       btnMarkWatched: "Segna come visto",
       btnResetProgress: "Azzera avanzamento",
+      btnPeers: "Altri PC",
+      pcAll: "Tutti ({count})",
+      pcThisPc: "Questo PC",
+      badgePcMerged: "{count} PC · uniti",
+      peersMergedNote: "Librerie unite",
+      peersOneOfflineNote: "{name} offline",
+      peersManyOfflineNote: "{count} PC offline",
+      peerOfflineTitle: "{name} è offline",
+      peerOfflineDesc: "Impossibile raggiungere {url} sulla rete locale. Verifica che Zakiev Bridge sia aperto su questo PC.",
+      btnRetryConnection: "↻ Riprova connessione",
+      btnReconnectPeer: "Riconnetti (PIN)",
+      peerStreamTechHint: "Su {name} • streaming LAN diretto via libmpv (zero copie)",
+      peersModalTitle: "Altri PC Zakiev Bridge",
+      peersModalSub: "Unisci le librerie degli altri tuoi PC Windows sulla rete locale (streaming diretto senza copie).",
+      peersEmptyList: "Nessun altro PC salvato. Connetti un Zakiev Bridge rilevato qui sotto o aggiungi un indirizzo IP.",
+      peerStatusOnline: "Online",
+      peerStatusOffline: "Offline",
+      peerStatusAuthReq: "PIN richiesto",
+      peerVideoCount: "{count} video",
+      peerSessionActive: "Sessione attiva",
+      peerUnreachable: "Irraggiungibile",
+      peerBtnRetry: "Riprova",
+      peerBtnReconnect: "Riconnetti",
+      peerVisibleShown: "Visibile",
+      peerVisibleHidden: "Nascosto",
+      peerMenuRefresh: "↻ Aggiorna",
+      peerMenuRename: "✎ Rinomina",
+      peerMenuEdit: "⚙ Modifica indirizzo / PIN",
+      peerMenuRemove: "✕ Rimuovi",
+      peerDiscoveryScanning: "Ricerca sulla rete locale...",
+      peerDiscoveryFound: "{count} Zakiev Bridge rilevato/i in rete",
+      peerDiscoveryNone: "Nessun altro Zakiev Bridge rilevato su Wi-Fi / LAN",
+      peerBtnScan: "Scansiona",
+      peerAlreadyAdded: "Già connesso",
+      peerBtnConnect: "+ Connetti",
+      peerPinPlaceholder: "Codice PIN su {name}...",
+      peerBtnValidate: "Conferma",
+      peerGuardNoteHtml: "<strong>Sicurezza anti-loop:</strong> i video degli altri PC restano strettamente locali a questa finestra (mai ritrasmessi nel tuo server LAN). Sessioni crittografate via Windows DPAPI.",
+      peerBtnAddManual: "+ Aggiungi PC manualmente",
+      peerManualUrlPlaceholder: "Es. 192.168.1.42:8765",
+      peerManualPinPlaceholder: "Codice PIN",
+      peerManualNamePlaceholder: "Nome (opzionale)",
+      peerBtnAdd: "Aggiungi",
+      peerRenamePlaceholder: "Nuovo nome PC...",
+      peerEditPinPlaceholder: "Nuovo PIN (opzionale)",
+      peerConnecting: "Connessione...",
+      btnDone: "Fine",
     },
   };
 
@@ -1127,6 +1409,16 @@
     launchAtStartup: false,
     officialRepo: "exandersfr/zakiev-player",
     items: [],
+    peers: [],
+    peerItems: [],
+    selectedPc: "all", // "all" | "local" | <peerId>
+    discoveredPeers: [],
+    discoveringPeers: false,
+    openKebabPeerId: null,
+    peerInlineMode: null, // null | { type: "rename" | "edit", peerId: string }
+    discoveredPinServerId: null,
+    peerBusy: false,
+    peerError: "",
     filter: "all",
     sortBy: savedSort,
     search: "",
@@ -1270,9 +1562,17 @@
           latestAddedAt: Number(item.addedAt || 0),
           seasonsMap: new Map(),
           episodes: [],
+          sourceIds: new Set(),
+          sourceNames: new Map(),
+          hasLocalItems: false,
         };
         seriesMap.set(key, group);
       }
+      const srcId = item.sourcePeerId || "local";
+      const srcName = item.sourcePeerName || t("pcThisPc");
+      group.sourceIds.add(srcId);
+      group.sourceNames.set(srcId, srcName);
+      if (!item.sourcePeerId) group.hasLocalItems = true;
       const itemAdded = Number(item.addedAt || 0);
       if (itemAdded > group.latestAddedAt) group.latestAddedAt = itemAdded;
       // Prefer richer TMDB info if this episode has it
@@ -1320,6 +1620,8 @@
       const onlineCount = sortedEpisodes.filter((e) => e.item.isAvailable).length;
       const offlineCount = sortedEpisodes.length - onlineCount;
       const hasAnyNoTmdb = sortedEpisodes.some((e) => !e.item.tmdb);
+      const firstSrcId = s.sourceIds.values().next().value || "local";
+      const singleSourceName = s.sourceNames.get(firstSrcId) || t("pcThisPc");
       return {
         ...s,
         episodes: sortedEpisodes,
@@ -1328,6 +1630,8 @@
         offlineCount,
         hasAnyNoTmdb,
         isAnyOnline: onlineCount > 0,
+        singleSourceId: firstSrcId,
+        singleSourceName,
       };
     });
 
@@ -1442,6 +1746,98 @@
     if (compactBar) compactBar.classList.toggle("visible", compact);
     if (connectCard) connectCard.classList.toggle("header-hidden", compact);
     if (dropHint) dropHint.classList.toggle("header-hidden", compact);
+
+    renderPeersTopAndChips();
+  }
+
+  function getVisiblePeers() {
+    return state.peers.filter((p) => p.visible);
+  }
+
+  function getScopedItems() {
+    if (state.selectedPc === "local") return state.items;
+    if (state.selectedPc === "all") return state.items.concat(state.peerItems);
+    return state.peerItems.filter((i) => i.sourcePeerId === state.selectedPc);
+  }
+
+  function selectPcSource(pcId) {
+    state.selectedPc = pcId || "all";
+    state.nav = { mode: "root" };
+    rebuildCatalogCache();
+    renderPeersTopAndChips();
+    renderCatalog();
+  }
+
+  function renderPeersTopAndChips() {
+    const btnPeers = document.getElementById("btnPeers");
+    const pill = document.getElementById("peerCountPill");
+    const totalPeers = state.peers.length;
+    const visiblePeers = getVisiblePeers();
+
+    if (btnPeers && pill) {
+      if (totalPeers === 0) {
+        btnPeers.classList.add("zero");
+        pill.style.display = "none";
+      } else {
+        const onlineVisible = visiblePeers.filter((p) => p.online).length;
+        btnPeers.classList.remove("zero");
+        pill.style.display = "inline-flex";
+        pill.classList.toggle("amber", onlineVisible === 0);
+        pill.textContent = `${onlineVisible}/${totalPeers}`;
+      }
+    }
+
+    const compactSep = document.getElementById("compactPcSep");
+    const compactChips = document.getElementById("compactPcChips");
+    const compactStats = document.getElementById("compactStatsWrap");
+    const expStrip = document.getElementById("connectPcStrip");
+    const expChips = document.getElementById("expandedPcChips");
+    const expNote = document.getElementById("expandedPcNote");
+
+    const showMultiBar = visiblePeers.length > 0;
+    if (!showMultiBar) {
+      if (compactSep) compactSep.style.display = "none";
+      if (compactChips) {
+        compactChips.style.display = "none";
+        compactChips.innerHTML = "";
+      }
+      if (compactStats) compactStats.style.display = "inline-flex";
+      if (expStrip) expStrip.style.display = "none";
+      return;
+    }
+
+    if (compactSep) compactSep.style.display = "block";
+    if (compactChips) compactChips.style.display = "flex";
+    if (compactStats) compactStats.style.display = "none";
+    if (expStrip) expStrip.style.display = "flex";
+
+    const totalCount = state.items.length + state.peerItems.length;
+    let chipsHtml = `<button type="button" class="pc-chip ${state.selectedPc === "all" ? "active" : ""}" data-select-pc="all">${escapeHtml(t("pcAll", { count: totalCount }))}</button>`;
+    chipsHtml += `<button type="button" class="pc-chip ${state.selectedPc === "local" ? "active" : ""}" data-select-pc="local"><span class="dot-sm green"></span>${escapeHtml(t("pcThisPc"))}</button>`;
+    visiblePeers.forEach((p) => {
+      const cls = `pc-chip ${!p.online ? "offline" : ""} ${state.selectedPc === p.id ? "active" : ""}`;
+      const titleText = p.online
+        ? `${p.name} — ${t("peerVideoCount", { count: p.itemCount })}`
+        : `${p.name} — ${p.authRequired ? t("peerStatusAuthReq") : t("peerStatusOffline")}`;
+      chipsHtml += `<button type="button" class="${cls}" data-select-pc="${escapeHtml(p.id)}" title="${escapeHtml(titleText)}"><span class="dot-sm ${p.online ? "green" : "amber"}"></span>${escapeHtml(p.name)}</button>`;
+    });
+
+    if (compactChips) compactChips.innerHTML = chipsHtml;
+    if (expChips) expChips.innerHTML = chipsHtml;
+
+    if (expNote) {
+      const offlinePeers = visiblePeers.filter((p) => !p.online);
+      if (offlinePeers.length === 0) {
+        expNote.style.color = "#86efac";
+        expNote.textContent = t("peersMergedNote");
+      } else if (offlinePeers.length === 1) {
+        expNote.style.color = "var(--amber)";
+        expNote.textContent = t("peersOneOfflineNote", { name: offlinePeers[0].name });
+      } else {
+        expNote.style.color = "var(--amber)";
+        expNote.textContent = t("peersManyOfflineNote", { count: offlinePeers.length });
+      }
+    }
   }
 
   function renderUpdateBanner() {
@@ -1512,13 +1908,16 @@
     });
 
     if (filtered.length === 0) {
+      const isLibraryEmpty = state.items.length === 0 && state.peerItems.length === 0;
       return `
         <div class="empty-state">
-          <h3>${escapeHtml(state.items.length === 0 ? t("emptyLibraryTitle") : t("emptyFilterTitle"))}</h3>
-          <p>${escapeHtml(state.items.length === 0 ? t("emptyLibraryDesc") : t("emptyFilterDesc"))}</p>
+          <h3>${escapeHtml(isLibraryEmpty ? t("emptyLibraryTitle") : t("emptyFilterTitle"))}</h3>
+          <p>${escapeHtml(isLibraryEmpty ? t("emptyLibraryDesc") : t("emptyFilterDesc"))}</p>
         </div>
       `;
     }
+
+    const showPcBadges = getVisiblePeers().length > 0 && state.selectedPc === "all";
 
     const cards = filtered.map((entry) => {
       if (entry.type === "series") {
@@ -1539,6 +1938,16 @@
           : entry.offlineCount > 0
           ? `<span class="badge badge-offline">${escapeHtml(t("badgeOfflineCount", { count: entry.offlineCount }))}</span>`
           : "";
+        let pcBadge = "";
+        if (showPcBadges) {
+          if (entry.sourceIds.size >= 2) {
+            pcBadge = `<span class="badge badge-pc-merged">${escapeHtml(t("badgePcMerged", { count: entry.sourceIds.size }))}</span>`;
+          } else if (entry.singleSourceId === "local") {
+            pcBadge = `<span class="badge badge-pc-local">${escapeHtml(t("pcThisPc"))}</span>`;
+          } else {
+            pcBadge = `<span class="badge badge-pc-remote">${escapeHtml(entry.singleSourceName)}</span>`;
+          }
+        }
         const subParts = [];
         if (entry.year) subParts.push(entry.year);
         subParts.push(seasonCount > 1 ? t("seasonCountMany", { count: seasonCount }) : t("seasonCountOne"));
@@ -1554,6 +1963,7 @@
                 ${ratingBadge}
               </div>
               <div class="card-badges-bottom">
+                ${pcBadge}
                 ${statusBadge}
               </div>
             </div>
@@ -1579,6 +1989,12 @@
       const ratingBadge = m?.rating
         ? `<span class="badge badge-rating">★ ${Number(m.rating).toFixed(1)}</span>`
         : "";
+      let moviePcBadge = "";
+      if (showPcBadges) {
+        moviePcBadge = item.sourcePeerId
+          ? `<span class="badge badge-pc-remote">${escapeHtml(item.sourcePeerName)}</span>`
+          : `<span class="badge badge-pc-local">${escapeHtml(t("pcThisPc"))}</span>`;
+      }
       const subParts = [];
       if (m?.year) subParts.push(m.year);
       if (m?.runtimeMinutes) subParts.push(`${m.runtimeMinutes} min`);
@@ -1596,6 +2012,7 @@
               ${topLeft}
               ${ratingBadge}
             </div>
+            ${moviePcBadge ? `<div class="card-badges-bottom">${moviePcBadge}</div>` : ""}
             ${hoverPlayBtn}
           </div>
           <div data-progress-slot="${escapeHtml(item.id)}">${renderWatchProgressBar(item.progress)}</div>
@@ -1729,14 +2146,24 @@
       ? t("episodeCountMany", { count: series.episodes.length })
       : t("episodeCountOne");
 
+    const mergedBadge = series.sourceIds && series.sourceIds.size >= 2
+      ? `<span class="badge badge-pc-merged">${escapeHtml(t("badgePcMerged", { count: series.sourceIds.size }))}</span>`
+      : (!series.hasLocalItems && series.singleSourceName
+        ? `<span class="badge badge-pc-remote">${escapeHtml(series.singleSourceName)}</span>`
+        : "");
+    const fixSeriesBtn = series.hasLocalItems
+      ? `<button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnFixTmdbSeries"))}</button>`
+      : "";
+
     return `
       <div class="breadcrumb-bar">
         <div class="breadcrumb-trail">
           <button class="btn btn-sm" data-nav-root="1">${escapeHtml(t("navBackLibrary"))}</button>
           <span class="crumb-sep">/</span>
           <span class="crumb-current">${escapeHtml(series.title)}</span>
+          ${mergedBadge}
         </div>
-        <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnFixTmdbSeries"))}</button>
+        ${fixSeriesBtn}
       </div>
 
       <section class="series-hero">
@@ -1778,7 +2205,10 @@
       const statusBadge = item.isAvailable
         ? `<span class="badge badge-online">${escapeHtml(t("statOnline"))}</span>`
         : `<span class="badge badge-offline">${escapeHtml(t("statOffline"))}</span>`;
+      const isRemote = Boolean(item.sourcePeerId);
+      const showEpSource = series.sourceIds && series.sourceIds.size >= 2;
       const metaParts = [];
+      if (showEpSource) metaParts.push(isRemote ? item.sourcePeerName : t("pcThisPc"));
       if (m?.runtimeMinutes) metaParts.push(`${m.runtimeMinutes} min`);
       if (item.sizeBytes > 0) metaParts.push(formatBytes(item.sizeBytes));
       if (item.subtitleCount > 0) metaParts.push(t("subShort", { count: item.subtitleCount }));
@@ -1797,6 +2227,10 @@
       const epResetBtn = hasItemProgress(item)
         ? `<button class="btn btn-sm" data-action="reset-progress" data-id="${escapeHtml(item.id)}" title="${escapeHtml(t("btnResetProgress"))}">↺</button>`
         : "";
+      const epLocalOnlyActions = isRemote
+        ? ""
+        : `<button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">TMDB</button>
+           <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemove"))}</button>`;
 
       return `
         <article class="episode-card ${item.isAvailable ? "" : "offline"}" data-open-episode="${escapeHtml(item.id)}" data-series-key="${escapeHtml(series.seriesKey)}" data-season-num="${seasonNumber}">
@@ -1817,13 +2251,16 @@
               ${epPlayBtn}
               ${epWatchBtn}
               ${epResetBtn}
-              <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">TMDB</button>
-              <button class="btn btn-sm btn-danger" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemove"))}</button>
+              ${epLocalOnlyActions}
             </div>
           </div>
         </article>
       `;
     }).join("");
+
+    const fixSeriesShortBtn = series.hasLocalItems
+      ? `<button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnTmdbSeriesShort"))}</button>`
+      : "";
 
     return `
       <div class="breadcrumb-bar">
@@ -1836,7 +2273,7 @@
         </div>
         <div class="season-pills">
           ${seasonPills}
-          <button class="btn btn-sm btn-green" data-action="tmdb-series" data-series-key="${escapeHtml(series.seriesKey)}">${escapeHtml(t("btnTmdbSeriesShort"))}</button>
+          ${fixSeriesShortBtn}
         </div>
       </div>
 
@@ -1876,6 +2313,18 @@
         <span class="crumb-current">${escapeHtml(title)}</span>
       `;
 
+    const isRemote = Boolean(item.sourcePeerId);
+    const remoteSourceBadge = isRemote
+      ? `<span class="badge badge-pc-remote">${escapeHtml(item.sourcePeerName)}</span>`
+      : "";
+    const detailPathHtml = isRemote
+      ? `<div class="detail-path">${escapeHtml(t("peerStreamTechHint", { name: item.sourcePeerName }))}</div>`
+      : `<div class="detail-path">${escapeHtml(item.filePath)}</div>`;
+    const localDetailBtns = isRemote
+      ? ""
+      : `<button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
+         <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemoveCatalog"))}</button>`;
+
     return `
       <div class="breadcrumb-bar">
         <div class="breadcrumb-trail">${backTrail}</div>
@@ -1894,6 +2343,7 @@
             <div class="detail-title">${escapeHtml(title)}</div>
             ${subtitle ? `<div class="detail-sub">${escapeHtml(subtitle)}</div>` : ""}
             <div class="detail-badges">
+              ${remoteSourceBadge}
               ${statusBadge}
               <span class="badge badge-ext">${escapeHtml(item.extension)}</span>
               ${m?.year ? `<span class="badge badge-ext">${escapeHtml(m.year)}</span>` : ""}
@@ -1906,7 +2356,7 @@
             ${m?.cast?.length ? `<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;"><strong>${escapeHtml(t("castLabel"))}</strong> ${escapeHtml(m.cast.join(", "))}</div>` : ""}
             <div class="detail-tech">
               <div><strong>${escapeHtml(t("fileLabel"))}</strong> ${escapeHtml(item.fileName)} ${item.sizeBytes > 0 ? `(${formatBytes(item.sizeBytes)})` : ""} ${item.subtitleCount > 0 ? `• ${escapeHtml(t("subtitlesCount", { count: item.subtitleCount }))}` : ""}</div>
-              <div class="detail-path">${escapeHtml(item.filePath)}</div>
+              ${detailPathHtml}
             </div>
             <div class="series-hero-actions">
               ${item.isAvailable
@@ -1921,8 +2371,7 @@
               ${hasItemProgress(item)
                 ? `<button class="btn btn-sm" data-action="reset-progress" data-id="${escapeHtml(item.id)}">↺ ${escapeHtml(t("btnResetProgress"))}</button>`
                 : ""}
-              <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
-              <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemoveCatalog"))}</button>
+              ${localDetailBtns}
             </div>
           </div>
         </div>
@@ -1934,8 +2383,10 @@
   let itemById = new Map();
 
   function rebuildCatalogCache() {
-    itemById = new Map(state.items.map((item) => [item.id, item]));
-    lastBuiltCatalog = buildCatalogEntries(state.items);
+    itemById = new Map();
+    state.items.forEach((item) => itemById.set(item.id, item));
+    state.peerItems.forEach((item) => itemById.set(item.id, item));
+    lastBuiltCatalog = buildCatalogEntries(getScopedItems());
   }
 
   function applyProgressUpdates(updates) {
@@ -2018,6 +2469,23 @@
       const backSeries = state.nav.backSeriesKey ? seriesMap.get(state.nav.backSeriesKey) : null;
       rootEl.innerHTML = renderDirectDetailView(item, backSeries, state.nav.backSeasonNumber);
     } else {
+      if (state.selectedPc !== "all" && state.selectedPc !== "local") {
+        const selPeer = state.peers.find((p) => p.id === state.selectedPc);
+        if (selPeer && !selPeer.online) {
+          const desc = selPeer.lastError || t("peerOfflineDesc", { url: selPeer.baseUrl });
+          const actionBtn = selPeer.authRequired
+            ? `<button class="btn btn-primary" data-peer-open-edit="${escapeHtml(selPeer.id)}">${escapeHtml(t("btnReconnectPeer"))}</button>`
+            : `<button class="btn btn-primary" data-peer-retry="${escapeHtml(selPeer.id)}">${escapeHtml(t("btnRetryConnection"))}</button>`;
+          rootEl.innerHTML = `
+            <div class="offline-peer-panel">
+              <h3>${escapeHtml(t("peerOfflineTitle", { name: selPeer.name }))}</h3>
+              <p>${escapeHtml(desc)}</p>
+              ${actionBtn}
+            </div>
+          `;
+          return;
+        }
+      }
       rootEl.innerHTML = renderRootMosaic(entries);
     }
   }
@@ -2068,11 +2536,13 @@
   }
 
   function openSeriesTmdbModal(series) {
+    const localIds = series.episodes.filter((e) => !e.item.sourcePeerId).map((e) => e.item.id);
+    if (localIds.length === 0) return;
     state.tmdbTargetId = null;
-    state.tmdbSeriesIds = series.episodes.map((e) => e.item.id);
+    state.tmdbSeriesIds = localIds;
     state.tmdbCandidates = [];
     document.getElementById("tmdbModalHeading").textContent = t("tmdbModalSeriesTitle");
-    document.getElementById("tmdbTargetName").textContent = t("tmdbSeriesDesc", { count: series.episodes.length });
+    document.getElementById("tmdbTargetName").textContent = t("tmdbSeriesDesc", { count: localIds.length });
     document.getElementById("tmdbSeRow").style.display = "none";
     document.getElementById("tmdbSearchInput").value = series.title;
     document.getElementById("tmdbResults").innerHTML = "";
@@ -2151,6 +2621,7 @@
         searchTimer = null;
       }
       state.nav = { mode: "root" };
+      state.selectedPc = "all";
       state.filter = "all";
       state.search = "";
       const searchEl = document.getElementById("searchInput");
@@ -2158,6 +2629,8 @@
       document.querySelectorAll(".chip[data-filter]").forEach((b) => {
         b.classList.toggle("active", b.dataset.filter === "all");
       });
+      rebuildCatalogCache();
+      renderPeersTopAndChips();
       renderCatalog();
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
@@ -2187,6 +2660,19 @@
   }
 
   document.getElementById("catalogList").addEventListener("click", (e) => {
+    const retryPeerBtn = e.target.closest("[data-peer-retry]");
+    if (retryPeerBtn) {
+      const pid = retryPeerBtn.dataset.peerRetry;
+      if (pid) postIpc("refresh_peer", { peerId: pid });
+      return;
+    }
+    const openEditPeerBtn = e.target.closest("[data-peer-open-edit]");
+    if (openEditPeerBtn) {
+      const pid = openEditPeerBtn.dataset.peerOpenEdit;
+      if (pid) openPeersModal({ type: "edit", peerId: pid });
+      return;
+    }
+
     const actionBtn = e.target.closest("button[data-action]");
     if (actionBtn) {
       e.stopPropagation();
@@ -2208,12 +2694,12 @@
         if (id) postIpc("remove_item", { id });
       } else if (action === "tmdb") {
         const id = actionBtn.dataset.id;
-        const item = state.items.find((i) => i.id === id);
-        if (item) openSingleTmdbModal(item);
+        const item = itemById.get(id);
+        if (item && !item.sourcePeerId) openSingleTmdbModal(item);
       } else if (action === "tmdb-series") {
         const key = actionBtn.dataset.seriesKey;
         const series = lastBuiltCatalog.seriesMap.get(key);
-        if (series) openSeriesTmdbModal(series);
+        if (series && series.hasLocalItems) openSeriesTmdbModal(series);
       }
       return;
     }
@@ -2401,6 +2887,314 @@
     postIpc("install_engine", { pendingItemId: state.pendingPlayItemId || null });
   });
 
+  // PC source filter chips delegation (compact + expanded headers)
+  ["compactPcChips", "expandedPcChips"].forEach((wrapId) => {
+    const wrap = document.getElementById(wrapId);
+    if (!wrap) return;
+    wrap.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-select-pc]");
+      if (!btn) return;
+      selectPcSource(btn.dataset.selectPc);
+    });
+  });
+
+  // Remote PCs Modal (Bridge PC <-> PC)
+  const peersModal = document.getElementById("peersModal");
+
+  function setPeerError(msg) {
+    state.peerError = msg || "";
+    const banner = document.getElementById("peersFormError");
+    if (!banner) return;
+    banner.textContent = state.peerError;
+    banner.classList.toggle("visible", Boolean(state.peerError));
+  }
+
+  function renderPeersModal() {
+    setPeerError(state.peerError);
+    const listWrap = document.getElementById("peersList");
+    if (listWrap) {
+      if (state.peers.length === 0) {
+        listWrap.innerHTML = `<div style="text-align:center;padding:18px;color:var(--muted);font-size:12.5px;background:var(--elevated);border-radius:10px;border:1px dashed var(--border);">${escapeHtml(t("peersEmptyList"))}</div>`;
+      } else {
+        listWrap.innerHTML = state.peers.map((p) => {
+          const statusLabel = p.online
+            ? t("peerStatusOnline")
+            : (p.authRequired ? t("peerStatusAuthReq") : t("peerStatusOffline"));
+          const shortAddr = (p.baseUrl || "").replace(/^https?:\/\//i, "");
+          const metaText = p.online
+            ? `${shortAddr} · ${t("peerVideoCount", { count: p.itemCount })} · ${t("peerSessionActive")}`
+            : `${shortAddr} · ${p.lastError || t("peerUnreachable")}`;
+          const retryBtn = !p.online
+            ? (p.authRequired
+              ? `<button class="btn btn-sm btn-primary" type="button" data-peer-action="open-edit" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerBtnReconnect"))}</button>`
+              : `<button class="btn btn-sm" type="button" data-peer-action="refresh" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerBtnRetry"))}</button>`)
+            : "";
+
+          let inlineHtml = "";
+          if (state.peerInlineMode && state.peerInlineMode.peerId === p.id) {
+            if (state.peerInlineMode.type === "rename") {
+              inlineHtml = `
+                <div class="peer-inline-form">
+                  <input class="peer-inline-input" id="peerRenameInput" type="text" maxlength="48" value="${escapeHtml(p.name)}" placeholder="${escapeHtml(t("peerRenamePlaceholder"))}" />
+                  <button class="btn btn-sm btn-primary" type="button" data-peer-action="save-rename" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("btnSave"))}</button>
+                  <button class="btn btn-sm" type="button" data-peer-action="cancel-inline">${escapeHtml(t("btnCancel"))}</button>
+                </div>
+              `;
+            } else if (state.peerInlineMode.type === "edit") {
+              inlineHtml = `
+                <div class="peer-inline-form">
+                  <input class="peer-inline-input" id="peerEditUrlInput" type="text" value="${escapeHtml(p.baseUrl)}" placeholder="${escapeHtml(t("peerManualUrlPlaceholder"))}" />
+                  <input class="peer-inline-input" id="peerEditPinInput" type="password" maxlength="32" style="max-width:155px;" placeholder="${escapeHtml(t("peerEditPinPlaceholder"))}" autocomplete="off" />
+                  <button class="btn btn-sm btn-primary" type="button" data-peer-action="save-edit" data-peer-id="${escapeHtml(p.id)}" ${state.peerBusy ? "disabled" : ""}>${escapeHtml(state.peerBusy ? t("peerConnecting") : t("btnSave"))}</button>
+                  <button class="btn btn-sm" type="button" data-peer-action="cancel-inline">${escapeHtml(t("btnCancel"))}</button>
+                </div>
+              `;
+            }
+          }
+
+          return `
+            <div class="peer-card ${!p.online ? "is-off" : ""} ${!p.visible ? "is-hidden" : ""}">
+              <div class="peer-card-row">
+                <div class="peer-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                </div>
+                <div class="peer-info">
+                  <div class="peer-name-row">
+                    <span class="peer-name">${escapeHtml(p.name)}</span>
+                    <span class="peer-status-pill">${escapeHtml(statusLabel)}</span>
+                  </div>
+                  <div class="peer-meta" title="${escapeHtml(metaText)}">${escapeHtml(metaText)}</div>
+                </div>
+                <div class="peer-actions">
+                  ${retryBtn}
+                  <button class="vis-btn ${!p.visible ? "masked" : ""}" type="button" data-peer-action="toggle-visible" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(p.visible ? t("peerVisibleShown") : t("peerVisibleHidden"))}</button>
+                  <button class="kebab-btn" type="button" data-peer-action="kebab" data-peer-id="${escapeHtml(p.id)}">⋮</button>
+                </div>
+              </div>
+              <div class="kebab-menu ${state.openKebabPeerId === p.id ? "open" : ""}">
+                <button class="kebab-item" type="button" data-peer-action="refresh" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerMenuRefresh"))}</button>
+                <button class="kebab-item" type="button" data-peer-action="open-rename" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerMenuRename"))}</button>
+                <button class="kebab-item" type="button" data-peer-action="open-edit" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerMenuEdit"))}</button>
+                <button class="kebab-item danger" type="button" data-peer-action="remove" data-peer-id="${escapeHtml(p.id)}">${escapeHtml(t("peerMenuRemove"))}</button>
+              </div>
+              ${inlineHtml}
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    const discTitle = document.getElementById("peersDiscoveryTitle");
+    const discList = document.getElementById("peersDiscoveredList");
+    const configuredSids = new Set(state.peers.map((p) => p.serverId).filter(Boolean));
+    const discovered = state.discoveredPeers.map((d) => ({
+      ...d,
+      alreadyConfigured: d.alreadyConfigured || configuredSids.has(d.serverId),
+    }));
+    const freshDiscovered = discovered.filter((d) => !d.alreadyConfigured);
+
+    if (discTitle) {
+      if (state.discoveringPeers) {
+        discTitle.textContent = t("peerDiscoveryScanning");
+      } else if (freshDiscovered.length > 0) {
+        discTitle.textContent = `● ${t("peerDiscoveryFound", { count: freshDiscovered.length })}`;
+      } else {
+        discTitle.textContent = t("peerDiscoveryNone");
+      }
+    }
+    if (discList) {
+      if (discovered.length === 0) {
+        discList.innerHTML = "";
+      } else {
+        discList.innerHTML = discovered.map((d) => {
+          const shortAddr = (d.baseUrl || "").replace(/^https?:\/\//i, "");
+          const isOpenPin = state.discoveredPinServerId === d.serverId && !d.alreadyConfigured;
+          const rightEl = d.alreadyConfigured
+            ? `<span class="peer-status-pill">${escapeHtml(t("peerAlreadyAdded"))}</span>`
+            : `<button class="btn btn-sm btn-primary" type="button" data-disc-toggle-pin="${escapeHtml(d.serverId)}">${escapeHtml(t("peerBtnConnect"))}</button>`;
+          const pinForm = isOpenPin
+            ? `
+              <div class="peer-inline-form">
+                <input class="peer-inline-input" id="discPinInput" type="password" maxlength="32" placeholder="${escapeHtml(t("peerPinPlaceholder", { name: d.serverName }))}" autocomplete="off" />
+                <button class="btn btn-sm btn-primary" type="button" data-disc-connect="${escapeHtml(d.serverId)}" ${state.peerBusy ? "disabled" : ""}>${escapeHtml(state.peerBusy ? t("peerConnecting") : t("peerBtnValidate"))}</button>
+              </div>
+            `
+            : "";
+          return `
+            <div class="peer-disc-row">
+              <div class="peer-disc-top">
+                <div style="min-width:0;">
+                  <div style="font-size:12.5px;font-weight:700;color:var(--text);">${escapeHtml(d.serverName)}</div>
+                  <div style="font-size:11px;color:var(--muted);">${escapeHtml(shortAddr)}${d.version ? ` · v${escapeHtml(d.version)}` : ""}</div>
+                </div>
+                ${rightEl}
+              </div>
+              ${pinForm}
+            </div>
+          `;
+        }).join("");
+      }
+    }
+  }
+
+  function openPeersModal(initialInlineMode = null) {
+    state.openKebabPeerId = null;
+    state.peerInlineMode = initialInlineMode;
+    state.discoveredPinServerId = null;
+    state.peerBusy = false;
+    setPeerError("");
+    state.discoveringPeers = true;
+    peersModal.classList.add("open");
+    renderPeersModal();
+    postIpc("discover_peers");
+  }
+
+  function closePeersModal() {
+    peersModal.classList.remove("open");
+    state.openKebabPeerId = null;
+    state.peerInlineMode = null;
+    state.discoveredPinServerId = null;
+    setPeerError("");
+  }
+
+  document.getElementById("btnPeers").addEventListener("click", () => openPeersModal());
+  document.getElementById("btnClosePeers").addEventListener("click", closePeersModal);
+  document.getElementById("btnClosePeersTop").addEventListener("click", closePeersModal);
+  document.getElementById("btnScanPeers").addEventListener("click", () => {
+    state.discoveringPeers = true;
+    renderPeersModal();
+    postIpc("discover_peers");
+  });
+  document.getElementById("btnToggleManualPeer").addEventListener("click", () => {
+    const form = document.getElementById("peerManualForm");
+    if (form) form.classList.toggle("open");
+  });
+  document.getElementById("btnConnectManualPeer").addEventListener("click", () => {
+    if (state.peerBusy) return;
+    const url = (document.getElementById("peerManualUrl").value || "").trim();
+    const pin = (document.getElementById("peerManualPin").value || "").trim();
+    const name = (document.getElementById("peerManualName").value || "").trim();
+    if (!url || !pin) return;
+    setPeerError("");
+    state.peerBusy = true;
+    const btn = document.getElementById("btnConnectManualPeer");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = t("peerConnecting");
+    }
+    postIpc("connect_peer", { url, pin, name: name || null });
+  });
+
+  document.getElementById("peersList").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-peer-action]");
+    if (!btn) return;
+    e.stopPropagation();
+    const action = btn.dataset.peerAction;
+    const peerId = btn.dataset.peerId;
+    if (action === "kebab") {
+      state.openKebabPeerId = state.openKebabPeerId === peerId ? null : peerId;
+      renderPeersModal();
+    } else if (action === "toggle-visible" && peerId) {
+      const p = state.peers.find((x) => x.id === peerId);
+      if (p) postIpc("toggle_peer_visible", { peerId, visible: !p.visible });
+    } else if (action === "refresh" && peerId) {
+      state.openKebabPeerId = null;
+      renderPeersModal();
+      postIpc("refresh_peer", { peerId });
+    } else if (action === "open-rename" && peerId) {
+      state.openKebabPeerId = null;
+      state.peerInlineMode = { type: "rename", peerId };
+      setPeerError("");
+      renderPeersModal();
+    } else if (action === "open-edit" && peerId) {
+      state.openKebabPeerId = null;
+      state.peerInlineMode = { type: "edit", peerId };
+      setPeerError("");
+      renderPeersModal();
+    } else if (action === "cancel-inline") {
+      state.peerInlineMode = null;
+      setPeerError("");
+      renderPeersModal();
+    } else if (action === "save-rename" && peerId) {
+      const inp = document.getElementById("peerRenameInput");
+      const newName = (inp ? inp.value : "").trim();
+      if (newName) {
+        state.peerInlineMode = null;
+        postIpc("rename_peer", { peerId, name: newName });
+      }
+    } else if (action === "save-edit" && peerId) {
+      if (state.peerBusy) return;
+      const urlInp = document.getElementById("peerEditUrlInput");
+      const pinInp = document.getElementById("peerEditPinInput");
+      const url = (urlInp ? urlInp.value : "").trim();
+      const pin = (pinInp ? pinInp.value : "").trim();
+      if (!url) return;
+      setPeerError("");
+      state.peerBusy = true;
+      renderPeersModal();
+      postIpc("update_peer", { peerId, url, pin: pin || null });
+    } else if (action === "remove" && peerId) {
+      state.openKebabPeerId = null;
+      if (state.peerInlineMode && state.peerInlineMode.peerId === peerId) {
+        state.peerInlineMode = null;
+      }
+      postIpc("remove_peer", { peerId });
+    }
+  });
+
+  document.getElementById("peersDiscoveredList").addEventListener("click", (e) => {
+    const toggleBtn = e.target.closest("[data-disc-toggle-pin]");
+    if (toggleBtn) {
+      const sid = toggleBtn.dataset.discTogglePin;
+      state.discoveredPinServerId = state.discoveredPinServerId === sid ? null : sid;
+      setPeerError("");
+      renderPeersModal();
+      return;
+    }
+    const connectBtn = e.target.closest("[data-disc-connect]");
+    if (connectBtn && !state.peerBusy) {
+      const sid = connectBtn.dataset.discConnect;
+      const d = state.discoveredPeers.find((x) => x.serverId === sid);
+      const pinInp = document.getElementById("discPinInput");
+      const pin = (pinInp ? pinInp.value : "").trim();
+      if (!d || !pin) return;
+      setPeerError("");
+      state.peerBusy = true;
+      renderPeersModal();
+      postIpc("connect_peer", {
+        url: d.baseUrl,
+        pin,
+        name: d.serverName,
+        expectedServerId: d.serverId,
+      });
+    }
+  });
+
+  peersModal.addEventListener("click", (e) => {
+    if (e.target === peersModal) {
+      closePeersModal();
+      return;
+    }
+    if (state.openKebabPeerId && !e.target.closest(".kebab-menu") && !e.target.closest(".kebab-btn")) {
+      state.openKebabPeerId = null;
+      renderPeersModal();
+    }
+  });
+  peersModal.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const tEl = e.target;
+    if (!tEl || !tEl.id) return;
+    if (tEl.id === "peerManualUrl" || tEl.id === "peerManualPin" || tEl.id === "peerManualName") {
+      document.getElementById("btnConnectManualPeer")?.click();
+    } else if (tEl.id === "peerRenameInput") {
+      peersModal.querySelector('[data-peer-action="save-rename"]')?.click();
+    } else if (tEl.id === "peerEditUrlInput" || tEl.id === "peerEditPinInput") {
+      peersModal.querySelector('[data-peer-action="save-edit"]')?.click();
+    } else if (tEl.id === "discPinInput") {
+      peersModal.querySelector("[data-disc-connect]")?.click();
+    }
+  });
+
   // Close modals on backdrop click or Escape key
   [settingsModal, tmdbModal, aboutModal].forEach((m) => {
     m.addEventListener("click", (e) => {
@@ -2409,7 +3203,9 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (settingsModal.classList.contains("open")) {
+    if (peersModal.classList.contains("open")) {
+      closePeersModal();
+    } else if (settingsModal.classList.contains("open")) {
       settingsModal.classList.remove("open");
     } else if (tmdbModal.classList.contains("open")) {
       tmdbModal.classList.remove("open");
@@ -2462,10 +3258,65 @@
         state.launchAtStartup = Boolean(evt.launchAtStartup);
         state.officialRepo = evt.officialRepo || state.officialRepo;
         state.items = Array.isArray(evt.items) ? evt.items : [];
+        if (Array.isArray(evt.peers)) state.peers = evt.peers;
+        if (Array.isArray(evt.peerItems)) state.peerItems = evt.peerItems;
+        if (
+          state.selectedPc !== "all" &&
+          state.selectedPc !== "local" &&
+          !state.peers.some((p) => p.id === state.selectedPc && p.visible)
+        ) {
+          state.selectedPc = "all";
+        }
         rebuildCatalogCache();
         renderHeaderAndConnection();
         renderCatalog();
+        if (peersModal.classList.contains("open")) renderPeersModal();
         break;
+      case "peers_update":
+        state.peers = Array.isArray(evt.peers) ? evt.peers : [];
+        state.peerItems = Array.isArray(evt.peerItems) ? evt.peerItems : [];
+        if (
+          state.selectedPc !== "all" &&
+          state.selectedPc !== "local" &&
+          !state.peers.some((p) => p.id === state.selectedPc && p.visible)
+        ) {
+          state.selectedPc = "all";
+        }
+        rebuildCatalogCache();
+        renderPeersTopAndChips();
+        renderCatalog();
+        if (peersModal.classList.contains("open")) renderPeersModal();
+        break;
+      case "peers_discovered":
+        state.discoveringPeers = false;
+        state.discoveredPeers = Array.isArray(evt.peers) ? evt.peers : [];
+        if (peersModal.classList.contains("open")) renderPeersModal();
+        break;
+      case "peer_connect_result": {
+        state.peerBusy = false;
+        const manualBtn = document.getElementById("btnConnectManualPeer");
+        if (manualBtn) {
+          manualBtn.disabled = false;
+          manualBtn.textContent = t("peerBtnAdd");
+        }
+        if (evt.ok) {
+          setPeerError("");
+          state.peerInlineMode = null;
+          state.discoveredPinServerId = null;
+          const mForm = document.getElementById("peerManualForm");
+          if (mForm) mForm.classList.remove("open");
+          const mPin = document.getElementById("peerManualPin");
+          if (mPin) mPin.value = "";
+          const mUrl = document.getElementById("peerManualUrl");
+          if (mUrl) mUrl.value = "";
+          const mName = document.getElementById("peerManualName");
+          if (mName) mName.value = "";
+        } else {
+          setPeerError(evt.error || t("peerUnreachable"));
+        }
+        if (peersModal.classList.contains("open")) renderPeersModal();
+        break;
+      }
       case "lan_status":
         state.lanOnline = Boolean(evt.online);
         renderHeaderAndConnection();

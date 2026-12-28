@@ -1186,6 +1186,8 @@ impl MpvPlayer {
         set_opt_str("hr-seek", "yes");
         set_opt_str("demuxer-max-bytes", "64MiB");
         set_opt_str("demuxer-max-back-bytes", "32MiB");
+        set_opt_str("network-timeout", "15");
+        set_opt_str("tls-verify", "yes");
         set_opt_str("audio-client-name", "Zakiev Bridge");
 
         let init_rc = unsafe { (api.initialize)(raw_handle) };

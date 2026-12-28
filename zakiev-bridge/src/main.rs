@@ -4,6 +4,7 @@ mod i18n;
 mod lan_server;
 mod models;
 mod mpv_engine;
+mod peer_client;
 mod security;
 mod tmdb;
 mod updater;
@@ -12,12 +13,18 @@ use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState}
 use crate::models::{
     data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
     is_video_extension, normalize_preferred_audio_lang, stable_id_for_path, LocalUiMediaItem,
-    MediaItem, ProgressRecord, ServerConfig, SubtitleDirIndex, UpdateCheckResult, BRIDGE_PATCH_REV,
-    BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
+    MediaItem, ProgressRecord, RemotePeerConfig, ServerConfig, SubtitleDirIndex, UpdateCheckResult,
+    BRIDGE_PATCH_REV, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
 };
 use crate::mpv_engine::{
     download_and_install_engine, find_installed_engine_dll, get_engine_status, preload_engine_api,
     EngineLoadError, MpvPlayer, PlayerCallbackEvent,
+};
+use crate::peer_client::{
+    build_peers_ui_payload, cleanup_peer_subtitles_dir, discover_lan_peers,
+    download_peer_subtitles, fetch_peer_library, generate_peer_id, make_peer_item_id,
+    normalize_peer_url, parse_peer_item_id, ping_and_auth_peer, push_peer_progress,
+    request_peer_stream_url, PeerMediaItem, StreamTokenError, MAX_REMOTE_PEERS,
 };
 use crate::security::{
     dpapi_protect_base64, generate_random_pin_6, generate_random_secret_32, hash_pin_argon2,
@@ -140,6 +147,41 @@ enum IpcCommand {
         id: String,
         #[serde(rename = "startFromBeginning", default)]
         start_from_beginning: bool,
+    },
+    DiscoverPeers,
+    ConnectPeer {
+        url: String,
+        pin: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(rename = "expectedServerId", default)]
+        expected_server_id: Option<String>,
+    },
+    RefreshPeers,
+    RefreshPeer {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+    },
+    TogglePeerVisible {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+        visible: bool,
+    },
+    RenamePeer {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+        name: String,
+    },
+    UpdatePeer {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+        url: String,
+        #[serde(default)]
+        pin: Option<String>,
+    },
+    RemovePeer {
+        #[serde(rename = "peerId")]
+        peer_id: String,
     },
     QuitApp,
 }
@@ -507,9 +549,24 @@ fn persist_active_playback_sync(
         if player.is_file_ready() {
             let snap = player.current_snapshot();
             if snap.duration_secs > 1.0 {
+                let pos_ms = (snap.position_secs.max(0.0) * 1000.0) as u64;
+                let dur_ms = (snap.duration_secs.max(0.0) * 1000.0) as u64;
+                if let Some((peer_id, remote_id)) = parse_peer_item_id(&item_id) {
+                    let pid = peer_id.to_string();
+                    let rid = remote_id.to_string();
+                    let st = state.clone();
+                    rt.block_on(async move {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(1500),
+                            record_peer_progress_and_sync(&st, &pid, &rid, pos_ms, dur_ms, true),
+                        )
+                        .await;
+                    });
+                    return;
+                }
                 let rec = ProgressRecord {
-                    position_ms: (snap.position_secs.max(0.0) * 1000.0) as u64,
-                    duration_ms: (snap.duration_secs.max(0.0) * 1000.0) as u64,
+                    position_ms: pos_ms,
+                    duration_ms: dur_ms,
                     updated_at: unix_now_secs(),
                 };
                 rt.block_on(async {
@@ -527,6 +584,132 @@ fn persist_active_playback_sync(
             }
         }
     }
+}
+
+/// Updates cached progress for a remote peer item and pushes it to the source PC's `POST /api/progress/:id`.
+/// NEVER writes remote peer progress into local `state.progress` or `progress.json`.
+async fn record_peer_progress_and_sync(
+    state: &Arc<AppState>,
+    peer_id: &str,
+    remote_id: &str,
+    position_ms: u64,
+    duration_ms: u64,
+    force_network: bool,
+) -> Result<(), String> {
+    let composite_id = make_peer_item_id(peer_id, remote_id);
+    let is_reset = position_ms == 0;
+    let rec = ProgressRecord {
+        position_ms: if is_reset { 0 } else { position_ms },
+        duration_ms: if is_reset { 0 } else { duration_ms },
+        updated_at: unix_now_secs(),
+    };
+
+    {
+        let mut rt_map = state.peer_runtime.write().await;
+        if let Some(peer_rt) = rt_map.get_mut(peer_id) {
+            if let Some(it) = peer_rt.items.iter_mut().find(|i| i.id == remote_id) {
+                it.progress = if is_reset { None } else { Some(rec.clone()) };
+            }
+        }
+    }
+    if let Ok(mut pending) = state.progress_pending_ui.lock() {
+        pending.insert(composite_id.clone(), rec);
+    }
+    state.progress_ui_notify.notify_one();
+
+    let should_send = if force_network {
+        if let Ok(mut sent) = state.peer_progress_last_sent.lock() {
+            sent.insert(composite_id.clone(), std::time::Instant::now());
+        }
+        true
+    } else if let Ok(mut sent) = state.peer_progress_last_sent.lock() {
+        let now = std::time::Instant::now();
+        let due = sent
+            .get(&composite_id)
+            .map(|t| now.duration_since(*t) >= Duration::from_secs(10))
+            .unwrap_or(true);
+        if due {
+            sent.insert(composite_id.clone(), now);
+        }
+        due
+    } else {
+        false
+    };
+
+    if !should_send {
+        return Ok(());
+    }
+
+    let peer_cfg = state
+        .config
+        .read()
+        .await
+        .remote_peers
+        .iter()
+        .find(|p| p.id == peer_id)
+        .cloned();
+    let Some(peer_cfg) = peer_cfg else {
+        return Err("Peer introuvable".to_string());
+    };
+    push_peer_progress(
+        &state.peer_http_client,
+        &peer_cfg,
+        remote_id,
+        position_ms,
+        duration_ms,
+    )
+    .await
+}
+
+async fn build_peers_update_payload(state: &AppState) -> serde_json::Value {
+    let configs = state.config.read().await.remote_peers.clone();
+    let runtime = state.peer_runtime.read().await;
+    let (peers, peer_items) = build_peers_ui_payload(&configs, &runtime);
+    serde_json::json!({
+        "type": "peers_update",
+        "peers": peers,
+        "peerItems": peer_items,
+    })
+}
+
+async fn refresh_all_peers_state(state: &Arc<AppState>) {
+    let configs = state.config.read().await.remote_peers.clone();
+    if configs.is_empty() {
+        state.peer_runtime.write().await.clear();
+        return;
+    }
+    let client = state.peer_http_client.clone();
+    let self_sid = state.server_id.clone();
+    let futs = configs.into_iter().map(|cfg| {
+        let c = client.clone();
+        let sid = self_sid.clone();
+        async move {
+            let pid = cfg.id.clone();
+            let rt = fetch_peer_library(&c, &cfg, &sid).await;
+            (pid, rt)
+        }
+    });
+    let results = futures_util::future::join_all(futs).await;
+    let mut rt_map = state.peer_runtime.write().await;
+    for (pid, rt) in results {
+        rt_map.insert(pid, rt);
+    }
+}
+
+async fn refresh_single_peer_state(state: &Arc<AppState>, peer_id: &str) {
+    let cfg_opt = state
+        .config
+        .read()
+        .await
+        .remote_peers
+        .iter()
+        .find(|p| p.id == peer_id)
+        .cloned();
+    let Some(cfg) = cfg_opt else {
+        return;
+    };
+    let rt = fetch_peer_library(&state.peer_http_client, &cfg, &state.server_id).await;
+    state.peer_runtime.write().await.insert(cfg.id, rt);
 }
 
 fn save_placement_to_config_sync(
@@ -1175,6 +1358,43 @@ fn series_group_key_for_item(item: &MediaItem) -> Option<(String, Option<i32>, O
     None
 }
 
+fn series_group_key_for_peer_item(item: &PeerMediaItem) -> Option<(String, Option<i32>, Option<i32>)> {
+    if let Some(m) = item.tmdb.as_ref() {
+        if m.is_episode || m.media_type == "tv" || m.season_number.is_some() {
+            let key = if m.tmdb_id > 0 {
+                format!("tv:{}", m.tmdb_id)
+            } else {
+                let norm = expand_common_abbreviations(&normalize_for_match(&m.title));
+                format!(
+                    "title:{}",
+                    if norm.is_empty() {
+                        m.title.trim().to_lowercase()
+                    } else {
+                        norm
+                    }
+                )
+            };
+            return Some((key, m.season_number, m.episode_number));
+        }
+    }
+    if let Some(ref st) = item.parsed_series_title {
+        let norm = expand_common_abbreviations(&normalize_for_match(st));
+        return Some((
+            format!(
+                "title:{}",
+                if norm.is_empty() {
+                    st.trim().to_lowercase()
+                } else {
+                    norm
+                }
+            ),
+            item.parsed_season,
+            item.parsed_episode,
+        ));
+    }
+    None
+}
+
 async fn prepare_playback_request(
     state: &AppState,
     item_id: &str,
@@ -1183,10 +1403,308 @@ async fn prepare_playback_request(
 ) -> Result<PlaybackOpenRequest, String> {
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
-    let (preferred_audio_lang, auto_play_next_episode) = {
+    let (preferred_audio_lang, auto_play_next_episode, peer_configs) = {
         let cfg = state.config.read().await;
-        (cfg.preferred_audio_lang.clone(), cfg.auto_play_next_episode)
+        (
+            cfg.preferred_audio_lang.clone(),
+            cfg.auto_play_next_episode,
+            cfg.remote_peers.clone(),
+        )
     };
+    let visible_peer_snapshots: Vec<(String, String, Vec<PeerMediaItem>)> = {
+        let rt_map = state.peer_runtime.read().await;
+        peer_configs
+            .iter()
+            .filter(|c| c.visible)
+            .filter_map(|c| {
+                rt_map
+                    .get(&c.id)
+                    .filter(|r| r.online)
+                    .map(|r| (c.id.clone(), c.name.clone(), r.items.clone()))
+            })
+            .collect()
+    };
+
+    // Remote peer item playback (`peer:<peer_id>:<remote_item_id>`) via direct LAN HTTP stream
+    if let Some((peer_id, remote_id)) = parse_peer_item_id(item_id) {
+        let peer_cfg = peer_configs
+            .iter()
+            .find(|p| p.id == peer_id)
+            .cloned()
+            .ok_or_else(|| {
+                i18n::pick6(
+                    "PC distant introuvable dans la configuration.",
+                    "Remote PC not found in configuration.",
+                    "PC remoto no encontrado en la configuración.",
+                    "PC remoto não encontrado na configuração.",
+                    "Entfernter PC in der Konfiguration nicht gefunden.",
+                    "PC remoto non trovato nella configurazione.",
+                )
+                .to_string()
+            })?;
+
+        let target_remote = {
+            let rt_map = state.peer_runtime.read().await;
+            rt_map
+                .get(peer_id)
+                .filter(|r| r.online)
+                .and_then(|r| r.items.iter().find(|i| i.id == remote_id).cloned())
+        }
+        .ok_or_else(|| {
+            i18n::pick6(
+                "Ce PC distant est hors ligne ou la vidéo n'est plus disponible.",
+                "This remote PC is offline or the video is no longer available.",
+                "Este PC remoto está sin conexión o el vídeo ya no está disponible.",
+                "Este PC remoto está offline ou o vídeo não está mais disponível.",
+                "Dieser entfernte PC ist offline oder das Video ist nicht mehr verfügbar.",
+                "Questo PC remoto è offline o il video non è più disponibile.",
+            )
+            .to_string()
+        })?;
+
+        if !target_remote.is_available {
+            let drive = target_remote
+                .drive_label
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default();
+            return Err(i18n::pick6(
+                "Ce fichier est hors ligne sur {pc}{drive}.",
+                "This file is offline on {pc}{drive}.",
+                "Este archivo está sin conexión en {pc}{drive}.",
+                "Este arquivo está offline em {pc}{drive}.",
+                "Diese Datei ist auf {pc}{drive} offline.",
+                "Questo file è offline su {pc}{drive}.",
+            )
+            .replace("{pc}", &peer_cfg.name)
+            .replace("{drive}", &drive));
+        }
+
+        let (resolved_origin, stream_url) =
+            match request_peer_stream_url(&state.peer_http_client, &peer_cfg, remote_id).await {
+                Ok(v) => v,
+                Err(StreamTokenError::AuthRequired(msg)) => {
+                    let mut rt_map = state.peer_runtime.write().await;
+                    if let Some(rt) = rt_map.get_mut(peer_id) {
+                        rt.online = false;
+                        rt.auth_required = true;
+                        rt.last_error = Some(msg.clone());
+                    }
+                    return Err(msg);
+                }
+                Err(StreamTokenError::Other(msg)) => return Err(msg),
+            };
+
+        let ext_subs = download_peer_subtitles(
+            &state.peer_http_client,
+            &state.data_dir,
+            &peer_cfg,
+            &resolved_origin,
+            remote_id,
+            &target_remote.subtitles,
+        )
+        .await;
+
+        let start_secs = if start_from_beginning {
+            None
+        } else {
+            target_remote.progress.as_ref().and_then(|rec| {
+                if rec.position_ms > 5_000
+                    && (rec.duration_ms == 0
+                        || rec.position_ms.saturating_mul(100) < rec.duration_ms.saturating_mul(95))
+                {
+                    Some(rec.position_ms as f64 / 1000.0)
+                } else {
+                    None
+                }
+            })
+        };
+
+        let composite_id = item_id.to_string();
+        let peer_name = peer_cfg.name.clone();
+        let ts_cache = state.ts_magic_cache.clone();
+
+        return tokio::task::spawn_blocking(move || {
+            let target_series = series_group_key_for_peer_item(&target_remote);
+            let mut playlist_entries: Vec<(i32, i32, String, serde_json::Value)> = Vec::new();
+            let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
+
+            if let Some((ref target_key, _, _)) = target_series {
+                // Local matching episodes
+                for candidate in &items {
+                    if let Some((cand_key, s_num, e_num)) = series_group_key_for_item(candidate) {
+                        if &cand_key != target_key {
+                            continue;
+                        }
+                        let cp = Path::new(&candidate.file_path);
+                        let avail = is_safe_video_file_cached(
+                            cp,
+                            &candidate.extension,
+                            Some(&mut ancestor_cache),
+                            Some((&candidate.id, &ts_cache)),
+                        );
+                        let sn = s_num.unwrap_or(1);
+                        let en = e_num.unwrap_or(0);
+                        let code = format!("S{sn:02}E{en:02}");
+                        let m = candidate.tmdb.as_ref();
+                        let ep_title = m
+                            .and_then(|t| t.episode_title.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| candidate.title.clone());
+                        let thumb_url = m.and_then(|t| {
+                            t.still_url
+                                .as_ref()
+                                .or(t.backdrop_url.as_ref())
+                                .or(t.poster_url.as_ref())
+                                .cloned()
+                        });
+                        let prog = progress.get(&candidate.id);
+                        playlist_entries.push((
+                            sn,
+                            en,
+                            candidate.file_name.to_ascii_lowercase(),
+                            serde_json::json!({
+                                "id": candidate.id,
+                                "title": ep_title,
+                                "code": code,
+                                "seasonNumber": sn,
+                                "episodeNumber": en,
+                                "thumbUrl": thumb_url,
+                                "runtimeMinutes": m.and_then(|t| t.runtime_minutes),
+                                "extension": candidate.extension,
+                                "isAvailable": avail,
+                                "positionMs": prog.map(|p| p.position_ms).unwrap_or(0),
+                                "durationMs": prog.map(|p| p.duration_ms).unwrap_or(0),
+                            }),
+                        ));
+                    }
+                }
+                // Remote matching episodes across visible online peers
+                for (pid, _pname, pitems) in &visible_peer_snapshots {
+                    for cand in pitems {
+                        if let Some((cand_key, s_num, e_num)) = series_group_key_for_peer_item(cand)
+                        {
+                            if &cand_key != target_key {
+                                continue;
+                            }
+                            let sn = s_num.unwrap_or(1);
+                            let en = e_num.unwrap_or(0);
+                            let code = format!("S{sn:02}E{en:02}");
+                            let m = cand.tmdb.as_ref();
+                            let ep_title = m
+                                .and_then(|t| t.episode_title.clone())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| cand.title.clone());
+                            let thumb_url = m.and_then(|t| {
+                                t.still_url
+                                    .as_ref()
+                                    .or(t.backdrop_url.as_ref())
+                                    .or(t.poster_url.as_ref())
+                                    .cloned()
+                            });
+                            let prog = cand.progress.as_ref();
+                            playlist_entries.push((
+                                sn,
+                                en,
+                                cand.file_name.to_ascii_lowercase(),
+                                serde_json::json!({
+                                    "id": make_peer_item_id(pid, &cand.id),
+                                    "title": ep_title,
+                                    "code": code,
+                                    "seasonNumber": sn,
+                                    "episodeNumber": en,
+                                    "thumbUrl": thumb_url,
+                                    "runtimeMinutes": m.and_then(|t| t.runtime_minutes),
+                                    "extension": cand.extension,
+                                    "isAvailable": cand.is_available,
+                                    "positionMs": prog.map(|p| p.position_ms).unwrap_or(0),
+                                    "durationMs": prog.map(|p| p.duration_ms).unwrap_or(0),
+                                }),
+                            ));
+                        }
+                    }
+                }
+                playlist_entries
+                    .sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            }
+
+            let display_title = target_remote
+                .tmdb
+                .as_ref()
+                .map(|t| t.title.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| target_remote.title.clone());
+            let base_subtitle = match (&target_series, target_remote.tmdb.as_ref()) {
+                (Some((_, Some(sn), Some(en))), m) => {
+                    let code = format!("S{sn:02}E{en:02}");
+                    match m.and_then(|t| t.episode_title.as_deref()).filter(|s| !s.is_empty()) {
+                        Some(ep_name) => format!("{code} — {ep_name}"),
+                        None => code,
+                    }
+                }
+                (_, Some(m)) if m.year.as_deref().is_some_and(|y| !y.is_empty()) => {
+                    let mut parts = vec![m.year.clone().unwrap_or_default()];
+                    if let Some(rt) = m.runtime_minutes {
+                        parts.push(format!("{rt} min"));
+                    }
+                    parts.push(target_remote.extension.clone());
+                    parts.join(" • ")
+                }
+                _ => target_remote.extension.clone(),
+            };
+            let display_subtitle = format!("{base_subtitle} • {peer_name}");
+
+            let playlist_json: Vec<serde_json::Value> =
+                playlist_entries.into_iter().map(|e| e.3).collect();
+            let payload = serde_json::json!({
+                "type": "media",
+                "lang": i18n::code(),
+                "media": {
+                    "id": composite_id,
+                    "title": display_title,
+                    "subtitle": display_subtitle,
+                    "isSeries": target_series.is_some(),
+                    "autoPlayNextEpisode": auto_play_next_episode,
+                    "tmdb": target_remote.tmdb,
+                    "playlist": playlist_json,
+                }
+            });
+            let payload_json = serde_json::to_string(&payload).map_err(|_| {
+                i18n::pick6(
+                    "Erreur de sérialisation des métadonnées lecteur.",
+                    "Failed to serialize player metadata.",
+                    "Error al serializar metadatos del reproductor.",
+                    "Falha ao serializar metadados do player.",
+                    "Fehler beim Serialisieren der Player-Metadaten.",
+                    "Errore nella serializzazione dei metadati del lettore.",
+                )
+                .to_string()
+            })?;
+
+            Ok(PlaybackOpenRequest {
+                generation,
+                item_id: composite_id,
+                video_path: stream_url,
+                start_secs,
+                external_subtitles: ext_subs,
+                preferred_audio_lang,
+                media_payload_json: payload_json,
+            })
+        })
+        .await
+        .map_err(|_| {
+            i18n::pick6(
+                "Erreur interne lors de la préparation de la lecture.",
+                "Internal error while preparing playback.",
+                "Error interno al preparar la reproducción.",
+                "Erro interno ao preparar a reprodução.",
+                "Interner Fehler beim Vorbereiten der Wiedergabe.",
+                "Errore interno durante la preparazione della riproduzione.",
+            )
+            .to_string()
+        })?;
+    }
+
     let ts_cache = state.ts_magic_cache.clone();
     let target_id = item_id.to_string();
 
@@ -1296,6 +1814,50 @@ async fn prepare_playback_request(
                             "durationMs": prog.map(|p| p.duration_ms).unwrap_or(0),
                         }),
                     ));
+                }
+            }
+            // Also include matching remote episodes from visible online peers so multi-PC series chain seamlessly
+            for (pid, _pname, pitems) in &visible_peer_snapshots {
+                for cand in pitems {
+                    if let Some((cand_key, s_num, e_num)) = series_group_key_for_peer_item(cand) {
+                        if &cand_key != target_key {
+                            continue;
+                        }
+                        let sn = s_num.unwrap_or(1);
+                        let en = e_num.unwrap_or(0);
+                        let code = format!("S{sn:02}E{en:02}");
+                        let m = cand.tmdb.as_ref();
+                        let ep_title = m
+                            .and_then(|t| t.episode_title.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| cand.title.clone());
+                        let thumb_url = m.and_then(|t| {
+                            t.still_url
+                                .as_ref()
+                                .or(t.backdrop_url.as_ref())
+                                .or(t.poster_url.as_ref())
+                                .cloned()
+                        });
+                        let prog = cand.progress.as_ref();
+                        playlist_entries.push((
+                            sn,
+                            en,
+                            cand.file_name.to_ascii_lowercase(),
+                            serde_json::json!({
+                                "id": make_peer_item_id(pid, &cand.id),
+                                "title": ep_title,
+                                "code": code,
+                                "seasonNumber": sn,
+                                "episodeNumber": en,
+                                "thumbUrl": thumb_url,
+                                "runtimeMinutes": m.and_then(|t| t.runtime_minutes),
+                                "extension": cand.extension,
+                                "isAvailable": cand.is_available,
+                                "positionMs": prog.map(|p| p.position_ms).unwrap_or(0),
+                                "durationMs": prog.map(|p| p.duration_ms).unwrap_or(0),
+                            }),
+                        ));
+                    }
                 }
             }
             playlist_entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -1559,6 +2121,8 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
                     parsed_series_title,
                     parsed_season,
                     parsed_episode,
+                    source_peer_id: None,
+                    source_peer_name: None,
                 }
             })
             .collect::<Vec<_>>();
@@ -1568,6 +2132,12 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
     .unwrap_or_else(|_| (Vec::new(), 0, 0));
 
     *state.cached_stats.write().await = (total_count, online_count);
+
+    let (peers_summaries, peer_ui_items) = {
+        let peer_cfgs = state.config.read().await.remote_peers.clone();
+        let peer_rt = state.peer_runtime.read().await;
+        build_peers_ui_payload(&peer_cfgs, &peer_rt)
+    };
 
     serde_json::json!({
         "type": "state",
@@ -1590,6 +2160,8 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "launchAtStartup": launch_at_startup,
         "officialRepo": OFFICIAL_GITHUB_REPO,
         "items": ui_items,
+        "peers": peers_summaries,
+        "peerItems": peer_ui_items,
     })
 }
 
@@ -1884,6 +2456,15 @@ async fn handle_ipc_command(
                 &proxy,
                 serde_json::json!({ "type": "engine_status", "status": get_engine_status() }),
             );
+            // Non-blocking parallel refresh of configured remote PC peers on startup
+            if !state.config.read().await.remote_peers.is_empty() {
+                let st_peers = state.clone();
+                let px_peers = proxy.clone();
+                tokio::spawn(async move {
+                    refresh_all_peers_state(&st_peers).await;
+                    push_event(&px_peers, build_peers_update_payload(&st_peers).await);
+                });
+            }
             let info = check_github_update().await;
             *latest_update.write().await = Some(info.clone());
             if info.has_update {
@@ -1948,8 +2529,13 @@ async fn handle_ipc_command(
             } else {
                 false
             };
+            if !state.config.read().await.remote_peers.is_empty() {
+                refresh_all_peers_state(&state).await;
+            }
             if !already_pushed {
                 push_event(&proxy, build_ui_state_payload(&state).await);
+            } else {
+                push_event(&proxy, build_peers_update_payload(&state).await);
             }
             push_event(
                 &proxy,
@@ -2017,6 +2603,45 @@ async fn handle_ipc_command(
             }
         }
         IpcCommand::MarkWatched { id } => {
+            if let Some((peer_id, remote_id)) = parse_peer_item_id(&id) {
+                let dur = {
+                    let rt_map = state.peer_runtime.read().await;
+                    rt_map
+                        .get(peer_id)
+                        .and_then(|r| r.items.iter().find(|i| i.id == remote_id))
+                        .map(|item| {
+                            let existing = item.progress.as_ref().map(|p| p.duration_ms).unwrap_or(0);
+                            if existing > 0 {
+                                existing
+                            } else {
+                                item.tmdb
+                                    .as_ref()
+                                    .and_then(|t| t.runtime_minutes)
+                                    .filter(|m| *m > 0)
+                                    .map(|m| (m as u64) * 60_000)
+                                    .unwrap_or(60_000)
+                            }
+                        })
+                };
+                if let Some(dur) = dur {
+                    let _ = record_peer_progress_and_sync(&state, peer_id, remote_id, dur, dur, true).await;
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick6(
+                                "Marqué comme vu.",
+                                "Marked as watched.",
+                                "Marcado como visto.",
+                                "Marcado como assistido.",
+                                "Als gesehen markiert.",
+                                "Segnato come visto."
+                            )
+                        }),
+                    );
+                }
+                return;
+            }
             let item_opt = state.catalog.read().await.iter().find(|i| i.id == id).cloned();
             if let Some(item) = item_opt {
                 let existing_dur = state
@@ -2068,6 +2693,24 @@ async fn handle_ipc_command(
             }
         }
         IpcCommand::ResetProgress { id } => {
+            if let Some((peer_id, remote_id)) = parse_peer_item_id(&id) {
+                let _ = record_peer_progress_and_sync(&state, peer_id, remote_id, 0, 0, true).await;
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Progression remise à zéro.",
+                            "Progress reset.",
+                            "Progreso restablecido.",
+                            "Progresso zerado.",
+                            "Fortschritt zurückgesetzt.",
+                            "Avanzamento azzerato."
+                        )
+                    }),
+                );
+                return;
+            }
             let existed = {
                 let mut prog = state.progress.write().await;
                 prog.remove(&id).is_some()
@@ -2915,6 +3558,24 @@ async fn handle_ipc_command(
             start_from_beginning,
         } => {
             let item_title = || async {
+                if let Some((peer_id, remote_id)) = parse_peer_item_id(&id) {
+                    if let Some(title) = state
+                        .peer_runtime
+                        .read()
+                        .await
+                        .get(peer_id)
+                        .and_then(|r| r.items.iter().find(|i| i.id == remote_id))
+                        .map(|i| {
+                            i.tmdb
+                                .as_ref()
+                                .map(|t| t.title.clone())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| i.title.clone())
+                        })
+                    {
+                        return title;
+                    }
+                }
                 state
                     .catalog
                     .read()
@@ -2994,6 +3655,393 @@ async fn handle_ipc_command(
                 }
             }
         }
+        IpcCommand::DiscoverPeers => {
+            let configured_sids: HashSet<String> = state
+                .config
+                .read()
+                .await
+                .remote_peers
+                .iter()
+                .map(|p| p.server_id.clone())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let discovered = discover_lan_peers(&state.server_id, &configured_sids).await;
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "peers_discovered",
+                    "peers": discovered,
+                }),
+            );
+        }
+        IpcCommand::ConnectPeer {
+            url,
+            pin,
+            name,
+            expected_server_id,
+        } => {
+            let auth_res = ping_and_auth_peer(
+                &state.peer_http_client,
+                &url,
+                &pin,
+                &state.server_id,
+                expected_server_id.as_deref(),
+            )
+            .await;
+            match auth_res {
+                Ok(auth) => {
+                    let token_plain = auth.session_token.clone();
+                    let encrypted_res = tokio::task::spawn_blocking(move || {
+                        dpapi_protect_base64(&token_plain)
+                    })
+                    .await;
+                    let Ok(Ok(token_dpapi)) = encrypted_res else {
+                        let msg = i18n::pick6(
+                            "Impossible de chiffrer la session du PC distant (Windows DPAPI).",
+                            "Failed to encrypt remote PC session (Windows DPAPI).",
+                            "No se pudo cifrar la sesión del PC remoto (Windows DPAPI).",
+                            "Falha ao criptografar a sessão do PC remoto (Windows DPAPI).",
+                            "Sitzung des entfernten PCs konnte nicht verschlüsselt werden (Windows DPAPI).",
+                            "Impossibile cifrare la sessione del PC remoto (Windows DPAPI).",
+                        )
+                        .to_string();
+                        push_event(
+                            &proxy,
+                            serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": msg }),
+                        );
+                        return;
+                    };
+
+                    let prev_peers = state.config.read().await.remote_peers.clone();
+                    let desired_name: String = name
+                        .as_deref()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&auth.server_name)
+                        .chars()
+                        .take(48)
+                        .collect();
+
+                    let peer_id = {
+                        let mut cfg = state.config.write().await;
+                        if let Some(existing) = cfg
+                            .remote_peers
+                            .iter_mut()
+                            .find(|p| !p.server_id.is_empty() && p.server_id == auth.server_id)
+                        {
+                            existing.base_url = auth.normalized_url.clone();
+                            existing.session_token_dpapi = token_dpapi;
+                            if name.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                                existing.name = desired_name.clone();
+                            }
+                            existing.id.clone()
+                        } else {
+                            if cfg.remote_peers.len() >= MAX_REMOTE_PEERS {
+                                drop(cfg);
+                                let msg = i18n::pick6(
+                                    "Limite atteinte (16 PC distants maximum).",
+                                    "Limit reached (maximum 16 remote PCs).",
+                                    "Límite alcanzado (máximo 16 PC remotos).",
+                                    "Limite atingido (máximo de 16 PCs remotos).",
+                                    "Limit erreicht (maximal 16 entfernte PCs).",
+                                    "Limite raggiunto (massimo 16 PC remoti).",
+                                )
+                                .to_string();
+                                push_event(
+                                    &proxy,
+                                    serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": msg }),
+                                );
+                                return;
+                            }
+                            let new_id = generate_peer_id();
+                            cfg.remote_peers.push(RemotePeerConfig {
+                                id: new_id.clone(),
+                                name: desired_name.clone(),
+                                base_url: auth.normalized_url.clone(),
+                                server_id: auth.server_id.clone(),
+                                visible: true,
+                                session_token_dpapi: token_dpapi,
+                                added_at: unix_now_secs(),
+                            });
+                            new_id
+                        }
+                    };
+
+                    if state.save_config().await.is_err() {
+                        state.config.write().await.remote_peers = prev_peers;
+                        let msg = i18n::pick6(
+                            "Erreur d'enregistrement du PC distant (config.json inaccessible).",
+                            "Failed to save remote PC (config.json unavailable).",
+                            "Error al guardar el PC remoto (config.json inaccesible).",
+                            "Falha ao salvar o PC remoto (config.json inacessível).",
+                            "Entfernter PC konnte nicht gespeichert werden (config.json nicht erreichbar).",
+                            "Errore nel salvataggio del PC remoto (config.json inaccessibile).",
+                        )
+                        .to_string();
+                        push_event(
+                            &proxy,
+                            serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": msg }),
+                        );
+                        return;
+                    }
+
+                    refresh_single_peer_state(&state, &peer_id).await;
+                    push_event(&proxy, build_peers_update_payload(&state).await);
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "peer_connect_result",
+                            "ok": true,
+                            "peerId": peer_id,
+                        }),
+                    );
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick6(
+                                "{name} connecté !",
+                                "{name} connected!",
+                                "¡{name} conectado!",
+                                "{name} conectado!",
+                                "{name} verbunden!",
+                                "{name} connesso!"
+                            )
+                            .replace("{name}", &desired_name)
+                        }),
+                    );
+                }
+                Err(msg) => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "peer_connect_result",
+                            "ok": false,
+                            "error": msg,
+                        }),
+                    );
+                }
+            }
+        }
+        IpcCommand::RefreshPeers => {
+            refresh_all_peers_state(&state).await;
+            push_event(&proxy, build_peers_update_payload(&state).await);
+        }
+        IpcCommand::RefreshPeer { peer_id } => {
+            refresh_single_peer_state(&state, &peer_id).await;
+            push_event(&proxy, build_peers_update_payload(&state).await);
+            let is_online = state
+                .peer_runtime
+                .read()
+                .await
+                .get(&peer_id)
+                .map(|r| r.online)
+                .unwrap_or(false);
+            if is_online {
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "PC distant actualisé.",
+                            "Remote PC refreshed.",
+                            "PC remoto actualizado.",
+                            "PC remoto atualizado.",
+                            "Entfernter PC aktualisiert.",
+                            "PC remoto aggiornato."
+                        )
+                    }),
+                );
+            }
+        }
+        IpcCommand::TogglePeerVisible { peer_id, visible } => {
+            let prev_peers = state.config.read().await.remote_peers.clone();
+            let mut found = false;
+            {
+                let mut cfg = state.config.write().await;
+                if let Some(p) = cfg.remote_peers.iter_mut().find(|p| p.id == peer_id) {
+                    p.visible = visible;
+                    found = true;
+                }
+            }
+            if !found {
+                return;
+            }
+            if state.save_config().await.is_err() {
+                state.config.write().await.remote_peers = prev_peers;
+                return;
+            }
+            if visible {
+                let needs_sync = state
+                    .peer_runtime
+                    .read()
+                    .await
+                    .get(&peer_id)
+                    .map(|r| !r.online)
+                    .unwrap_or(true);
+                if needs_sync {
+                    refresh_single_peer_state(&state, &peer_id).await;
+                }
+            }
+            push_event(&proxy, build_peers_update_payload(&state).await);
+        }
+        IpcCommand::RenamePeer { peer_id, name } => {
+            let clean: String = name.trim().chars().take(48).collect();
+            if clean.is_empty() {
+                return;
+            }
+            let prev_peers = state.config.read().await.remote_peers.clone();
+            let mut found = false;
+            {
+                let mut cfg = state.config.write().await;
+                if let Some(p) = cfg.remote_peers.iter_mut().find(|p| p.id == peer_id) {
+                    p.name = clean;
+                    found = true;
+                }
+            }
+            if !found {
+                return;
+            }
+            if state.save_config().await.is_err() {
+                state.config.write().await.remote_peers = prev_peers;
+                return;
+            }
+            push_event(&proxy, build_peers_update_payload(&state).await);
+        }
+        IpcCommand::UpdatePeer { peer_id, url, pin } => {
+            let existing_opt = state
+                .config
+                .read()
+                .await
+                .remote_peers
+                .iter()
+                .find(|p| p.id == peer_id)
+                .cloned();
+            let Some(existing) = existing_opt else {
+                return;
+            };
+            let normalized_url = match normalize_peer_url(&url) {
+                Ok(u) => u,
+                Err(e) => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": e }),
+                    );
+                    return;
+                }
+            };
+            let pin_clean = pin.as_deref().map(|s| s.trim()).unwrap_or("");
+            let new_token_dpapi_and_sid = if !pin_clean.is_empty() {
+                match ping_and_auth_peer(
+                    &state.peer_http_client,
+                    &normalized_url,
+                    pin_clean,
+                    &state.server_id,
+                    None,
+                )
+                .await
+                {
+                    Ok(auth) => {
+                        let tok = auth.session_token;
+                        let enc = tokio::task::spawn_blocking(move || dpapi_protect_base64(&tok))
+                            .await;
+                        match enc {
+                            Ok(Ok(dpapi)) => Some((dpapi, auth.server_id)),
+                            _ => {
+                                push_event(
+                                    &proxy,
+                                    serde_json::json!({
+                                        "type": "peer_connect_result",
+                                        "ok": false,
+                                        "error": "DPAPI error"
+                                    }),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        push_event(
+                            &proxy,
+                            serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": e }),
+                        );
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+
+            let prev_peers = state.config.read().await.remote_peers.clone();
+            {
+                let mut cfg = state.config.write().await;
+                if let Some(p) = cfg.remote_peers.iter_mut().find(|p| p.id == existing.id) {
+                    p.base_url = normalized_url;
+                    if let Some((dpapi, sid)) = new_token_dpapi_and_sid {
+                        p.session_token_dpapi = dpapi;
+                        p.server_id = sid;
+                    }
+                }
+            }
+            if state.save_config().await.is_err() {
+                state.config.write().await.remote_peers = prev_peers;
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "peer_connect_result",
+                        "ok": false,
+                        "error": "config.json unavailable"
+                    }),
+                );
+                return;
+            }
+            refresh_single_peer_state(&state, &peer_id).await;
+            push_event(&proxy, build_peers_update_payload(&state).await);
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "peer_connect_result",
+                    "ok": true,
+                    "peerId": peer_id,
+                }),
+            );
+        }
+        IpcCommand::RemovePeer { peer_id } => {
+            let prev_peers = state.config.read().await.remote_peers.clone();
+            let removed_name = {
+                let mut cfg = state.config.write().await;
+                let name = cfg
+                    .remote_peers
+                    .iter()
+                    .find(|p| p.id == peer_id)
+                    .map(|p| p.name.clone());
+                cfg.remote_peers.retain(|p| p.id != peer_id);
+                name
+            };
+            if removed_name.is_none() {
+                return;
+            }
+            if state.save_config().await.is_err() {
+                state.config.write().await.remote_peers = prev_peers;
+                return;
+            }
+            state.peer_runtime.write().await.remove(&peer_id);
+            push_event(&proxy, build_peers_update_payload(&state).await);
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "toast",
+                    "message": i18n::pick6(
+                        "PC distant supprimé.",
+                        "Remote PC removed.",
+                        "PC remoto eliminado.",
+                        "PC remoto removido.",
+                        "Entfernter PC entfernt.",
+                        "PC remoto rimosso."
+                    )
+                }),
+            );
+        }
         IpcCommand::QuitApp => {
             let _ = proxy.send_event(UiEvent::TrayQuit);
         }
@@ -3012,6 +4060,7 @@ fn main() {
     cleanup_old_binary_if_present();
 
     let state = Arc::new(AppState::load_or_init(data_dir()));
+    cleanup_peer_subtitles_dir(&state.data_dir);
     let (init_ui_lang, init_min_to_tray, init_launch_startup, saved_placement, want_maximized_default) = {
         let cfg = state.config.blocking_read();
         // Always launch maximized by default (preserving saved monitor / normal restore bounds
@@ -3204,6 +4253,22 @@ fn main() {
                         )
                     }),
                 );
+            }
+        });
+    }
+
+    // Periodic background refresh of configured remote PC peers (non-blocking, every 90s)
+    {
+        let st_peers = state.clone();
+        let px_peers = proxy.clone();
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(90)).await;
+                if st_peers.config.read().await.remote_peers.is_empty() {
+                    continue;
+                }
+                refresh_all_peers_state(&st_peers).await;
+                push_event(&px_peers, build_peers_update_payload(&st_peers).await);
             }
         });
     }
@@ -3724,6 +4789,22 @@ fn main() {
                             if !item_id.is_empty() {
                                 let st_w = st_cb.clone();
                                 rt_cb.spawn(async move {
+                                    let is_completed = duration_ms > 0
+                                        && position_ms.saturating_mul(100)
+                                            >= duration_ms.saturating_mul(95);
+                                    if let Some((peer_id, remote_id)) = parse_peer_item_id(&item_id)
+                                    {
+                                        let _ = record_peer_progress_and_sync(
+                                            &st_w,
+                                            peer_id,
+                                            remote_id,
+                                            position_ms,
+                                            duration_ms,
+                                            force_save || is_completed,
+                                        )
+                                        .await;
+                                        return;
+                                    }
                                     let rec = ProgressRecord {
                                         position_ms,
                                         duration_ms,
@@ -3739,11 +4820,7 @@ fn main() {
                                     }
                                     st_w.progress_ui_notify.notify_one();
                                     st_w.progress_dirty.store(true, Ordering::Release);
-                                    if force_save
-                                        || (duration_ms > 0
-                                            && position_ms.saturating_mul(100)
-                                                >= duration_ms.saturating_mul(95))
-                                    {
+                                    if force_save || is_completed {
                                         st_w.progress_flush_notify.notify_one();
                                     }
                                 });
@@ -4488,6 +5565,109 @@ mod e2e_tests {
         );
         reloaded.tokens.rotate_secret();
         assert!(!reloaded.tokens.verify_session_token(&session_token));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn lan_library_never_relays_remote_peer_items() {
+        let tmp_dir = std::env::temp_dir().join(format!("zakiev_bridge_nonrelay_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let state = Arc::new(AppState::load_or_init(tmp_dir.clone()));
+
+        // Local catalog has 1 movie
+        {
+            let mut cat = state.catalog.write().await;
+            cat.push(MediaItem {
+                id: "local111122223333".to_string(),
+                file_path: tmp_dir.join("LocalFilm.mp4").to_string_lossy().to_string(),
+                file_name: "LocalFilm.mp4".to_string(),
+                title: "LocalFilm".to_string(),
+                folder_name: "Films".to_string(),
+                folder_path: tmp_dir.to_string_lossy().to_string(),
+                size_bytes: 1024,
+                extension: "MP4".to_string(),
+                added_at: unix_now_secs(),
+                drive_label: Some("Disque C:".to_string()),
+                tmdb: None,
+            });
+        }
+
+        // Configure an online visible remote PC peer with a distinct video
+        {
+            let mut cfg = state.config.write().await;
+            cfg.remote_peers.push(RemotePeerConfig {
+                id: "peer9999".to_string(),
+                name: "PC Salon".to_string(),
+                base_url: "http://192.168.1.42:8765".to_string(),
+                server_id: "remote_srv_id_9999".to_string(),
+                visible: true,
+                session_token_dpapi: String::new(),
+                added_at: unix_now_secs(),
+            });
+        }
+        {
+            let mut rt = state.peer_runtime.write().await;
+            rt.insert(
+                "peer9999".to_string(),
+                crate::peer_client::PeerRuntimeState {
+                    online: true,
+                    items: vec![PeerMediaItem {
+                        id: "remote77778888".to_string(),
+                        file_name: "SecretRemoteFilm.mkv".to_string(),
+                        title: "SecretRemoteFilm".to_string(),
+                        folder_name: "Salon".to_string(),
+                        size_bytes: 2048,
+                        extension: "MKV".to_string(),
+                        added_at: unix_now_secs(),
+                        is_available: true,
+                        drive_label: Some("Disque D:".to_string()),
+                        subtitles: Vec::new(),
+                        tmdb: None,
+                        progress: None,
+                        parsed_series_title: None,
+                        parsed_season: None,
+                        parsed_episode: None,
+                    }],
+                    ..Default::default()
+                },
+            );
+        }
+
+        // 1. Local desktop UI DOES see the remote peer item
+        let ui_payload = build_ui_state_payload(&state).await;
+        let peer_items = ui_payload.get("peerItems").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(peer_items.len(), 1);
+        assert_eq!(
+            peer_items[0].get("id").and_then(|v| v.as_str()),
+            Some("peer:peer9999:remote77778888")
+        );
+
+        // 2. Local LAN GET /api/library MUST NEVER relay or expose remote peer items!
+        let router = build_lan_router(state.clone());
+        let session_token = state.tokens.issue_session_token();
+        let mut req = Request::builder()
+            .uri("/api/library")
+            .header("host", "127.0.0.1:8765")
+            .header("authorization", format!("Bearer {session_token}"))
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                [127, 0, 0, 1],
+                54322,
+            ))));
+        let resp = router.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+        let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
+        assert!(body_str.contains("LocalFilm"));
+        assert!(
+            !body_str.contains("SecretRemoteFilm") && !body_str.contains("remote77778888"),
+            "LAN /api/library must NEVER relay remote peer items!"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

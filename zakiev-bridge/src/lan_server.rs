@@ -87,6 +87,10 @@ pub struct AppState {
     pub progress_ui_notify: Arc<Notify>,
     pub progress_dirty: AtomicBool,
     pub progress_flush_notify: Arc<Notify>,
+    /// Dedicated non-proxy HTTP client & runtime cache for Bridge PC ↔ PC (strictly local desktop UI only — NEVER read by LAN API routes!)
+    pub peer_http_client: Client,
+    pub peer_runtime: RwLock<HashMap<String, crate::peer_client::PeerRuntimeState>>,
+    pub peer_progress_last_sent: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 struct InFlightIpGuard {
@@ -252,6 +256,9 @@ impl AppState {
             progress_ui_notify: Arc::new(Notify::new()),
             progress_dirty: AtomicBool::new(false),
             progress_flush_notify: Arc::new(Notify::new()),
+            peer_http_client: crate::peer_client::build_peer_http_client(),
+            peer_runtime: RwLock::new(HashMap::new()),
+            peer_progress_last_sent: std::sync::Mutex::new(HashMap::new()),
         }
     }
 

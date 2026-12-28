@@ -83,6 +83,27 @@ pub struct ServerConfig {
     pub window_height: Option<u32>,
     #[serde(default = "default_true")]
     pub window_maximized: bool,
+    /// Configured remote Zakiev Bridge peers on the LAN (PC ↔ PC direct client only, NEVER relayed)
+    #[serde(default)]
+    pub remote_peers: Vec<RemotePeerConfig>,
+}
+
+/// Persistent configuration for a linked remote Zakiev Bridge PC on the LAN.
+/// Stored in local `config.json` with a DPAPI-encrypted session token (PIN is never stored).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePeerConfig {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub server_id: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default)]
+    pub session_token_dpapi: String,
+    #[serde(default)]
+    pub added_at: u64,
 }
 
 fn default_server_name() -> String {
@@ -148,6 +169,7 @@ impl Default for ServerConfig {
             window_width: None,
             window_height: None,
             window_maximized: true,
+            remote_peers: Vec::new(),
         }
     }
 }
@@ -360,6 +382,10 @@ pub struct LocalUiMediaItem {
     pub parsed_series_title: Option<String>,
     pub parsed_season: Option<i32>,
     pub parsed_episode: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_peer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_peer_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

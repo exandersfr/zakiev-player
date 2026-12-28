@@ -252,17 +252,38 @@ pub async fn resolve_safe_peer_origin(base_url: &str) -> Result<String, String> 
 }
 
 async fn read_bounded_bytes(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let too_large = || {
+        crate::i18n::pick6(
+            "Réponse distante trop volumineuse.",
+            "Remote response too large.",
+            "Respuesta remota demasiado grande.",
+            "Resposta remota muito grande.",
+            "Antwort des entfernten PCs ist zu groß.",
+            "Risposta remota troppo grande.",
+        )
+        .to_string()
+    };
     if let Some(len) = resp.content_length() {
         if len as usize > max_bytes {
-            return Err("Réponse distante trop volumineuse.".to_string());
+            return Err(too_large());
         }
     }
     let mut out = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|_| "Erreur réseau lors de la lecture distante.".to_string())?;
+        let chunk = chunk_res.map_err(|_| {
+            crate::i18n::pick6(
+                "Erreur réseau lors de la lecture distante.",
+                "Network error while reading remote response.",
+                "Error de red al leer la respuesta remota.",
+                "Erro de rede ao ler a resposta remota.",
+                "Netzwerkfehler beim Lesen der entfernten Antwort.",
+                "Errore di rete durante la lettura della risposta remota.",
+            )
+            .to_string()
+        })?;
         if out.len().saturating_add(chunk.len()) > max_bytes {
-            return Err("Réponse distante trop volumineuse.".to_string());
+            return Err(too_large());
         }
         out.extend_from_slice(&chunk);
     }
@@ -872,14 +893,39 @@ async fn verify_pinned_peer_identity(
         return Err(format!("HTTP {}", ping_resp.status().as_u16()));
     }
     let ping_bytes = read_bounded_bytes(ping_resp, MAX_SMALL_JSON_BYTES).await?;
-    let ping: RemotePingResponse = serde_json::from_slice(&ping_bytes)
-        .map_err(|_| "Réponse /api/ping invalide.".to_string())?;
+    let ping: RemotePingResponse = serde_json::from_slice(&ping_bytes).map_err(|_| {
+        crate::i18n::pick6(
+            "Réponse /api/ping invalide.",
+            "Invalid /api/ping response.",
+            "Respuesta /api/ping no válida.",
+            "Resposta /api/ping inválida.",
+            "Ungültige /api/ping-Antwort.",
+            "Risposta /api/ping non valida.",
+        )
+        .to_string()
+    })?;
     let remote_sid = ping.server_id.trim();
     if ping.app != "ZakievBridge" || remote_sid.is_empty() {
-        return Err("Ce serveur n'est pas un Zakiev Bridge compatible.".to_string());
+        return Err(crate::i18n::pick6(
+            "Ce serveur n'est pas un Zakiev Bridge compatible.",
+            "This server is not a compatible Zakiev Bridge.",
+            "Este servidor no es un Zakiev Bridge compatible.",
+            "Este servidor não é um Zakiev Bridge compatível.",
+            "Dieser Server ist kein kompatibles Zakiev Bridge.",
+            "Questo server non è un Zakiev Bridge compatibile.",
+        )
+        .to_string());
     }
     if remote_sid == self_server_id {
-        return Err("Auto-connexion bloquée.".to_string());
+        return Err(crate::i18n::pick6(
+            "Tu ne peux pas connecter ce PC à lui-même.",
+            "You cannot connect this PC to itself.",
+            "No puedes conectar este PC consigo mismo.",
+            "Você não pode conectar este PC a si mesmo.",
+            "Du kannst diesen PC nicht mit sich selbst verbinden.",
+            "Non puoi connettere questo PC a se stesso.",
+        )
+        .to_string());
     }
     if remote_sid != expected_sid {
         return Err(crate::i18n::pick6(
@@ -1016,7 +1062,17 @@ pub async fn fetch_peer_library(
             return PeerRuntimeState {
                 online: false,
                 auth_required: false,
-                last_error: Some("JSON /api/library invalide.".to_string()),
+                last_error: Some(
+                    crate::i18n::pick6(
+                        "Réponse /api/library invalide.",
+                        "Invalid /api/library response.",
+                        "Respuesta /api/library no válida.",
+                        "Resposta /api/library inválida.",
+                        "Ungültige /api/library-Antwort.",
+                        "Risposta /api/library non valida.",
+                    )
+                    .to_string(),
+                ),
                 ..Default::default()
             };
         }
@@ -1134,7 +1190,17 @@ pub async fn request_peer_stream_url(
     self_server_id: &str,
 ) -> Result<(String, String), StreamTokenError> {
     if !is_valid_item_id(remote_item_id) {
-        return Err(StreamTokenError::Other("Identifiant vidéo distant invalide.".to_string()));
+        return Err(StreamTokenError::Other(
+            crate::i18n::pick6(
+                "Identifiant vidéo distant invalide.",
+                "Invalid remote video identifier.",
+                "Identificador de vídeo remoto no válido.",
+                "Identificador de vídeo remoto inválido.",
+                "Ungültige entfernte Video-Kennung.",
+                "Identificativo video remoto non valido.",
+            )
+            .to_string(),
+        ));
     }
     let token = dpapi_unprotect_base64(&peer.session_token_dpapi).unwrap_or_default();
     if token.trim().is_empty() {
@@ -1203,19 +1269,47 @@ pub async fn request_peer_stream_url(
         ));
     }
     if !resp.status().is_success() {
-        return Err(StreamTokenError::Other(format!(
-            "Erreur PC distant (HTTP {}).",
-            resp.status().as_u16()
-        )));
+        return Err(StreamTokenError::Other(
+            crate::i18n::pick6(
+                "Erreur PC distant (HTTP {code}).",
+                "Remote PC error (HTTP {code}).",
+                "Error del PC remoto (HTTP {code}).",
+                "Erro do PC remoto (HTTP {code}).",
+                "Fehler des entfernten PCs (HTTP {code}).",
+                "Errore del PC remoto (HTTP {code}).",
+            )
+            .replace("{code}", &resp.status().as_u16().to_string()),
+        ));
     }
 
     let bytes = read_bounded_bytes(resp, MAX_SMALL_JSON_BYTES)
         .await
         .map_err(StreamTokenError::Other)?;
-    let parsed: RemoteStreamTokenResponse = serde_json::from_slice(&bytes)
-        .map_err(|_| StreamTokenError::Other("Jeton de lecture distant invalide.".to_string()))?;
+    let parsed: RemoteStreamTokenResponse = serde_json::from_slice(&bytes).map_err(|_| {
+        StreamTokenError::Other(
+            crate::i18n::pick6(
+                "Jeton de lecture distant invalide.",
+                "Invalid remote stream token.",
+                "Token de reproducción remoto no válido.",
+                "Token de reprodução remoto inválido.",
+                "Ungültiges entferntes Stream-Token.",
+                "Token di riproduzione remoto non valido.",
+            )
+            .to_string(),
+        )
+    })?;
     if parsed.token.trim().is_empty() {
-        return Err(StreamTokenError::Other("Jeton de lecture distant vide.".to_string()));
+        return Err(StreamTokenError::Other(
+            crate::i18n::pick6(
+                "Jeton de lecture distant vide.",
+                "Empty remote stream token.",
+                "Token de reproducción remoto vacío.",
+                "Token de reprodução remoto vazio.",
+                "Leeres entferntes Stream-Token.",
+                "Token di riproduzione remoto vuoto.",
+            )
+            .to_string(),
+        ));
     }
 
     let stream_url = format!(

@@ -3734,7 +3734,19 @@ async fn handle_ipc_command(
             // Preload & SHA-256 verify DLL off the UI thread (`MPV-08`) + trigger clean reinstall on bad hash (`MPV-04`)
             let preload_res = tokio::task::spawn_blocking(move || preload_engine_api(&dll_path))
                 .await
-                .unwrap_or_else(|_| Err(EngineLoadError::Other("Erreur chargement moteur vidéo.".to_string())));
+                .unwrap_or_else(|_| {
+                    Err(EngineLoadError::Other(
+                        i18n::pick6(
+                            "Erreur chargement moteur vidéo.",
+                            "Failed to load video engine.",
+                            "Error al cargar el motor de vídeo.",
+                            "Falha ao carregar o motor de vídeo.",
+                            "Fehler beim Laden der Video-Engine.",
+                            "Errore nel caricamento del motore video.",
+                        )
+                        .to_string(),
+                    ))
+                });
             match preload_res {
                 Ok(()) => {}
                 Err(EngineLoadError::HashMismatch(msg)) => {
@@ -4090,7 +4102,14 @@ async fn handle_ipc_command(
                                     serde_json::json!({
                                         "type": "peer_connect_result",
                                         "ok": false,
-                                        "error": "DPAPI error"
+                                        "error": i18n::pick6(
+                                            "Impossible de chiffrer la session du PC distant (Windows DPAPI).",
+                                            "Failed to encrypt remote PC session (Windows DPAPI).",
+                                            "No se pudo cifrar la sesión del PC remoto (Windows DPAPI).",
+                                            "Falha ao criptografar a sessão do PC remoto (Windows DPAPI).",
+                                            "Sitzung des entfernten PCs konnte nicht verschlüsselt werden (Windows DPAPI).",
+                                            "Impossibile cifrare la sessione del PC remoto (Windows DPAPI)."
+                                        )
                                     }),
                                 );
                                 return;
@@ -4127,7 +4146,14 @@ async fn handle_ipc_command(
                     serde_json::json!({
                         "type": "peer_connect_result",
                         "ok": false,
-                        "error": "config.json unavailable"
+                        "error": i18n::pick6(
+                            "Erreur d'enregistrement du PC distant (config.json inaccessible).",
+                            "Failed to save remote PC (config.json unavailable).",
+                            "Error al guardar el PC remoto (config.json inaccesible).",
+                            "Falha ao salvar o PC remoto (config.json inacessível).",
+                            "Entfernter PC konnte nicht gespeichert werden (config.json nicht erreichbar).",
+                            "Errore nel salvataggio del PC remoto (config.json inaccessibile)."
+                        )
                     }),
                 );
                 return;

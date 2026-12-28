@@ -28,7 +28,7 @@ class ExternalPlayerActivity : ComponentActivity() {
                             clipData = ClipData.newRawUri("video", uri)
                         }
                     }
-                    startActivity(forward)
+                    runCatching { startActivity(forward) }
                 }
             }
         } finally {
@@ -40,7 +40,9 @@ class ExternalPlayerActivity : ComponentActivity() {
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
         return when (scheme) {
             "content" -> {
-                val authority = uri.authority?.lowercase(Locale.ROOT).orEmpty()
+                // Strip any `user@` authority prefix before checking our own package (`AND-01`)
+                val rawAuthority = uri.authority?.lowercase(Locale.ROOT).orEmpty()
+                val authority = rawAuthority.substringAfterLast('@')
                 if (authority.isBlank()) return false
                 // Never allow external callers to read our own FileProvider or internal providers
                 val lowerPkg = packageName.lowercase(Locale.ROOT)
@@ -54,10 +56,22 @@ class ExternalPlayerActivity : ComponentActivity() {
             "file" -> {
                 val rawPath = uri.path ?: return false
                 if (rawPath.isBlank() || rawPath.contains('\u0000')) return false
-                !isInsidePrivateAppStorage(rawPath)
+                isAllowedExternalFilePath(rawPath)
             }
             else -> false
         }
+    }
+
+    /**
+     * Allowlist for external `file://` URIs (`AND-01`): only regular files under `/storage/`
+     * (blocks `/dev/zero`, `/proc/self/fd`, `/data/user_de`, and private app storage).
+     */
+    private fun isAllowedExternalFilePath(rawPath: String): Boolean {
+        val file = File(rawPath)
+        val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return false
+        if (!canonical.startsWith("/storage/")) return false
+        if (!runCatching { file.isFile }.getOrDefault(false)) return false
+        return !isInsidePrivateAppStorage(canonical)
     }
 
     private fun isInsidePrivateAppStorage(rawPath: String): Boolean {

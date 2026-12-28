@@ -2,9 +2,11 @@ package fr.zakiev.player.data
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -45,11 +47,18 @@ class SecurePrefs(context: Context, prefsName: String) {
             prefs.edit().remove(key).apply()
             return
         }
-        val encrypted = encrypt(value) ?: run {
-            // If the Keystore key was invalidated by an OEM OS update, regenerate once and retry
-            resetCorruptedKey()
-            encrypt(value)
-        } ?: return
+        val encrypted = when (val res = encryptChecked(value)) {
+            is EncryptResult.Ok -> res.encoded
+            is EncryptResult.PermanentlyInvalidated -> {
+                // Reset shared Keystore alias ONLY on permanent key invalidation (`SEC-01`),
+                // never on transient Binder/TEE failures, and purge orphaned entries in this prefs file.
+                resetCorruptedKey()
+                prefs.edit().clear().apply()
+                valueCache.clear()
+                (encryptChecked(value) as? EncryptResult.Ok)?.encoded ?: return
+            }
+            is EncryptResult.TransientFailure -> return
+        }
         valueCache[key] = value
         prefs.edit().putString(key, PREFIX_ENC + encrypted).apply()
     }
@@ -90,18 +99,45 @@ class SecurePrefs(context: Context, prefsName: String) {
         }
     }
 
-    private fun encrypt(plainText: String): String? = runCatching {
-        val key = getOrCreateKey() ?: return@runCatching null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        val iv = cipher.iv
-        val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-        val combined = ByteArray(1 + iv.size + cipherBytes.size)
-        combined[0] = iv.size.toByte()
-        System.arraycopy(iv, 0, combined, 1, iv.size)
-        System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
-        Base64.encodeToString(combined, Base64.NO_WRAP)
-    }.getOrNull()
+    private sealed class EncryptResult {
+        data class Ok(val encoded: String) : EncryptResult()
+        data object PermanentlyInvalidated : EncryptResult()
+        data object TransientFailure : EncryptResult()
+    }
+
+    private fun isPermanentKeyInvalidation(t: Throwable?): Boolean {
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is KeyPermanentlyInvalidatedException || cur is UnrecoverableKeyException) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun encryptChecked(plainText: String): EncryptResult {
+        return try {
+            val key = getOrCreateKey() ?: return EncryptResult.TransientFailure
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + cipherBytes.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+            EncryptResult.Ok(Base64.encodeToString(combined, Base64.NO_WRAP))
+        } catch (t: Throwable) {
+            if (isPermanentKeyInvalidation(t)) {
+                EncryptResult.PermanentlyInvalidated
+            } else {
+                EncryptResult.TransientFailure
+            }
+        }
+    }
 
     private fun decrypt(encoded: String): String? = runCatching {
         val key = getOrCreateKey() ?: return@runCatching null

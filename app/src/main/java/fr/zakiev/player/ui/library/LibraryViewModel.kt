@@ -419,7 +419,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     app.tmdbRepository.putExternalMetadata(res.items.mapNotNull { it.tmdb })
                     val baseUrl = app.remoteServerClient.config.value.baseUrl
                     viewModelScope.launch(Dispatchers.IO) {
-                        app.historyStore.reconcileRemoteProgress(res.items, baseUrl)
+                        app.historyStore.reconcileRemoteProgress(res.items, baseUrl, res.serverTimeSecs)
                     }
                     _localState.update {
                         it.copy(
@@ -505,7 +505,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 is RemoteLibraryResult.Success -> {
                     app.tmdbRepository.putExternalMetadata(res.items.mapNotNull { it.tmdb })
                     viewModelScope.launch(Dispatchers.IO) {
-                        app.historyStore.reconcileRemoteProgress(res.items, normalized)
+                        app.historyStore.reconcileRemoteProgress(res.items, normalized, res.serverTimeSecs)
                     }
                     _localState.update {
                         it.copy(
@@ -543,10 +543,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectServer() {
+        // Cancel in-flight refresh and stop any active remote stream (`NET-06`)
+        remoteRefreshJob?.cancel()
+        remoteRefreshJob = null
         lastRemoteRefreshElapsedMs = 0L
+        app.playerController.stopIfRemotePlayback()
         _localState.update {
             it.copy(
                 source = LibrarySource.LOCAL,
+                isLoadingServer = false,
                 serverConnected = false,
                 serverError = null,
                 remoteItems = emptyList(),

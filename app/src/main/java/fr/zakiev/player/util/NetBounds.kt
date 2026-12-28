@@ -154,12 +154,8 @@ object NetBounds {
         return false
     }
 
-    fun isPrivateLanOrLocalHost(host: String): Boolean {
+    fun isLiteralPrivateIp(host: String): Boolean {
         val clean = host.trim().lowercase(Locale.ROOT).trim('[', ']')
-        if (clean == "localhost" || clean.endsWith(".local") || clean.endsWith(".lan") || clean.endsWith(".ts.net")) {
-            return true
-        }
-        // Check literal IPv4 / IPv6 ranges without DNS lookup
         val ipv4Parts = clean.split('.')
         if (ipv4Parts.size == 4 && ipv4Parts.all { it.toIntOrNull() in 0..255 }) {
             val o0 = ipv4Parts[0].toInt()
@@ -176,13 +172,58 @@ object NetBounds {
             val firstGroup = clean.substringBefore(':')
             val firstWord = if (firstGroup.length == 4) firstGroup.toIntOrNull(16) else null
             if (firstWord != null) {
-                // IPv6 ULA fc00::/7 (includes Tailscale fd7a::/16) or Link-Local fe80::/10
                 if ((firstWord and 0xFE00) == 0xFC00 || (firstWord and 0xFFC0) == 0xFE80) {
                     return true
                 }
             }
         }
         return false
+    }
+
+    /**
+     * Resolves `.local` / `.lan` / `.ts.net` / `localhost` hostnames on cleartext `http://` URLs
+     * and verifies EVERY resolved IP passes [isPrivateLanAddress] before rewriting the URL to a
+     * validated private IP literal (`NET-02`: prevents NXDOMAIN hijacking / public internet leaks).
+     * Returns `null` if DNS fails or resolves to any public IP.
+     */
+    fun resolvePrivateLanUrl(
+        rawUrl: String,
+        resolver: (String) -> Array<InetAddress> = { host -> InetAddress.getAllByName(host) },
+    ): String? {
+        val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme == "https") return rawUrl
+        if (scheme != "http") return null
+        if (uri.userInfo != null) return null
+        val host = uri.host?.trim()?.lowercase(Locale.ROOT)?.trim('[', ']') ?: return null
+        if (host.isBlank()) return null
+
+        if (isLiteralPrivateIp(host)) {
+            return rawUrl
+        }
+        if (!isPrivateLanOrLocalHost(host)) {
+            return null
+        }
+
+        val resolved = runCatching { resolver(host) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!resolved.all { isPrivateLanAddress(it) }) {
+            return null
+        }
+        val chosen = resolved.firstOrNull { it is Inet4Address } ?: resolved.first()
+        val ipLiteral = chosen.hostAddress?.substringBefore('%') ?: return null
+        val formattedHost = if (ipLiteral.contains(':')) "[$ipLiteral]" else ipLiteral
+        val portPart = if (uri.port != -1) ":${uri.port}" else ""
+        val pathPart = uri.rawPath.orEmpty()
+        val queryPart = uri.rawQuery?.let { "?$it" }.orEmpty()
+        return "$scheme://$formattedHost$portPart$pathPart$queryPart"
+    }
+
+    fun isPrivateLanOrLocalHost(host: String): Boolean {
+        val clean = host.trim().lowercase(Locale.ROOT).trim('[', ']')
+        if (clean == "localhost" || clean.endsWith(".local") || clean.endsWith(".lan") || clean.endsWith(".ts.net")) {
+            return true
+        }
+        return isLiteralPrivateIp(clean)
     }
 
     fun isSameOrigin(url: String, baseUrl: String): Boolean {

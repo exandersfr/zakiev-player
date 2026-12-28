@@ -57,12 +57,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
+import java.util.concurrent.Executors
 
 data class PlaybackProgress(
     val positionMs: Long = 0L,
@@ -87,6 +90,12 @@ class ZakievPlayerController(
     private val persistScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + CoroutineExceptionHandler { _, _ -> }
     )
+    // Serialized remote progress sync mutex (`VLC-06`)
+    private val remoteProgressMutex = Mutex()
+    // Single-threaded native LibVLC teardown executor so stop()/release() never freezes the Main thread (`VLC-05`)
+    private val vlcTeardownExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "Zakiev-VlcTeardown").apply { isDaemon = true }
+    }
 
     private val _state = MutableStateFlow(
         PlayerUiState(
@@ -118,6 +127,15 @@ class ZakievPlayerController(
 
     private var mediaGeneration: Long = 0L
     private var openJob: Job? = null
+    private var pendingRemoteMediaKey: String? = null
+    private var hasEnteredPlayingForCurrentMedia: Boolean = false
+    private var awaitingInitialSeekCompletion: Boolean = false
+
+    val isAwaitingTransientFocusResume: Boolean
+        get() = resumeAfterTransientFocusLoss
+
+    val isOpeningNextMedia: Boolean
+        get() = openJob?.isActive == true
     private var remoteSubsJob: Job? = null
     private var playlistJob: Job? = null
 
@@ -381,14 +399,22 @@ class ZakievPlayerController(
                 return@runOnMain
             }
 
-            // Fast-path: clicking the currently active remote item resumes cleanly without clearing chapters/markers
-            if (currentMediaKey == item.mediaKey &&
+            // Fast-path: clicking the currently active (or currently opening) remote item resumes cleanly
+            if ((currentMediaKey == item.mediaKey || pendingRemoteMediaKey == item.mediaKey) &&
                 _state.value.hasMedia &&
                 !_state.value.isEnded &&
                 _state.value.errorMessage == null
             ) {
-                if (!_state.value.isPlaying) play()
+                if (currentMediaKey == item.mediaKey && !_state.value.isPlaying) play()
                 return@runOnMain
+            }
+
+            // Persist & pause previous media A BEFORE clearing/switching to B (`VLC-01`)
+            if (_state.value.hasMedia && currentMediaKey.isNotBlank()) {
+                persistCurrentProgress(force = true)
+                if (mediaPlayer?.isPlaying == true) {
+                    runCatching { mediaPlayer?.pause() }
+                }
             }
 
             // Inject Zakiev Bridge TMDB metadata into repository cache so Player UI & side panels show it instantly
@@ -403,11 +429,8 @@ class ZakievPlayerController(
                 (localRec == null || (remoteUpdatedMs > 0L && remoteUpdatedMs > localRec.lastPlayedAt))
             val resumeSeekMs = if (useRemoteResume) item.progressPositionMs else null
 
-            currentMediaKey = item.mediaKey
-            currentTitle = item.displayTitle
-            currentRemoteItemId = item.id
-            currentRemoteSubtitles = item.subtitles
-            currentIsFromExternal = false
+            // Do NOT overwrite currentMediaKey / currentRemoteItemId until openResolvedMediaOnMain (`VLC-01`)
+            pendingRemoteMediaKey = item.mediaKey
 
             mediaGeneration += 1L
             val gen = mediaGeneration
@@ -420,6 +443,7 @@ class ZakievPlayerController(
                     hasMedia = true,
                     mediaKey = item.mediaKey,
                     title = item.displayTitle,
+                    isPlaying = false,
                     isBuffering = true,
                     errorMessage = null,
                     folderName = resolvedLabel,
@@ -433,10 +457,12 @@ class ZakievPlayerController(
             }
 
             openJob = ioScope.launch {
-                val streamToken = remoteServerClient.requestStreamToken(item.id)
-                if (streamToken.isNullOrBlank()) {
+                val safeBaseUrl = remoteServerClient.resolveSafeStreamBaseUrl(baseUrl)
+                val streamToken = if (safeBaseUrl != null) remoteServerClient.requestStreamToken(item.id) else null
+                if (safeBaseUrl == null || streamToken.isNullOrBlank()) {
                     runOnMain {
                         if (mediaGeneration != gen) return@runOnMain
+                        pendingRemoteMediaKey = null
                         _state.update {
                             it.copy(
                                 isBuffering = false,
@@ -449,7 +475,7 @@ class ZakievPlayerController(
                     }
                     return@launch
                 }
-                val streamUri = Uri.parse(item.streamUrl(baseUrl, streamToken))
+                val streamUri = Uri.parse(item.streamUrl(safeBaseUrl, streamToken))
                 runOnMain {
                     if (mediaGeneration != gen) return@runOnMain
                     openMedia(
@@ -539,12 +565,28 @@ class ZakievPlayerController(
                 } else {
                     SubtitleFinder.findSiblingSubtitles(resolved.filePath)
                 }
+                // Open content:// ParcelFileDescriptor off the Main thread (`VLC-02`, anti-ANR on cloud providers)
+                val isHttp = resolved.uri.scheme.equals("http", ignoreCase = true) ||
+                    resolved.uri.scheme.equals("https", ignoreCase = true)
+                val safeFilePath = resolved.filePath?.takeIf { !isFromExternal && it.isNotBlank() && !isInsidePrivateAppStorage(it) }
+                val needsPfd = !isHttp &&
+                    (safeFilePath.isNullOrBlank() || !File(safeFilePath).canRead()) &&
+                    !(resolved.uri.scheme == "file" && !resolved.uri.path.isNullOrBlank() && !isInsidePrivateAppStorage(resolved.uri.path!!))
+                val preOpenedPfd = if (needsPfd) {
+                    runCatching { appContext.contentResolver.openFileDescriptor(resolved.uri, "r") }.getOrNull()
+                } else {
+                    null
+                }
 
                 runOnMain {
-                    if (mediaGeneration != gen) return@runOnMain
+                    if (mediaGeneration != gen) {
+                        runCatching { preOpenedPfd?.close() }
+                        return@runOnMain
+                    }
                     openResolvedMediaOnMain(
                         resolved = resolved,
                         siblings = siblings,
+                        preOpenedPfd = preOpenedPfd,
                         hintWidth = hintWidth,
                         hintHeight = hintHeight,
                         startFromBeginning = startFromBeginning,
@@ -569,6 +611,7 @@ class ZakievPlayerController(
     private fun openResolvedMediaOnMain(
         resolved: fr.zakiev.player.util.ResolvedMediaMeta,
         siblings: List<DiscoveredSubtitle>,
+        preOpenedPfd: ParcelFileDescriptor?,
         hintWidth: Int,
         hintHeight: Int,
         startFromBeginning: Boolean,
@@ -594,6 +637,7 @@ class ZakievPlayerController(
             initialSeekMs == null
 
         if (isSameActiveMedia) {
+            runCatching { preOpenedPfd?.close() }
             if (!_state.value.isPlaying) {
                 play()
             }
@@ -603,16 +647,45 @@ class ZakievPlayerController(
         // Persist previous video's position before switching
         persistCurrentProgress(force = true)
 
-        val player = ensurePlayerInitialized()
-        val vlc = libVlc ?: return
-
-        // Stop native LibVLC playback and detach Media BEFORE closing active ParcelFileDescriptor (prevents EBADF / use-after-close!)
-        runCatching {
-            player.stop()
-            player.media = null
+        // If switching away from an existing MediaPlayer on a network stream, retire it on the
+        // dedicated teardown executor so a stalled HTTP stop() cannot freeze the UI thread (`VLC-05`).
+        val prevWasHttp = currentUri?.scheme?.let {
+            it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true)
+        } == true
+        if (prevWasHttp && mediaPlayer != null) {
+            val oldPlayer = mediaPlayer
+            val oldPfd = activePfd
+            if (isLayoutAttachedToPlayer) {
+                runCatching { oldPlayer?.detachViews() }
+                isLayoutAttachedToPlayer = false
+            }
+            oldPlayer?.setEventListener(null)
+            mediaPlayer = null
+            activePfd = null
+            vlcTeardownExecutor.execute {
+                runCatching {
+                    oldPlayer?.stop()
+                    oldPlayer?.media = null
+                    oldPlayer?.release()
+                }
+                runCatching { oldPfd?.close() }
+            }
+        } else if (mediaPlayer != null) {
+            // Stop native LibVLC playback and detach Media BEFORE closing active ParcelFileDescriptor
+            runCatching {
+                mediaPlayer?.stop()
+                mediaPlayer?.media = null
+            }
+            closeActivePfd()
         }
-        closeActivePfd()
 
+        val player = ensurePlayerInitialized()
+        val vlc = libVlc ?: run {
+            runCatching { preOpenedPfd?.close() }
+            return
+        }
+
+        pendingRemoteMediaKey = null
         currentUri = resolved.uri
         currentFilePath = resolved.filePath
         currentMediaKey = resolved.mediaKey
@@ -633,6 +706,8 @@ class ZakievPlayerController(
         pendingSavedSubtitleTrackId = savedRecord?.subtitleTrackId
         pendingSavedSubtitleDelayMs = savedRecord?.subtitleDelayMs ?: 0L
         hasAppliedInitialRestore = false
+        hasEnteredPlayingForCurrentMedia = false
+        awaitingInitialSeekCompletion = pendingResumePositionMs > 0L
         hasRestoredTracksForCurrentMedia = false
         hasAppliedPreferredAudio = false
         hasAutoSelectedSiblingSub = false
@@ -649,7 +724,7 @@ class ZakievPlayerController(
         discoveredSiblingSubtitles = siblings
         discoveredSiblingSubtitles.forEach { externalSubtitleNames += it.displayName }
 
-        val media = createConfiguredMedia(vlc, resolved.uri, resolved.filePath, isFromExternal)
+        val media = createConfiguredMedia(vlc, resolved.uri, resolved.filePath, isFromExternal, preOpenedPfd)
         if (media == null) {
             _state.update {
                 it.copy(
@@ -744,10 +819,21 @@ class ZakievPlayerController(
             showBanner(label)
         }
 
-        requestAudioFocus()
-        registerNoisyReceiver()
-        PlaybackService.startOrUpdate(appContext)
-        player.play()
+        when (requestAudioFocus()) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                registerNoisyReceiver()
+                PlaybackService.startOrUpdate(appContext)
+                player.play()
+            }
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                resumeAfterTransientFocusLoss = true
+                PlaybackService.startOrUpdate(appContext)
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            }
+            else -> {
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            }
+        }
 
         val activeGen = mediaGeneration
         // Fetch remote sibling subtitles from PC server asynchronously if present
@@ -873,8 +959,9 @@ class ZakievPlayerController(
                 openJob?.cancel()
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
                 openJob = ioScope.launch {
-                    val token = remoteServerClient.requestStreamToken(remoteId)
-                    if (token.isNullOrBlank()) {
+                    val safeBaseUrl = remoteServerClient.resolveSafeStreamBaseUrl(baseUrl)
+                    val token = if (safeBaseUrl != null) remoteServerClient.requestStreamToken(remoteId) else null
+                    if (safeBaseUrl == null || token.isNullOrBlank()) {
                         runOnMain {
                             if (mediaGeneration != gen) return@runOnMain
                             _state.update {
@@ -889,7 +976,7 @@ class ZakievPlayerController(
                         }
                         return@launch
                     }
-                    val streamUri = Uri.parse("${baseUrl.trimEnd('/')}/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
+                    val streamUri = Uri.parse("${safeBaseUrl.trimEnd('/')}/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
                     val freshSubUrls = if (item.remoteSubtitles.isNotEmpty()) {
                         item.remoteSubtitles.map { s -> s.name to "${baseUrl.trimEnd('/')}/api/subtitles/$remoteId/${s.index}" }
                     } else {
@@ -988,8 +1075,9 @@ class ZakievPlayerController(
             openJob?.cancel()
             _state.update { it.copy(isBuffering = true, errorMessage = null, isEnded = false) }
             openJob = ioScope.launch {
-                val token = remoteServerClient.requestStreamToken(remoteId)
-                if (token.isNullOrBlank()) {
+                val safeBaseUrl = remoteServerClient.resolveSafeStreamBaseUrl(baseUrl)
+                val token = if (safeBaseUrl != null) remoteServerClient.requestStreamToken(remoteId) else null
+                if (safeBaseUrl == null || token.isNullOrBlank()) {
                     runOnMain {
                         if (mediaGeneration != gen) return@runOnMain
                         _state.update {
@@ -1004,7 +1092,7 @@ class ZakievPlayerController(
                     }
                     return@launch
                 }
-                val freshUri = Uri.parse("$baseUrl/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
+                val freshUri = Uri.parse("${safeBaseUrl.trimEnd('/')}/api/stream/$remoteId?token=${java.net.URLEncoder.encode(token, "UTF-8")}")
                 val freshSubUrls = savedSubs.map { s -> s.name to "$baseUrl/api/subtitles/$remoteId/${s.index}" }
                 runOnMain {
                     if (mediaGeneration != gen) return@runOnMain
@@ -1061,6 +1149,7 @@ class ZakievPlayerController(
         uri: Uri,
         filePath: String?,
         isFromExternal: Boolean = false,
+        preOpenedPfd: ParcelFileDescriptor? = null,
     ): Media? {
         var media: Media? = null
         return try {
@@ -1068,16 +1157,20 @@ class ZakievPlayerController(
                 uri.scheme.equals("https", ignoreCase = true)
             val safeFilePath = filePath?.takeIf { !isFromExternal && it.isNotBlank() && !isInsidePrivateAppStorage(it) }
             media = when {
-                isHttp -> Media(vlc, uri)
+                isHttp -> {
+                    runCatching { preOpenedPfd?.close() }
+                    Media(vlc, uri)
+                }
                 !safeFilePath.isNullOrBlank() && File(safeFilePath).canRead() -> {
+                    runCatching { preOpenedPfd?.close() }
                     Media(vlc, safeFilePath)
                 }
                 uri.scheme == "file" && !uri.path.isNullOrBlank() && !isInsidePrivateAppStorage(uri.path!!) -> {
+                    runCatching { preOpenedPfd?.close() }
                     Media(vlc, uri.path!!)
                 }
                 else -> {
-                    val pfd = appContext.contentResolver.openFileDescriptor(uri, "r")
-                        ?: return null
+                    val pfd = preOpenedPfd ?: return null
                     activePfd = pfd
                     Media(vlc, pfd.fileDescriptor)
                 }
@@ -1094,6 +1187,9 @@ class ZakievPlayerController(
             media
         } catch (_: Throwable) {
             runCatching { media?.release() }
+            if (activePfd == null) {
+                runCatching { preOpenedPfd?.close() }
+            }
             closeActivePfd()
             null
         }
@@ -1155,10 +1251,41 @@ class ZakievPlayerController(
                 reopenCurrentMedia(startFromBeginning = true, initialSeekMs = null)
                 return@runOnMain
             }
-            requestAudioFocus()
-            registerNoisyReceiver()
-            PlaybackService.startOrUpdate(appContext)
-            player.play()
+            // Check AudioFocus result before starting playback (`VLC-06`)
+            when (requestAudioFocus()) {
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                    resumeAfterTransientFocusLoss = false
+                    registerNoisyReceiver()
+                    PlaybackService.startOrUpdate(appContext)
+                    player.play()
+                }
+                AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                    resumeAfterTransientFocusLoss = true
+                }
+                else -> {
+                    // Focus denied: do not force playback
+                }
+            }
+        }
+    }
+
+    /** Called by PlaybackService if Android 12+ denied background FGS promotion (`SVC-02`). */
+    fun pauseFromFgsDenied() {
+        runOnMain {
+            resumeAfterTransientFocusLoss = false
+            pause(abandonFocus = true)
+        }
+    }
+
+    /** Stops active playback if it is streaming from Zakiev Bridge (called on disconnect, `NET-06`). */
+    fun stopIfRemotePlayback() {
+        runOnMain {
+            if (!currentRemoteItemId.isNullOrBlank() ||
+                currentMediaKey.startsWith("remote:") ||
+                pendingRemoteMediaKey != null
+            ) {
+                stopAndClose()
+            }
         }
     }
 
@@ -1577,18 +1704,30 @@ class ZakievPlayerController(
             sawVoutLossDuringPlayback = false
             lastKnownVideoTrackId = null
 
-            // Release native LibVLC & MediaPlayer memory/threads completely when closed
-            runCatching {
-                mediaPlayer?.stop()
-                mediaPlayer?.setEventListener(null)
-                mediaPlayer?.media = null
-                mediaPlayer?.release()
-            }
+            // Release native LibVLC & MediaPlayer memory/threads off the Main thread (`VLC-05`)
+            val oldPlayer = mediaPlayer
+            val oldVlc = libVlc
+            val oldPfd = activePfd
+            oldPlayer?.setEventListener(null)
             mediaPlayer = null
-            runCatching { libVlc?.release() }
             libVlc = null
+            activePfd = null
+            if (oldPlayer != null || oldVlc != null || oldPfd != null) {
+                vlcTeardownExecutor.execute {
+                    runCatching {
+                        oldPlayer?.stop()
+                        oldPlayer?.media = null
+                        oldPlayer?.release()
+                    }
+                    runCatching { oldPfd?.close() }
+                    runCatching { oldVlc?.release() }
+                }
+            }
 
-            closeActivePfd()
+            pendingRemoteMediaKey = null
+            hasEnteredPlayingForCurrentMedia = false
+            awaitingInitialSeekCompletion = false
+            resumeAfterTransientFocusLoss = false
             currentUri = null
             currentFilePath = null
             currentMediaKey = ""
@@ -1730,6 +1869,7 @@ class ZakievPlayerController(
                 }
             }
             MediaPlayer.Event.Playing -> {
+                hasEnteredPlayingForCurrentMedia = true
                 val player = mediaPlayer
                 val length = player?.length?.takeIf { it > 0L } ?: _state.value.durationMs
                 if (length > 0L && _progress.value.durationMs != length) {
@@ -1749,13 +1889,37 @@ class ZakievPlayerController(
             MediaPlayer.Event.Paused -> {
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
                 unregisterNoisyReceiver()
-                persistCurrentProgress(force = true)
+                if (hasEnteredPlayingForCurrentMedia && !awaitingInitialSeekCompletion) {
+                    persistCurrentProgress(force = true)
+                }
             }
             MediaPlayer.Event.Stopped -> {
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
             }
             MediaPlayer.Event.EndReached -> {
                 val duration = _progress.value.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
+                val lastKnownPos = _progress.value.positionMs.coerceAtLeast(0L)
+                val isHttp = currentUri?.scheme?.let {
+                    it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true)
+                } == true
+
+                // Premature HTTP stream drop (< 95% watched): preserve resume position & offer Retry (`VLC-03`)
+                if (isHttp && duration > 10_000L && !ResumePolicy.isCompleted(lastKnownPos, duration)) {
+                    persistCurrentProgress(force = true)
+                    abandonAudioFocus()
+                    unregisterNoisyReceiver()
+                    _state.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            isEnded = false,
+                            isTempFastSpeed = false,
+                            errorMessage = appContext.getString(R.string.err_playback_failed),
+                        )
+                    }
+                    return
+                }
+
                 val endSleepTriggered = _state.value.sleepTimerOption == SleepTimerOption.END_OF_VIDEO
                 if (endSleepTriggered) {
                     mainHandler.removeCallbacks(sleepTimerTickRunnable)
@@ -1792,9 +1956,18 @@ class ZakievPlayerController(
                 }
             }
             MediaPlayer.Event.TimeChanged -> {
+                // Ignore stale TimeChanged ticks before Playing or while initial resume seek is settling (`VLC-04`)
+                if (!hasEnteredPlayingForCurrentMedia) return
                 val elapsedSinceSeek = SystemClock.elapsedRealtime() - lastSeekElapsedMs
+                val newTime = event.timeChanged.coerceAtLeast(0L)
+                if (awaitingInitialSeekCompletion) {
+                    val reachedTarget = newTime >= (pendingResumePositionMs - 5_000L).coerceAtLeast(0L)
+                    if (!reachedTarget && elapsedSinceSeek < 1_500L) {
+                        return
+                    }
+                    awaitingInitialSeekCompletion = false
+                }
                 if (elapsedSinceSeek >= 280L) {
-                    val newTime = event.timeChanged.coerceAtLeast(0L)
                     val curState = _state.value
                     val playerLen = mediaPlayer?.length?.takeIf { it > 0L } ?: curState.durationMs
                     _progress.value = PlaybackProgress(positionMs = newTime, durationMs = playerLen)
@@ -2157,14 +2330,16 @@ class ZakievPlayerController(
                 historyStore.saveRecord(record)
             }
             if (shouldSyncRemote) {
-                remoteServerClient.reportProgress(remoteId!!, record.positionMs, record.durationMs)
+                remoteProgressMutex.withLock {
+                    remoteServerClient.reportProgress(remoteId!!, record.positionMs, record.durationMs)
+                }
             }
         }
     }
 
-    private fun requestAudioFocus() {
+    private fun requestAudioFocus(): Int =
         runCatching { audioManager.requestAudioFocus(audioFocusRequest) }
-    }
+            .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
 
     private fun abandonAudioFocus() {
         runCatching { audioManager.abandonAudioFocusRequest(audioFocusRequest) }

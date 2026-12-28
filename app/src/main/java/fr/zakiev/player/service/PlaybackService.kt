@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.net.Uri
@@ -55,6 +57,16 @@ class PlaybackService : Service() {
     private var lastSessionSyncElapsedMs: Long = 0L
     private var isForegroundStarted: Boolean = false
     private var hasPostedNotification: Boolean = false
+    private var stopReceiverRegistered: Boolean = false
+
+    private val stopNotificationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_STOP_BROADCAST) {
+                app.playerController.stopAndClose()
+                stopSelf()
+            }
+        }
+    }
 
     private val app: ZakievApp
         get() = application as ZakievApp
@@ -65,6 +77,7 @@ class PlaybackService : Service() {
         createNotificationChannel()
         initMediaSession()
         initWakeLock()
+        registerStopReceiver()
         observePlayerState()
     }
 
@@ -76,6 +89,15 @@ class PlaybackService : Service() {
                 ACTION_REWIND_10 -> app.playerController.seekBy(-10_000L, fast = true)
                 ACTION_FORWARD_10 -> app.playerController.seekBy(10_000L, fast = true)
                 ACTION_STOP -> {
+                    // Android 8–16 contract: if invoked via startForegroundService while detached,
+                    // satisfy startForeground() before stopping to prevent ForegroundServiceDidNotStartInTimeException (`SVC-01`)
+                    if (!isForegroundStarted) {
+                        startForegroundCompat(buildNotification(app.playerController.state.value))
+                    }
+                    if (isForegroundStarted) {
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        isForegroundStarted = false
+                    }
                     app.playerController.stopAndClose()
                     stopSelf()
                     return START_NOT_STICKY
@@ -118,6 +140,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterStopReceiver()
         currentArtwork = null
         lastArtworkKey = null
         lastMetaArtwork = null
@@ -125,6 +148,25 @@ class PlaybackService : Service() {
         serviceScope.cancel()
         mediaSession.isActive = false
         mediaSession.release()
+    }
+
+    private fun registerStopReceiver() {
+        if (stopReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                stopNotificationReceiver,
+                IntentFilter(ACTION_STOP_BROADCAST),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            stopReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterStopReceiver() {
+        if (!stopReceiverRegistered) return
+        runCatching { unregisterReceiver(stopNotificationReceiver) }
+        stopReceiverRegistered = false
     }
 
     private fun initMediaSession() {
@@ -212,6 +254,8 @@ class PlaybackService : Service() {
                         runCatching { notificationManager.cancel(NOTIFICATION_ID) }
                         hasPostedNotification = false
                     }
+                    // Release idle Service + MediaSession when playback ends/fails with no active media (`SVC-03`)
+                    stopSelf()
                     return@collectLatest
                 }
 
@@ -354,13 +398,23 @@ class PlaybackService : Service() {
 
     private fun postForegroundNotification(state: PlayerUiState, fromStartCommand: Boolean) {
         val notification = buildNotification(state)
-        val keepForeground = state.isPlaying || state.isBuffering
+        // Keep FGS active during transient audio focus loss (e.g. phone call) and playlist item switches (`SVC-02`)
+        val keepForeground = state.isPlaying ||
+            state.isBuffering ||
+            app.playerController.isAwaitingTransientFocusResume ||
+            app.playerController.isOpeningNextMedia
         if (keepForeground) {
             if (!isForegroundStarted) {
                 val started = startForegroundCompat(notification)
                 if (!started) {
-                    // Android 12–16 background FGS restriction fallback: update notification safely without crashing
-                    runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+                    // Android 12–16 denied background FGS promotion: pause playback cleanly instead of running without FGS (`SVC-02`)
+                    if (state.isPlaying) {
+                        app.playerController.pauseFromFgsDenied()
+                    }
+                    val pausedNotif = buildNotification(state.copy(isPlaying = false, isBuffering = false))
+                    runCatching { notificationManager.notify(NOTIFICATION_ID, pausedNotif) }
+                    hasPostedNotification = true
+                    return
                 }
             } else {
                 runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
@@ -424,7 +478,7 @@ class PlaybackService : Service() {
         val stopAction = NotificationCompat.Action(
             R.drawable.ic_close,
             getString(R.string.action_stop),
-            servicePendingIntent(ACTION_STOP, 4),
+            stopBroadcastPendingIntent(4),
         )
 
         val displayTitle = app.tmdbRepository.getCached(state.mediaKey)?.playerDisplayTitle
@@ -439,7 +493,7 @@ class PlaybackService : Service() {
             )
             .setLargeIcon(currentArtwork)
             .setContentIntent(contentIntent)
-            .setDeleteIntent(servicePendingIntent(ACTION_STOP, 5))
+            .setDeleteIntent(stopBroadcastPendingIntent(5))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
@@ -455,6 +509,17 @@ class PlaybackService : Service() {
                     .setShowActionsInCompactView(0, 1, 2)
             )
             .build()
+    }
+
+    private fun stopBroadcastPendingIntent(requestCode: Int): PendingIntent {
+        // Non-exported internal broadcast avoids startForegroundService() contract on Stop / notification swipe (`SVC-01`)
+        val intent = Intent(ACTION_STOP_BROADCAST).setPackage(packageName)
+        return PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -488,6 +553,7 @@ class PlaybackService : Service() {
         const val ACTION_REWIND_10 = "fr.zakiev.player.action.REWIND_10"
         const val ACTION_FORWARD_10 = "fr.zakiev.player.action.FORWARD_10"
         const val ACTION_STOP = "fr.zakiev.player.action.STOP"
+        private const val ACTION_STOP_BROADCAST = "fr.zakiev.player.action.STOP_BROADCAST"
 
         fun startOrUpdate(context: Context) {
             val intent = Intent(context, PlaybackService::class.java)

@@ -778,6 +778,7 @@ struct LibraryResponse {
     version: &'static str,
     api_version: u32,
     min_client_api_version: u32,
+    server_time_secs: u64,
     items: Vec<PublicMediaItem>,
 }
 
@@ -895,6 +896,7 @@ async fn library_handler(
         version: BRIDGE_VERSION,
         api_version: BRIDGE_API_VERSION,
         min_client_api_version: MIN_CLIENT_API_VERSION,
+        server_time_secs: unix_now_secs(),
         items: public_items,
     };
     let Ok(serialized) = serde_json::to_vec(&resp_obj) else {

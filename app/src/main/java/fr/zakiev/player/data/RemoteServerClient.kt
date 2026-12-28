@@ -13,25 +13,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.net.Proxy
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 sealed class RemoteLibraryResult {
     data class Success(
         val serverName: String,
         val version: String,
         val items: List<RemoteMediaItem>,
+        val serverTimeSecs: Long = 0L,
     ) : RemoteLibraryResult()
 
     data class AuthError(val message: String) : RemoteLibraryResult()
@@ -66,6 +72,10 @@ class RemoteServerClient(private val context: Context) {
 
     @Volatile
     private var cachedSessionToken: String? = null
+    private val authMutex = Mutex()
+    private val configEpoch = AtomicLong(0L)
+    @Volatile
+    private var authBlockedUntilUserAction: Boolean = false
 
     private fun loadConfig(): ServerConnectionConfig {
         val rawUrl = plainPrefs.getString(KEY_BASE_URL, "").orEmpty()
@@ -109,9 +119,11 @@ class RemoteServerClient(private val context: Context) {
             secretPrefs.putString(KEY_PIN, cleanPin)
         }
         if (sessionToken != null) {
-            cachedSessionToken = sessionToken
+            cachedSessionToken = sessionToken.takeIf { it.isNotBlank() }
             secretPrefs.putString(KEY_SESSION_TOKEN, sessionToken)
         }
+        authBlockedUntilUserAction = false
+        configEpoch.incrementAndGet()
         val hasSavedAuth = secretPrefs.hasKey(KEY_PIN) || (effectivePersistent && secretPrefs.hasKey(KEY_SESSION_TOKEN))
         _config.value = ServerConnectionConfig(
             baseUrl = normalized,
@@ -123,13 +135,21 @@ class RemoteServerClient(private val context: Context) {
     }
 
     fun disconnect() {
+        configEpoch.incrementAndGet()
+        authBlockedUntilUserAction = false
         plainPrefs.edit().clear().apply()
         secretPrefs.clear()
-        cachedSessionToken = ""
+        cachedSessionToken = null
         _config.value = ServerConnectionConfig()
     }
 
     fun normalizeBaseUrl(raw: String): String? = NetBounds.normalizeAndValidateServerBaseUrl(raw)
+
+    /** Resolves `.local`/`.lan`/`.ts.net` to a validated private IP literal before passing to LibVLC (`NET-02`). */
+    suspend fun resolveSafeStreamBaseUrl(rawBaseUrl: String): String? = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(rawBaseUrl) ?: return@withContext null
+        NetBounds.resolvePrivateLanUrl(normalized)
+    }
 
     /**
      * Broadcasts a UDP discovery probe on local Wi-Fi (port 8766) to find Zakiev Bridge PCs.
@@ -186,14 +206,16 @@ class RemoteServerClient(private val context: Context) {
                         if (json.optString("app") != EXPECTED_SERVER_APP) continue
                         val port = json.optInt("port", 8765)
                         if (port !in 1..65535) continue
-                        val key = "$host:$port"
+                        val srvId = json.optString("serverId", "").trim().take(64)
+                        // Deduplicate per serverId or IP so one host cannot saturate discovery by varying port (`NET-05`)
+                        val key = if (srvId.isNotBlank()) "id:$srvId" else "ip:$host"
                         found[key] = DiscoveredServer(
                             host = host,
                             port = port,
                             serverName = json.optString("serverName", "Zakiev Bridge").trim().take(48).ifBlank { "Zakiev Bridge" },
                             version = json.optString("version", "").trim().take(24),
                             requiresPin = json.optBoolean("requiresPin", true),
-                            serverId = json.optString("serverId", "").trim().take(64),
+                            serverId = srvId,
                             apiVersion = json.optInt("apiVersion", 1),
                             minClientApiVersion = json.optInt("minClientApiVersion", 1),
                         )
@@ -260,7 +282,7 @@ class RemoteServerClient(private val context: Context) {
                         }
                     }
                     401, 403 -> AuthTokenResult.Rejected(context.getString(R.string.server_err_pin_required))
-                    429 -> AuthTokenResult.Rejected(context.getString(R.string.server_err_pin_rate_limit))
+                    429 -> AuthTokenResult.Network(context.getString(R.string.server_err_pin_rate_limit))
                     else -> AuthTokenResult.Network(context.getString(R.string.server_err_http, conn.responseCode))
                 }
             } finally {
@@ -297,45 +319,81 @@ class RemoteServerClient(private val context: Context) {
         }
     }.getOrNull()
 
-    private fun ensureSessionToken(
+    private fun readSavedSessionToken(): String {
+        cachedSessionToken?.takeIf { it.isNotBlank() }?.let { return it }
+        val loaded = secretPrefs.getString(KEY_SESSION_TOKEN)
+        // Only cache non-empty tokens so transient Keystore failures do not poison the session (`SEC-02`)
+        if (loaded.isNotBlank()) {
+            cachedSessionToken = loaded
+        }
+        return loaded
+    }
+
+    private suspend fun ensureSessionToken(
         baseUrl: String,
         explicitPin: String? = null,
         forceRefresh: Boolean = false,
-        allowStoredPinAcrossIpChange: Boolean = false,
-    ): AuthTokenResult {
+        userInitiated: Boolean = false,
+    ): AuthTokenResult = authMutex.withLock {
+        val startEpoch = configEpoch.get()
         val currentCfg = _config.value
         val sameServer = baseUrl == currentCfg.baseUrl
         val cleanExplicitPin = explicitPin?.trim()?.takeIf { it.isNotEmpty() }
-        val existingToken = cachedSessionToken ?: secretPrefs.getString(KEY_SESSION_TOKEN).also {
-            cachedSessionToken = it
-        }
-        if (!forceRefresh && cleanExplicitPin == null && sameServer && existingToken.isNotBlank()) {
-            return AuthTokenResult.Ok(existingToken, persistentSession = currentCfg.persistentSession, serverId = currentCfg.serverId)
+
+        if (userInitiated || cleanExplicitPin != null) {
+            authBlockedUntilUserAction = false
         }
 
-        // If the server switched identity (DHCP/ARP spoofing on shared Wi-Fi), NEVER auto-resend stored PIN!
-        if (cleanExplicitPin == null && sameServer && currentCfg.serverId.isNotBlank()) {
-            val livePing = pingBlocking(baseUrl)
-            if (livePing != null && livePing.serverId.isNotBlank() && livePing.serverId != currentCfg.serverId) {
-                return AuthTokenResult.Rejected(context.getString(R.string.server_err_identity_changed))
+        val existingToken = readSavedSessionToken()
+        if (!forceRefresh && cleanExplicitPin == null && sameServer && existingToken.isNotBlank()) {
+            return@withLock AuthTokenResult.Ok(
+                existingToken,
+                persistentSession = currentCfg.persistentSession,
+                serverId = currentCfg.serverId,
+            )
+        }
+
+        // After an auth rejection, never keep hammering Bridge from background ticks (`NET-03`)
+        if (!userInitiated && cleanExplicitPin == null && authBlockedUntilUserAction) {
+            return@withLock AuthTokenResult.Rejected(context.getString(R.string.server_err_session_expired))
+        }
+
+        // Strict identity verification before ever auto-sending a stored PIN (`NET-01`):
+        // - NEVER send a stored PIN to a different URL than the saved baseUrl.
+        // - If we know serverId, require ping to succeed and return the exact matching serverId.
+        if (cleanExplicitPin == null) {
+            if (!sameServer) {
+                return@withLock AuthTokenResult.Rejected(context.getString(R.string.server_err_pin_required))
+            }
+            if (currentCfg.serverId.isNotBlank()) {
+                val livePing = pingBlocking(baseUrl)
+                    ?: return@withLock AuthTokenResult.Network(context.getString(R.string.server_err_unreachable_network))
+                if (livePing.serverId.isBlank() || livePing.serverId != currentCfg.serverId) {
+                    authBlockedUntilUserAction = true
+                    return@withLock AuthTokenResult.Rejected(context.getString(R.string.server_err_identity_changed))
+                }
             }
         }
 
-        val storedPin = if (sameServer || allowStoredPinAcrossIpChange) {
-            secretPrefs.getString(KEY_PIN).trim()
-        } else {
-            ""
-        }
+        val storedPin = if (sameServer) secretPrefs.getString(KEY_PIN).trim() else ""
         val pinToUse = cleanExplicitPin ?: storedPin
         if (pinToUse.isEmpty()) {
-            // Persistent-session clients no longer store the PIN: ask user to re-pair once if revoked
-            return AuthTokenResult.Rejected(context.getString(R.string.server_err_session_expired))
+            authBlockedUntilUserAction = true
+            return@withLock AuthTokenResult.Rejected(context.getString(R.string.server_err_session_expired))
         }
 
         val authRes = authenticateForToken(baseUrl, pinToUse)
-        if (authRes is AuthTokenResult.Ok && sameServer) {
+        if (authRes is AuthTokenResult.Rejected) {
+            if (cleanExplicitPin == null) {
+                authBlockedUntilUserAction = true
+            }
+            return@withLock authRes
+        }
+        // Guard against disconnect() racing while auth was in flight (`NET-06`)
+        if (authRes is AuthTokenResult.Ok && sameServer && configEpoch.get() == startEpoch) {
             cachedSessionToken = authRes.token
             secretPrefs.putString(KEY_SESSION_TOKEN, authRes.token)
+            authBlockedUntilUserAction = false
             if (authRes.persistentSession || (authRes.serverId.isNotBlank() && currentCfg.serverId.isBlank())) {
                 saveConfig(
                     baseUrl = baseUrl,
@@ -347,7 +405,7 @@ class RemoteServerClient(private val context: Context) {
                 )
             }
         }
-        return authRes
+        authRes
     }
 
     suspend fun fetchLibrary(
@@ -355,6 +413,7 @@ class RemoteServerClient(private val context: Context) {
         pinOverride: String? = null,
         expectedServerId: String? = null,
     ): RemoteLibraryResult = withContext(Dispatchers.IO) {
+        val startEpoch = configEpoch.get()
         val cfg = _config.value
         val rawUrl = baseUrlOverride ?: cfg.baseUrl
         val baseUrl = normalizeBaseUrl(rawUrl)
@@ -362,15 +421,17 @@ class RemoteServerClient(private val context: Context) {
 
         val isExplicitConnect = baseUrlOverride != null
         val cleanPinOverride = pinOverride?.trim()?.takeIf { it.isNotEmpty() }
-        // If user clicked Connect leaving PIN blank on a saved persistent session with same IP/serverId, try existing session token first!
-        val reuseSavedTokenOnReconnect = isExplicitConnect &&
+        val savedToken = readSavedSessionToken()
+        // Only reuse saved Bearer across URL change if cfg.serverId is non-blank AND matches expectedServerId (`NET-01`).
+        // Never reuse or send a stored PIN to a new URL!
+        val canReuseSavedToken = isExplicitConnect &&
             cleanPinOverride == null &&
-            (baseUrl == cfg.baseUrl || (!expectedServerId.isNullOrBlank() && expectedServerId == cfg.serverId)) &&
-            (cachedSessionToken ?: secretPrefs.getString(KEY_SESSION_TOKEN)).isNotBlank()
+            savedToken.isNotBlank() &&
+            (baseUrl == cfg.baseUrl || (cfg.serverId.isNotBlank() && !expectedServerId.isNullOrBlank() && expectedServerId == cfg.serverId))
 
-        val firstAuth = if (reuseSavedTokenOnReconnect) {
+        val firstAuth = if (canReuseSavedToken) {
             AuthTokenResult.Ok(
-                token = (cachedSessionToken ?: secretPrefs.getString(KEY_SESSION_TOKEN)),
+                token = savedToken,
                 persistentSession = cfg.persistentSession,
                 serverId = expectedServerId?.ifBlank { cfg.serverId } ?: cfg.serverId,
             )
@@ -379,7 +440,7 @@ class RemoteServerClient(private val context: Context) {
                 baseUrl = baseUrl,
                 explicitPin = cleanPinOverride,
                 forceRefresh = cleanPinOverride != null,
-                allowStoredPinAcrossIpChange = isExplicitConnect && cleanPinOverride == null,
+                userInitiated = isExplicitConnect,
             )
         }
         var activeAuth = when (firstAuth) {
@@ -394,17 +455,20 @@ class RemoteServerClient(private val context: Context) {
                 baseUrl = baseUrl,
                 explicitPin = null,
                 forceRefresh = true,
-                allowStoredPinAcrossIpChange = isExplicitConnect,
+                userInitiated = isExplicitConnect,
             )
             if (reAuth is AuthTokenResult.Ok) {
                 activeAuth = reAuth
                 result = fetchLibraryWithToken(baseUrl, reAuth.token)
             } else if (reAuth is AuthTokenResult.Rejected) {
                 return@withContext RemoteLibraryResult.AuthError(reAuth.message)
+            } else if (reAuth is AuthTokenResult.Network) {
+                return@withContext RemoteLibraryResult.NetworkError(reAuth.message)
             }
         }
 
-        if (result is RemoteLibraryResult.Success) {
+        // Do not persist or revive config if disconnect() ran while fetchLibrary was in flight (`NET-06`)
+        if (result is RemoteLibraryResult.Success && configEpoch.get() == startEpoch) {
             val discoveredServerId = expectedServerId?.ifBlank { null }
                 ?: activeAuth.serverId.ifBlank { null }
                 ?: if (cfg.serverId.isBlank() && baseUrl == cfg.baseUrl) {
@@ -413,13 +477,14 @@ class RemoteServerClient(private val context: Context) {
                     null
                 }
             if (isExplicitConnect) {
-                val pinToPersist = cleanPinOverride ?: secretPrefs.getString(KEY_PIN)
+                val pinToPersist = cleanPinOverride ?: if (baseUrl == cfg.baseUrl) secretPrefs.getString(KEY_PIN) else ""
+                // Pass discoveredServerId directly so an old serverId is never copied onto a new URL without ID (`NET-04`)
                 saveConfig(
                     baseUrl = baseUrl,
                     pin = pinToPersist,
                     serverName = result.serverName,
                     sessionToken = activeAuth.token,
-                    serverId = discoveredServerId ?: cfg.serverId,
+                    serverId = discoveredServerId,
                     persistentSession = activeAuth.persistentSession,
                 )
             } else if (baseUrl == cfg.baseUrl) {
@@ -455,6 +520,7 @@ class RemoteServerClient(private val context: Context) {
                         }
                         val serverName = json.optString("serverName", "Zakiev Bridge").trim().take(48)
                         val version = json.optString("version", "").trim().take(24)
+                        val serverTimeSecs = json.optLong("serverTimeSecs", 0L).coerceAtLeast(0L)
                         val itemsArr = json.optJSONArray("items") ?: JSONArray()
                         val items = buildList {
                             for (i in 0 until itemsArr.length()) {
@@ -462,10 +528,11 @@ class RemoteServerClient(private val context: Context) {
                                 parseRemoteItem(obj)?.let { add(it) }
                             }
                         }
-                        RemoteLibraryResult.Success(serverName, version, items)
+                        RemoteLibraryResult.Success(serverName, version, items, serverTimeSecs = serverTimeSecs)
                     }
                     401, 403 -> RemoteLibraryResult.AuthError(context.getString(R.string.server_err_session_expired))
-                    429 -> RemoteLibraryResult.AuthError(context.getString(R.string.server_err_too_many_requests))
+                    // Treat 429 as NetworkError so it never triggers an automatic PIN re-auth loop (`NET-03`)
+                    429 -> RemoteLibraryResult.NetworkError(context.getString(R.string.server_err_too_many_requests))
                     else -> RemoteLibraryResult.NetworkError(context.getString(R.string.server_err_http, conn.responseCode))
                 }
             } finally {
@@ -478,6 +545,7 @@ class RemoteServerClient(private val context: Context) {
 
     /**
      * Requests a short-lived, single-item stream token for LibVLC playback so the PIN never appears in URLs.
+     * Only re-authenticates on HTTP 401/403 (never on 429 or transient network errors, `NET-03`).
      */
     suspend fun requestStreamToken(remoteItemId: String): String? = withContext(Dispatchers.IO) {
         val cfg = _config.value
@@ -486,15 +554,16 @@ class RemoteServerClient(private val context: Context) {
         val auth = ensureSessionToken(cfg.baseUrl)
         val bearer = (auth as? AuthTokenResult.Ok)?.token ?: return@withContext null
 
-        val first = fetchStreamTokenOnce(cfg.baseUrl, remoteItemId, bearer)
-        if (first != null) return@withContext first
+        val (firstToken, firstCode) = fetchStreamTokenOnce(cfg.baseUrl, remoteItemId, bearer)
+        if (firstToken != null) return@withContext firstToken
+        if (firstCode != 401 && firstCode != 403) return@withContext null
 
         val retryAuth = ensureSessionToken(cfg.baseUrl, forceRefresh = true)
         val retryBearer = (retryAuth as? AuthTokenResult.Ok)?.token ?: return@withContext null
-        fetchStreamTokenOnce(cfg.baseUrl, remoteItemId, retryBearer)
+        fetchStreamTokenOnce(cfg.baseUrl, remoteItemId, retryBearer).first
     }
 
-    private fun fetchStreamTokenOnce(baseUrl: String, remoteItemId: String, bearer: String): String? = runCatching {
+    private fun fetchStreamTokenOnce(baseUrl: String, remoteItemId: String, bearer: String): Pair<String?, Int> = runCatching {
         val conn = openNoRedirectConnection("$baseUrl/api/stream-token/$remoteItemId", "POST", 4000, 4000).apply {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $bearer")
@@ -502,16 +571,18 @@ class RemoteServerClient(private val context: Context) {
         }
         try {
             conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode in 200..299) {
+            val code = conn.responseCode
+            if (code in 200..299) {
                 val body = conn.inputStream.use { NetBounds.readTextBounded(it, MAX_SMALL_JSON_BYTES) }
-                JSONObject(body).optString("token").trim().takeIf { it.isNotBlank() }
+                val tok = JSONObject(body).optString("token").trim().takeIf { it.isNotBlank() }
+                tok to code
             } else {
-                null
+                null to code
             }
         } finally {
             conn.disconnect()
         }
-    }.getOrNull()
+    }.getOrDefault(null to -1)
 
     suspend fun reportProgress(remoteItemId: String, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
         val cfg = _config.value
@@ -621,12 +692,18 @@ class RemoteServerClient(private val context: Context) {
         method: String,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
-    ): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-        requestMethod = method
-        connectTimeout = connectTimeoutMs
-        readTimeout = readTimeoutMs
-        instanceFollowRedirects = false
-        setRequestProperty("X-Zakiev-Api-Version", CLIENT_API_VERSION.toString())
+    ): HttpURLConnection {
+        // Resolve `.local`/`.lan`/`.ts.net` to validated private IP literal before opening cleartext HTTP (`NET-02`)
+        // and bypass any system Wi-Fi HTTP proxy (`NET-07`) so PIN/Bearer never leak off-LAN.
+        val safeUrl = NetBounds.resolvePrivateLanUrl(url)
+            ?: throw IOException("Refusing non-private LAN host for cleartext HTTP")
+        return (URL(safeUrl).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            instanceFollowRedirects = false
+            setRequestProperty("X-Zakiev-Api-Version", CLIENT_API_VERSION.toString())
+        }
     }
 
     private fun parseRemoteItem(obj: JSONObject): RemoteMediaItem? {

@@ -24,12 +24,13 @@ object UriMetaResolver {
     ): ResolvedMediaMeta {
         val resolvedPath = explicitPath?.takeIf { it.isNotBlank() }
             ?: if (allowContentDataPath || uri.scheme == "file") resolveFilePath(context, uri) else null
-        val rawName = explicitTitle?.takeIf { it.isNotBlank() }
+        val rawName = (explicitTitle?.takeIf { it.isNotBlank() }
             ?: queryDisplayName(context, uri)
             ?: resolvedPath?.let { File(it).name }
             ?: uri.lastPathSegment
-            ?: context.getString(R.string.local_video_fallback)
-        val cleanTitle = stripExtension(rawName)
+            ?: context.getString(R.string.local_video_fallback))
+            .take(200)
+        val cleanTitle = stripExtension(rawName).take(200)
         val key = resolvedPath?.takeIf { it.isNotBlank() }
             ?: NetBounds.stripQueryAndFragmentIfHttp(uri.toString())
         return ResolvedMediaMeta(

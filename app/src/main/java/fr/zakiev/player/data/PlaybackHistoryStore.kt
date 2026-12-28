@@ -68,11 +68,24 @@ object ResumePolicy {
  */
 object HistoryCodec {
     private const val HEADER = "ZAKIEV_HISTORY_V1"
+    const val MAX_LOCAL_RECORDS = 200
+    const val MAX_REMOTE_RECORDS = 200
+
+    /** Applies separate retention caps for local vs remote Bridge records (`DAT-01`). */
+    fun trimSeparateCaps(records: Collection<PlaybackRecord>): List<PlaybackRecord> {
+        val local = records.filter { !it.mediaKey.startsWith("remote:") }
+            .sortedByDescending { it.lastPlayedAt }
+            .take(MAX_LOCAL_RECORDS)
+        val remote = records.filter { it.mediaKey.startsWith("remote:") }
+            .sortedByDescending { it.lastPlayedAt }
+            .take(MAX_REMOTE_RECORDS)
+        return (local + remote).sortedByDescending { it.lastPlayedAt }
+    }
 
     fun encode(records: Collection<PlaybackRecord>): String {
         val sb = StringBuilder()
         sb.append(HEADER).append('\n')
-        records.sortedByDescending { it.lastPlayedAt }.take(200).forEach { r ->
+        trimSeparateCaps(records).forEach { r ->
             sb.append(escape(r.mediaKey)).append('\t')
                 .append(escape(r.uriString)).append('\t')
                 .append(escape(r.filePath.orEmpty())).append('\t')
@@ -164,9 +177,7 @@ class PlaybackHistoryStore(private val storageFile: File) {
             )
             val updated = LinkedHashMap(_records.value)
             updated[cleanRecord.mediaKey] = cleanRecord
-            val trimmed = updated.values
-                .sortedByDescending { it.lastPlayedAt }
-                .take(200)
+            val trimmed = HistoryCodec.trimSeparateCaps(updated.values)
                 .associateBy { it.mediaKey }
             _records.value = trimmed
             persistToDisk(trimmed.values)
@@ -230,9 +241,7 @@ class PlaybackHistoryStore(private val storageFile: File) {
             )
             val updated = LinkedHashMap(_records.value)
             updated[mediaKey] = record
-            val trimmed = updated.values
-                .sortedByDescending { it.lastPlayedAt }
-                .take(200)
+            val trimmed = HistoryCodec.trimSeparateCaps(updated.values)
                 .associateBy { it.mediaKey }
             _records.value = trimmed
             persistToDisk(trimmed.values)
@@ -251,11 +260,18 @@ class PlaybackHistoryStore(private val storageFile: File) {
     /**
      * Reconciles local cached remote progress records with fresh progress from Zakiev Bridge
      * so multi-device playback (PC / TV / phone) and remote "Mark watched" / "Reset" stay in sync.
+     * Uses optional [serverTimeSecs] to compensate PC <-> phone clock skew (`DAT-02`) and preserves
+     * user track preferences when the server resets progress.
      */
-    fun reconcileRemoteProgress(items: List<RemoteMediaItem>, baseUrl: String) {
+    fun reconcileRemoteProgress(
+        items: List<RemoteMediaItem>,
+        baseUrl: String,
+        serverTimeSecs: Long = 0L,
+    ) {
         if (items.isEmpty()) return
         synchronized(lock) {
             val nowMs = System.currentTimeMillis()
+            val clockOffsetMs = if (serverTimeSecs > 0L) nowMs - (serverTimeSecs * 1000L) else 0L
             val updated = LinkedHashMap(_records.value)
             var changed = false
 
@@ -264,12 +280,16 @@ class PlaybackHistoryStore(private val storageFile: File) {
                 val local = updated[key]
                 val remotePos = item.progressPositionMs
                 val remoteDur = item.progressDurationMs
-                val remoteUpdatedMs = item.progressUpdatedAtSec * 1000L
+                val remoteUpdatedLocalMs = if (item.progressUpdatedAtSec > 0L) {
+                    (item.progressUpdatedAtSec * 1000L + clockOffsetMs).coerceAtLeast(1L)
+                } else {
+                    0L
+                }
 
                 if (remotePos > 0L && remoteDur > 0L) {
                     val remoteIsNewer = local == null ||
-                        (remoteUpdatedMs > 0L && remoteUpdatedMs > local.lastPlayedAt) ||
-                        (remoteUpdatedMs == 0L && remotePos > local.positionMs)
+                        (remoteUpdatedLocalMs > 0L && remoteUpdatedLocalMs > local.lastPlayedAt) ||
+                        (remoteUpdatedLocalMs == 0L && remotePos > local.positionMs)
                     if (remoteIsNewer) {
                         val uriStr = if (baseUrl.isNotBlank()) item.streamUrl(baseUrl, null) else key
                         val merged = PlaybackRecord(
@@ -279,7 +299,7 @@ class PlaybackHistoryStore(private val storageFile: File) {
                             title = item.displayTitle,
                             positionMs = remotePos,
                             durationMs = remoteDur,
-                            lastPlayedAt = if (remoteUpdatedMs > 0L) remoteUpdatedMs else nowMs,
+                            lastPlayedAt = if (remoteUpdatedLocalMs > 0L) remoteUpdatedLocalMs else nowMs,
                             audioTrackId = local?.audioTrackId,
                             subtitleTrackId = local?.subtitleTrackId,
                             subtitleDelayMs = local?.subtitleDelayMs ?: 0L,
@@ -294,16 +314,21 @@ class PlaybackHistoryStore(private val storageFile: File) {
                         }
                     }
                 } else if (local != null && local.positionMs > 0L && (nowMs - local.lastPlayedAt) > 15_000L) {
-                    // Server reports progress cleared/reset -> reflect it locally (skip very fresh local writes)
-                    updated.remove(key)
+                    // Server reports progress cleared/reset -> reflect it locally while keeping track prefs (`DAT-02`)
+                    val hasTrackPrefs = local.audioTrackId != null ||
+                        local.subtitleTrackId != null ||
+                        local.subtitleDelayMs != 0L
+                    if (hasTrackPrefs) {
+                        updated[key] = local.copy(positionMs = 0L, lastPlayedAt = nowMs)
+                    } else {
+                        updated.remove(key)
+                    }
                     changed = true
                 }
             }
 
             if (changed) {
-                val trimmed = updated.values
-                    .sortedByDescending { it.lastPlayedAt }
-                    .take(200)
+                val trimmed = HistoryCodec.trimSeparateCaps(updated.values)
                     .associateBy { it.mediaKey }
                 _records.value = trimmed
                 persistToDisk(trimmed.values)

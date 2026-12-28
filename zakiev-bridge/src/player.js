@@ -576,6 +576,8 @@
       error: null,
     },
     autoPlayNextEpisode: true,
+    uiError: null,
+    uiErrorTimer: null,
     introDismissed: false,
     upNextDismissed: false,
     fullscreen: false,
@@ -818,9 +820,10 @@
     // Spinner
     $("spinner").classList.toggle("show", Boolean(s.buffering && !s.paused && !s.error));
 
-    // Error banner
-    if (s.error) {
-      $("errorText").textContent = s.error;
+    // Error banner (separate uiError field prevents 220ms state ticks from erasing switch errors, PLY-02)
+    const activeErr = pState.uiError || s.error;
+    if (activeErr) {
+      $("errorText").textContent = activeErr;
       $("errorBanner").classList.add("show");
     } else {
       $("errorBanner").classList.remove("show");
@@ -1182,6 +1185,7 @@
   const surface = $("clickSurface");
   surface.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
+    pState.suppressNextClick = false;
     if (pState.drawerMode) return;
     clearTimeout(pState.hold2xTimer);
     pState.hold2xActive = false;
@@ -1246,6 +1250,7 @@
     } else {
       pState.clickTimer = setTimeout(() => {
         pState.clickTimer = null;
+        cancelNextCountdown();
         ipc("toggle_pause");
         showControls(true);
       }, 210);
@@ -1294,6 +1299,7 @@
 
   $("seekWrap").addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
+    cancelNextCountdown();
     const { ratio, rect, secs } = seekSecsFromEvent(e);
     pState.draggingSeek = true;
     pState.dragSecs = secs;
@@ -1325,8 +1331,8 @@
   });
   $("btnErrorClose").addEventListener("click", () => { cancelNextCountdown(); ipc("close_player"); });
   $("btnPlayPause").addEventListener("click", () => { cancelNextCountdown(); ipc("toggle_pause"); showControls(true); });
-  $("btnBack10").addEventListener("click", () => { ipc("seek_relative", { delta: -10 }); showHud(tr("hudSeekNeg", { sec: -10 })); showControls(true); });
-  $("btnFwd10").addEventListener("click", () => { ipc("seek_relative", { delta: 10 }); showHud(tr("hudSeekPos", { sec: 10 })); showControls(true); });
+  $("btnBack10").addEventListener("click", () => { cancelNextCountdown(); ipc("seek_relative", { delta: -10 }); showHud(tr("hudSeekNeg", { sec: -10 })); showControls(true); });
+  $("btnFwd10").addEventListener("click", () => { cancelNextCountdown(); ipc("seek_relative", { delta: 10 }); showHud(tr("hudSeekPos", { sec: 10 })); showControls(true); });
   $("btnPrevEp").addEventListener("click", () => {
     const { prev } = findPlaylistNeighbors();
     if (prev) { cancelNextCountdown(); ipc("switch_item", { id: prev.id }); }
@@ -1369,6 +1375,9 @@
     ipc("set_volume", { volume: v });
     showHud(tr("hudVolume", { vol: v }));
   });
+  $("volSlider").addEventListener("change", (e) => {
+    e.target.blur();
+  });
 
   $("btnSubtitles").addEventListener("click", () => openDrawer("subtitles"));
   $("btnChapters").addEventListener("click", () => openDrawer("chapters"));
@@ -1391,6 +1400,7 @@
     if (btn.dataset.jumpChapter != null) {
       const secs = Number(btn.dataset.jumpChapter);
       if (Number.isFinite(secs)) {
+        cancelNextCountdown();
         ipc("jump_chapter", { secs });
       }
       closeDrawer();
@@ -1474,6 +1484,7 @@
     }
     if (key === " " || key === "k" || key === "K") {
       e.preventDefault();
+      if (e.repeat) return;
       cancelNextCountdown();
       ipc("toggle_pause");
       showControls(true);
@@ -1481,6 +1492,7 @@
     }
     if (key === "ArrowLeft" || key === "j" || key === "J") {
       e.preventDefault();
+      cancelNextCountdown();
       const d = e.shiftKey ? -30 : -10;
       ipc("seek_relative", { delta: d });
       showHud(tr("hudSeekNeg", { sec: d }));
@@ -1489,6 +1501,7 @@
     }
     if (key === "ArrowRight" || key === "l" || key === "L") {
       e.preventDefault();
+      cancelNextCountdown();
       const d = e.shiftKey ? 30 : 10;
       ipc("seek_relative", { delta: d });
       showHud(tr("hudSeekPos", { sec: d }));
@@ -1513,6 +1526,7 @@
     }
     if (key === "m" || key === "M") {
       e.preventDefault();
+      if (e.repeat) return;
       ipc("toggle_mute");
       showHud(pState.mpv.muted ? tr("hudUnmuted") : tr("hudMuted"));
       showControls(true);
@@ -1520,17 +1534,20 @@
     }
     if (key === "f" || key === "F") {
       e.preventDefault();
+      if (e.repeat) return;
       ipc("toggle_fullscreen");
       return;
     }
     if (key === "c" || key === "C") {
       e.preventDefault();
+      if (e.repeat) return;
       ipc("toggle_subtitles");
       showHud(pState.mpv.subVisible ? tr("hudSubsHidden") : tr("hudSubsShown"));
       showControls(true);
       return;
     }
     if (key === "e" || key === "E") {
+      if (e.repeat) return;
       if ((pState.media?.playlist?.length || 0) > 1) {
         e.preventDefault();
         openDrawer("episodes");
@@ -1538,6 +1555,7 @@
       return;
     }
     if (key === "h" || key === "H") {
+      if (e.repeat) return;
       if ((pState.mpv.chapters?.length || 0) > 0) {
         e.preventDefault();
         openDrawer("chapters");
@@ -1546,15 +1564,18 @@
     }
     if (key === "i" || key === "I") {
       e.preventDefault();
+      if (e.repeat) return;
       openDrawer("info");
       return;
     }
     if (key === "n" || key === "N") {
+      if (e.repeat) return;
       const { next } = findPlaylistNeighbors();
       if (next) { e.preventDefault(); cancelNextCountdown(); ipc("switch_item", { id: next.id }); }
       return;
     }
     if (key === "p" || key === "P") {
+      if (e.repeat) return;
       const { prev } = findPlaylistNeighbors();
       if (prev) { e.preventDefault(); cancelNextCountdown(); ipc("switch_item", { id: prev.id }); }
     }
@@ -1580,6 +1601,11 @@
         break;
       case "media":
         cancelNextCountdown();
+        clearTimeout(pState.clickTimer);
+        pState.clickTimer = null;
+        clearTimeout(pState.uiErrorTimer);
+        pState.uiErrorTimer = null;
+        pState.uiError = null;
         pState.media = msg.media || null;
         pState.autoPlayNextEpisode = msg.media?.autoPlayNextEpisode !== false;
         pState.introDismissed = false;
@@ -1587,12 +1613,15 @@
         pState.selectedSeason = null;
         pState.lastDrawerKey = "";
         pState.lastChaptersKey = "";
+        pState.mpv.positionSecs = 0;
+        pState.mpv.durationSecs = 0;
         pState.mpv.error = null;
         pState.mpv.eof = false;
         pState.mpv.subDelaySecs = 0;
         pState.mpv.markers = { intro: null, outro: null };
         pState.mpv.chapters = [];
         updateHeaderAndPlaylistButtons();
+        updatePlaybackChrome();
         updateSmartOverlays();
         renderChapterTicks();
         $("btnChapters").classList.add("hidden");
@@ -1603,6 +1632,9 @@
         if (msg.state) {
           const wasPaused = Boolean(pState.mpv.paused);
           pState.mpv = { ...pState.mpv, ...msg.state };
+          if (msg.state.eof === false && pState.nextCountdownTimer) {
+            cancelNextCountdown();
+          }
           updatePlaybackChrome();
           if (wasPaused && !pState.mpv.paused) {
             showControls(true);
@@ -1618,16 +1650,29 @@
         startNextEpisodeCountdown();
         break;
       case "error":
-        pState.mpv.error = msg.message || tr("errorFallback");
+        clearTimeout(pState.uiErrorTimer);
+        pState.uiError = msg.message || tr("errorFallback");
+        pState.uiErrorTimer = setTimeout(() => {
+          pState.uiError = null;
+          pState.uiErrorTimer = null;
+          updatePlaybackChrome();
+        }, 8000);
         updatePlaybackChrome();
         break;
       case "reset":
         cancelNextCountdown();
+        clearTimeout(pState.clickTimer);
+        pState.clickTimer = null;
+        clearTimeout(pState.uiErrorTimer);
+        pState.uiErrorTimer = null;
+        pState.uiError = null;
         closeDrawer();
         pState.media = null;
         pState.introDismissed = false;
         pState.upNextDismissed = false;
         pState.lastChaptersKey = "";
+        pState.mpv.positionSecs = 0;
+        pState.mpv.durationSecs = 0;
         pState.mpv.error = null;
         pState.mpv.subDelaySecs = 0;
         pState.mpv.markers = { intro: null, outro: null };

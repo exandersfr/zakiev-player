@@ -10,8 +10,8 @@ use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
@@ -36,10 +36,15 @@ const MPV_FORMAT_DOUBLE: c_int = 5;
 
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_SHUTDOWN: c_int = 1;
+const MPV_EVENT_START_FILE: c_int = 6;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_FILE_LOADED: c_int = 8;
 const MPV_EVENT_PLAYBACK_RESTART: c_int = 21;
 const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
+
+const MAX_CHAPTERS_COUNT: usize = 500;
+const MAX_TRACKS_COUNT: usize = 200;
+const MAX_METADATA_TEXT_CHARS: usize = 256;
 
 const MPV_END_FILE_REASON_EOF: c_int = 0;
 const MPV_END_FILE_REASON_ERROR: c_int = 4;
@@ -75,12 +80,31 @@ struct MpvEventProperty {
 }
 
 #[repr(C)]
+struct MpvEventStartFile {
+    playlist_entry_id: i64,
+}
+
+#[repr(C)]
 struct MpvEventEndFile {
     reason: c_int,
     error: c_int,
     playlist_entry_id: i64,
     playlist_insert_id: i64,
     playlist_insert_num_entries: c_int,
+}
+
+#[derive(Debug, Clone)]
+pub enum EngineLoadError {
+    HashMismatch(String),
+    Other(String),
+}
+
+impl EngineLoadError {
+    pub fn message(&self) -> &str {
+        match self {
+            EngineLoadError::HashMismatch(s) | EngineLoadError::Other(s) => s,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,7 +205,11 @@ impl Default for PlayerStateSnapshot {
 #[derive(Debug, Clone)]
 pub enum PlayerCallbackEvent {
     State(PlayerStateSnapshot),
+    FileLoaded {
+        item_id: String,
+    },
     ProgressTick {
+        item_id: String,
         position_ms: u64,
         duration_ms: u64,
         force_save: bool,
@@ -356,7 +384,7 @@ fn shared_engine_http_client() -> Result<&'static Client, String> {
                 attempt.follow()
             });
             Client::builder()
-                .timeout(Duration::from_secs(300))
+                .read_timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(15))
                 .redirect(policy)
                 .user_agent(format!("ZakievBridge/{BRIDGE_VERSION}"))
@@ -447,28 +475,179 @@ where
         ),
     );
 
-    let mut response_opt = None;
+    // Include full download + SHA-256 verification inside mirror fallback loop (`MPV-07`)
     let mut last_err = String::new();
+    let mut downloaded_verified = false;
     for url in engine_download_urls() {
         if !is_allowed_engine_download_url(&url) {
             continue;
         }
-        match client.get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                response_opt = Some(resp);
-                break;
-            }
-            Ok(resp) => {
-                last_err = format!("HTTP {}", resp.status().as_u16());
+        let _ = fs::remove_file(&archive_tmp);
+        let resp = match client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                last_err = format!("HTTP {}", r.status().as_u16());
+                continue;
             }
             Err(e) => {
                 last_err = e.to_string();
+                continue;
+            }
+        };
+
+        let total = resp.content_length().unwrap_or(29_735_068);
+        if total > MAX_ENGINE_ARCHIVE_BYTES {
+            last_err = crate::i18n::pick6(
+                "Archive du moteur vidéo trop volumineuse.",
+                "Video engine archive is too large.",
+                "El archivo del motor de vídeo es demasiado grande.",
+                "Arquivo do motor de vídeo muito grande.",
+                "Video-Engine-Archiv ist zu groß.",
+                "Archivio del motore video troppo grande.",
+            )
+            .to_string();
+            continue;
+        }
+
+        let mut file = match tokio::fs::File::create(&archive_tmp).await {
+            Ok(f) => f,
+            Err(e) => {
+                return Err(crate::i18n::pick6(
+                    "Impossible d'écrire le fichier temporaire : {err}",
+                    "Unable to write temporary file: {err}",
+                    "No se pudo escribir el archivo temporal: {err}",
+                    "Não foi possível gravar o arquivo temporário: {err}",
+                    "Temporäre Datei konnte nicht geschrieben werden: {err}",
+                    "Impossibile scrivere il file temporaneo: {err}",
+                )
+                .replace("{err}", &e.to_string()));
+            }
+        };
+
+        let mut downloaded: u64 = 0;
+        let mut last_pct: u8 = 0;
+        let mut hasher = Sha256::new();
+        let mut stream = resp.bytes_stream();
+        let mut stream_ok = true;
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(_) => {
+                    last_err = crate::i18n::pick6(
+                        "Erreur réseau pendant le téléchargement.",
+                        "Network error during download.",
+                        "Error de red durante la descarga.",
+                        "Erro de rede durante o download.",
+                        "Netzwerkfehler während des Downloads.",
+                        "Errore di rete durante il download.",
+                    )
+                    .to_string();
+                    stream_ok = false;
+                    break;
+                }
+            };
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_ENGINE_ARCHIVE_BYTES {
+                last_err = crate::i18n::pick6(
+                    "Archive du moteur vidéo dépassant la taille autorisée.",
+                    "Video engine archive exceeded allowed size.",
+                    "El archivo del motor de vídeo superó el tamaño permitido.",
+                    "Arquivo do motor de vídeo excedeu o tamanho permitido.",
+                    "Video-Engine-Archiv überschreitet die zulässige Größe.",
+                    "L'archivio del motore video supera la dimensione consentita.",
+                )
+                .to_string();
+                stream_ok = false;
+                break;
+            }
+            if let Err(e) = file.write_all(&chunk).await {
+                drop(file);
+                let _ = fs::remove_file(&archive_tmp);
+                return Err(crate::i18n::pick6(
+                    "Erreur d'écriture disque : {err}",
+                    "Disk write error: {err}",
+                    "Error de escritura en disco: {err}",
+                    "Erro de gravação em disco: {err}",
+                    "Festplattenschreibfehler: {err}",
+                    "Errore di scrittura su disco: {err}",
+                )
+                .replace("{err}", &e.to_string()));
+            }
+            hasher.update(&chunk);
+
+            let pct = ((downloaded as f64 / total.max(1) as f64) * 76.0).clamp(3.0, 76.0) as u8;
+            if pct >= last_pct.saturating_add(2) || pct == 76 {
+                last_pct = pct;
+                let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+                let tot_mb = total as f64 / (1024.0 * 1024.0);
+                let msg = crate::i18n::pick6(
+                    "Téléchargement du moteur vidéo... {dl} / {tot} Mo",
+                    "Downloading video engine... {dl} / {tot} MB",
+                    "Descargando motor de vídeo... {dl} / {tot} MB",
+                    "Baixando motor de vídeo... {dl} / {tot} MB",
+                    "Video-Engine wird heruntergeladen... {dl} / {tot} MB",
+                    "Download motore video... {dl} / {tot} MB",
+                )
+                .replace("{dl}", &format!("{dl_mb:.1}"))
+                .replace("{tot}", &format!("{tot_mb:.1}"));
+                on_progress(pct, &msg);
             }
         }
+        if !stream_ok {
+            drop(file);
+            let _ = fs::remove_file(&archive_tmp);
+            continue;
+        }
+        if let Err(e) = file.flush().await {
+            drop(file);
+            let _ = fs::remove_file(&archive_tmp);
+            return Err(crate::i18n::pick6(
+                "Impossible de finaliser l'écriture : {err}",
+                "Failed to flush file: {err}",
+                "No se pudo finalizar la escritura: {err}",
+                "Falha ao finalizar gravação: {err}",
+                "Datei konnte nicht abgeschlossen werden: {err}",
+                "Impossibile completare la scrittura: {err}",
+            )
+            .replace("{err}", &e.to_string()));
+        }
+        drop(file);
+
+        on_progress(
+            79,
+            crate::i18n::pick6(
+                "Vérification SHA-256 de l'archive...",
+                "Verifying archive SHA-256...",
+                "Verificando SHA-256 del archivo...",
+                "Verificando SHA-256 do arquivo...",
+                "SHA-256 des Archivs wird geprüft...",
+                "Verifica SHA-256 dell'archivio...",
+            ),
+        );
+        let archive_sha: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if !archive_sha.eq_ignore_ascii_case(ENGINE_ARCHIVE_SHA256) {
+            let _ = fs::remove_file(&archive_tmp);
+            last_err = crate::i18n::pick6(
+                "Échec de vérification SHA-256 de l'archive libmpv : téléchargement refusé par sécurité.",
+                "libmpv archive SHA-256 verification failed: download rejected for security.",
+                "Error SHA-256 en el archivo libmpv: descarga rechazada por seguridad.",
+                "Falha SHA-256 no arquivo libmpv: download recusado por segurança.",
+                "SHA-256-Prüfung des libmpv-Archivs fehlgeschlagen: aus Sicherheitsgründen abgelehnt.",
+                "Verifica SHA-256 dell'archivio libmpv fallita: download rifiutato per sicurezza.",
+            )
+            .to_string();
+            continue;
+        }
+        downloaded_verified = true;
+        break;
     }
 
-    let resp = response_opt.ok_or_else(|| {
-        crate::i18n::pick6(
+    if !downloaded_verified {
+        return Err(crate::i18n::pick6(
             "Impossible de télécharger le moteur vidéo libmpv ({err}).",
             "Failed to download libmpv video engine ({err}).",
             "No se pudo descargar el motor de vídeo libmpv ({err}).",
@@ -476,142 +655,7 @@ where
             "libmpv-Video-Engine konnte nicht heruntergeladen werden ({err}).",
             "Impossibile scaricare il motore video libmpv ({err}).",
         )
-        .replace("{err}", &last_err)
-    })?;
-
-    let total = resp.content_length().unwrap_or(29_735_068);
-    if total > MAX_ENGINE_ARCHIVE_BYTES {
-        return Err(crate::i18n::pick6(
-            "Archive du moteur vidéo trop volumineuse.",
-            "Video engine archive is too large.",
-            "El archivo del motor de vídeo es demasiado grande.",
-            "Arquivo do motor de vídeo muito grande.",
-            "Video-Engine-Archiv ist zu groß.",
-            "Archivio del motore video troppo grande.",
-        )
-        .to_string());
-    }
-
-    let mut file = tokio::fs::File::create(&archive_tmp).await.map_err(|e| {
-        crate::i18n::pick6(
-            "Impossible d'écrire le fichier temporaire : {err}",
-            "Unable to write temporary file: {err}",
-            "No se pudo escribir el archivo temporal: {err}",
-            "Não foi possível gravar o arquivo temporário: {err}",
-            "Temporäre Datei konnte nicht geschrieben werden: {err}",
-            "Impossibile scrivere il file temporaneo: {err}",
-        )
-        .replace("{err}", &e.to_string())
-    })?;
-
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u8 = 0;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|_| {
-            crate::i18n::pick6(
-                "Erreur réseau pendant le téléchargement.",
-                "Network error during download.",
-                "Error de red durante la descarga.",
-                "Erro de rede durante o download.",
-                "Netzwerkfehler während des Downloads.",
-                "Errore di rete durante il download.",
-            )
-            .to_string()
-        })?;
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-        if downloaded > MAX_ENGINE_ARCHIVE_BYTES {
-            let _ = tokio::fs::remove_file(&archive_tmp).await;
-            return Err(crate::i18n::pick6(
-                "Archive du moteur vidéo dépassant la taille autorisée.",
-                "Video engine archive exceeded allowed size.",
-                "El archivo del motor de vídeo superó el tamaño permitido.",
-                "Arquivo do motor de vídeo excedeu o tamanho permitido.",
-                "Video-Engine-Archiv überschreitet die zulässige Größe.",
-                "L'archivio del motore video supera la dimensione consentita.",
-            )
-            .to_string());
-        }
-        file.write_all(&chunk).await.map_err(|e| {
-            crate::i18n::pick6(
-                "Erreur d'écriture disque : {err}",
-                "Disk write error: {err}",
-                "Error de escritura en disco: {err}",
-                "Erro de gravação em disco: {err}",
-                "Festplattenschreibfehler: {err}",
-                "Errore di scrittura su disco: {err}",
-            )
-            .replace("{err}", &e.to_string())
-        })?;
-
-        let pct = ((downloaded as f64 / total.max(1) as f64) * 76.0).clamp(3.0, 76.0) as u8;
-        if pct >= last_pct.saturating_add(2) || pct == 76 {
-            last_pct = pct;
-            let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
-            let tot_mb = total as f64 / (1024.0 * 1024.0);
-            let msg = crate::i18n::pick6(
-                "Téléchargement du moteur vidéo... {dl} / {tot} Mo",
-                "Downloading video engine... {dl} / {tot} MB",
-                "Descargando motor de vídeo... {dl} / {tot} MB",
-                "Baixando motor de vídeo... {dl} / {tot} MB",
-                "Video-Engine wird heruntergeladen... {dl} / {tot} MB",
-                "Download motore video... {dl} / {tot} MB",
-            )
-            .replace("{dl}", &format!("{dl_mb:.1}"))
-            .replace("{tot}", &format!("{tot_mb:.1}"));
-            on_progress(pct, &msg);
-        }
-    }
-    file.flush().await.map_err(|e| {
-        crate::i18n::pick6(
-            "Impossible de finaliser l'écriture : {err}",
-            "Failed to flush file: {err}",
-            "No se pudo finalizar la escritura: {err}",
-            "Falha ao finalizar gravação: {err}",
-            "Datei konnte nicht abgeschlossen werden: {err}",
-            "Impossibile completare la scrittura: {err}",
-        )
-        .replace("{err}", &e.to_string())
-    })?;
-    drop(file);
-
-    on_progress(
-        79,
-        crate::i18n::pick6(
-            "Vérification SHA-256 de l'archive...",
-            "Verifying archive SHA-256...",
-            "Verificando SHA-256 del archivo...",
-            "Verificando SHA-256 do arquivo...",
-            "SHA-256 des Archivs wird geprüft...",
-            "Verifica SHA-256 dell'archivio...",
-        ),
-    );
-    let archive_path_verify = archive_tmp.clone();
-    let archive_sha = tokio::task::spawn_blocking(move || sha256_hex_file(&archive_path_verify))
-        .await
-        .map_err(|_| {
-            crate::i18n::pick6(
-                "Erreur interne lors de la vérification SHA-256.",
-                "Internal error during SHA-256 verification.",
-                "Error interno al verificar SHA-256.",
-                "Erro interno durante a verificação SHA-256.",
-                "Interner Fehler bei der SHA-256-Prüfung.",
-                "Errore interno durante la verifica SHA-256.",
-            )
-            .to_string()
-        })??;
-
-    if !archive_sha.eq_ignore_ascii_case(ENGINE_ARCHIVE_SHA256) {
-        let _ = fs::remove_file(&archive_tmp);
-        return Err(crate::i18n::pick6(
-            "Échec de vérification SHA-256 de l'archive libmpv : téléchargement refusé par sécurité.",
-            "libmpv archive SHA-256 verification failed: download rejected for security.",
-            "Error SHA-256 en el archivo libmpv: descarga rechazada por seguridad.",
-            "Falha SHA-256 no arquivo libmpv: download recusado por segurança.",
-            "SHA-256-Prüfung des libmpv-Archivs fehlgeschlagen: aus Sicherheitsgründen abgelehnt.",
-            "Verifica SHA-256 dell'archivio libmpv fallita: download rifiutato per sicurezza.",
-        )
-        .to_string());
+        .replace("{err}", &last_err));
     }
 
     on_progress(
@@ -824,17 +868,19 @@ unsafe impl Send for MpvApi {}
 unsafe impl Sync for MpvApi {}
 
 impl MpvApi {
-    fn load(dll_path: &Path) -> Result<Arc<Self>, String> {
+    fn load(dll_path: &Path) -> Result<Arc<Self>, EngineLoadError> {
         validate_safe_engine_path(dll_path).map_err(|_| {
-            crate::i18n::pick6(
-                "Chargement refusé : chemin libmpv-2.dll non sécurisé.",
-                "Load rejected: unsafe libmpv-2.dll path.",
-                "Carga rechazada: ruta no segura de libmpv-2.dll.",
-                "Carregamento recusado: caminho inseguro para libmpv-2.dll.",
-                "Laden abgelehnt: unsicherer Pfad für libmpv-2.dll.",
-                "Caricamento rifiutato: percorso non sicuro per libmpv-2.dll.",
+            EngineLoadError::Other(
+                crate::i18n::pick6(
+                    "Chargement refusé : chemin libmpv-2.dll non sécurisé.",
+                    "Load rejected: unsafe libmpv-2.dll path.",
+                    "Carga rechazada: ruta no segura de libmpv-2.dll.",
+                    "Carregamento recusado: caminho inseguro para libmpv-2.dll.",
+                    "Laden abgelehnt: unsicherer Pfad für libmpv-2.dll.",
+                    "Caricamento rifiutato: percorso non sicuro per libmpv-2.dll.",
+                )
+                .to_string(),
             )
-            .to_string()
         })?;
 
         // Open with FILE_SHARE_READ only so the file cannot be swapped/modified between SHA-256
@@ -849,15 +895,17 @@ impl MpvApi {
                 opts.share_mode(FILE_SHARE_READ);
             }
             opts.open(dll_path).map_err(|e| {
-                crate::i18n::pick6(
-                    "Impossible d'ouvrir libmpv-2.dll : {err}",
-                    "Failed to open libmpv-2.dll: {err}",
-                    "No se pudo abrir libmpv-2.dll: {err}",
-                    "Falha ao abrir libmpv-2.dll: {err}",
-                    "libmpv-2.dll konnte nicht geöffnet werden: {err}",
-                    "Impossibile aprire libmpv-2.dll: {err}",
+                EngineLoadError::Other(
+                    crate::i18n::pick6(
+                        "Impossible d'ouvrir libmpv-2.dll : {err}",
+                        "Failed to open libmpv-2.dll: {err}",
+                        "No se pudo abrir libmpv-2.dll: {err}",
+                        "Falha ao abrir libmpv-2.dll: {err}",
+                        "libmpv-2.dll konnte nicht geöffnet werden: {err}",
+                        "Impossibile aprire libmpv-2.dll: {err}",
+                    )
+                    .replace("{err}", &e.to_string()),
                 )
-                .replace("{err}", &e.to_string())
             })?
         };
 
@@ -867,7 +915,7 @@ impl MpvApi {
             loop {
                 let n = locked_file
                     .read(&mut buf)
-                    .map_err(|e| format!("Read DLL failed: {e}"))?;
+                    .map_err(|e| EngineLoadError::Other(format!("Read DLL failed: {e}")))?;
                 if n == 0 {
                     break;
                 }
@@ -877,48 +925,56 @@ impl MpvApi {
             digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
         };
         if !actual_sha.eq_ignore_ascii_case(ENGINE_DLL_SHA256) {
-            return Err(crate::i18n::pick6(
-                "Empreinte SHA-256 de libmpv-2.dll invalide. Supprime le dossier engine ou réinstalle le moteur.",
-                "Invalid SHA-256 hash for libmpv-2.dll. Delete the engine folder or reinstall the engine.",
-                "Hash SHA-256 de libmpv-2.dll no válido. Elimina la carpeta engine o reinstala el motor.",
-                "Hash SHA-256 de libmpv-2.dll inválido. Exclua a pasta engine ou reinstale o motor.",
-                "Ungültiger SHA-256-Hash für libmpv-2.dll. Lösche den engine-Ordner oder installiere die Engine neu.",
-                "Hash SHA-256 di libmpv-2.dll non valido. Elimina la cartella engine o reinstalla il motore.",
-            )
-            .to_string());
+            // Auto-remove corrupted/stale DLL so reinstall proceeds cleanly (`MPV-04`)
+            drop(locked_file);
+            let _ = fs::remove_file(dll_path);
+            return Err(EngineLoadError::HashMismatch(
+                crate::i18n::pick6(
+                    "Empreinte SHA-256 de libmpv-2.dll invalide. Réinstallation automatique proposée.",
+                    "Invalid SHA-256 hash for libmpv-2.dll. Reinstallation required.",
+                    "Hash SHA-256 de libmpv-2.dll no válido. Se requiere reinstalación.",
+                    "Hash SHA-256 de libmpv-2.dll inválido. Reinstalação necessária.",
+                    "Ungültiger SHA-256-Hash für libmpv-2.dll. Neuinstallation erforderlich.",
+                    "Hash SHA-256 di libmpv-2.dll non valido. Reinstallazione richiesta.",
+                )
+                .to_string(),
+            ));
         }
 
+        // Resolve transitive Windows DLL dependencies ONLY from System32 (`MPV-03`)
         #[cfg(windows)]
         let lib: Library = {
-            const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
             const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
-            let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
             let win_lib = unsafe {
-                libloading::os::windows::Library::load_with_flags(dll_path, flags)
+                libloading::os::windows::Library::load_with_flags(
+                    dll_path,
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
             }
             .map_err(|e| {
-                crate::i18n::pick6(
-                    "Impossible de charger libmpv-2.dll : {err}",
-                    "Failed to load libmpv-2.dll: {err}",
-                    "No se pudo cargar libmpv-2.dll: {err}",
-                    "Falha ao carregar libmpv-2.dll: {err}",
-                    "libmpv-2.dll konnte nicht geladen werden: {err}",
-                    "Impossibile caricare libmpv-2.dll: {err}",
+                EngineLoadError::Other(
+                    crate::i18n::pick6(
+                        "Impossible de charger libmpv-2.dll : {err}",
+                        "Failed to load libmpv-2.dll: {err}",
+                        "No se pudo cargar libmpv-2.dll: {err}",
+                        "Falha ao carregar libmpv-2.dll: {err}",
+                        "libmpv-2.dll konnte nicht geladen werden: {err}",
+                        "Impossibile caricare libmpv-2.dll: {err}",
+                    )
+                    .replace("{err}", &e.to_string()),
                 )
-                .replace("{err}", &e.to_string())
             })?;
             win_lib.into()
         };
         #[cfg(not(windows))]
-        let lib: Library = unsafe { Library::new(dll_path) }.map_err(|e| {
-            format!("Failed to load libmpv-2.dll: {e}")
-        })?;
+        let lib: Library = unsafe { Library::new(dll_path) }
+            .map_err(|e| EngineLoadError::Other(format!("Failed to load libmpv-2.dll: {e}")))?;
         drop(locked_file);
 
         macro_rules! load_sym {
             ($name:literal, $ty:ty) => {{
                 let sym = unsafe { lib.get::<$ty>($name) }
-                    .map_err(|e| format!("Symbole libmpv manquant : {e}"))?;
+                    .map_err(|e| EngineLoadError::Other(format!("Symbole libmpv manquant : {e}")))?;
                 *sym
             }};
         }
@@ -957,8 +1013,10 @@ impl MpvApi {
 
 static SHARED_API: Mutex<Option<Arc<MpvApi>>> = Mutex::new(None);
 
-fn load_or_get_shared_api(dll_path: &Path) -> Result<Arc<MpvApi>, String> {
-    let mut guard = SHARED_API.lock().map_err(|_| "Verrou interne libmpv corrompu.".to_string())?;
+fn load_or_get_shared_api(dll_path: &Path) -> Result<Arc<MpvApi>, EngineLoadError> {
+    let mut guard = SHARED_API
+        .lock()
+        .map_err(|_| EngineLoadError::Other("Verrou interne libmpv corrompu.".to_string()))?;
     if let Some(api) = guard.as_ref() {
         return Ok(api.clone());
     }
@@ -967,13 +1025,66 @@ fn load_or_get_shared_api(dll_path: &Path) -> Result<Arc<MpvApi>, String> {
     Ok(api)
 }
 
+/// Preloads and SHA-256 verifies `libmpv-2.dll` off the UI thread (`MPV-08`, `MPV-04`).
+pub fn preload_engine_api(dll_path: &Path) -> Result<(), EngineLoadError> {
+    load_or_get_shared_api(dll_path).map(|_| ())
+}
+
+/// RAII handle guard ensuring `mpv_terminate_destroy` runs on any early initialization/spawn failure (`MPV-09`).
+struct RawMpvHandleGuard {
+    api: Arc<MpvApi>,
+    handle: *mut c_void,
+}
+
+impl RawMpvHandleGuard {
+    fn into_addr(mut self) -> usize {
+        let addr = self.handle as usize;
+        self.handle = std::ptr::null_mut();
+        addr
+    }
+}
+
+impl Drop for RawMpvHandleGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                (self.api.terminate_destroy)(self.handle);
+            }
+            self.handle = std::ptr::null_mut();
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct PendingLoadState {
-    seek_secs: Option<f64>,
-    external_subtitles: Vec<String>,
-    preferred_audio_lang: String,
+    desired_seq: u64,
+    desired_item_id: String,
+    desired_external_subtitles: Vec<String>,
+    desired_preferred_audio_lang: String,
+    active_entry_id: Option<i64>,
+    active_seq: u64,
+    loaded_item_id: Option<String>,
     audio_pref_applied: bool,
     file_ready: bool,
+}
+
+enum MpvCommand {
+    LoadFile {
+        video_path: String,
+        start_secs: Option<f64>,
+        alang_hint: String,
+        slang_hint: String,
+    },
+    Cmd(Vec<String>),
+    SetPropStr(String, String),
+    SetPropFlag(String, bool),
+    SetPropDouble(String, f64),
+    SetAspect(String),
+    TogglePause { is_eof: bool },
+    SeekToChapter(f64),
+    SetSubtitleTrack(Option<i64>),
+    Stop,
+    Quit,
 }
 
 pub struct MpvPlayer {
@@ -982,19 +1093,41 @@ pub struct MpvPlayer {
     running: Arc<AtomicBool>,
     snapshot: Arc<Mutex<PlayerStateSnapshot>>,
     pending_load: Arc<Mutex<PendingLoadState>>,
+    load_seq_counter: AtomicU64,
+    cmd_tx: Option<mpsc::Sender<MpvCommand>>,
+    cmd_thread: Option<JoinHandle<()>>,
     event_thread: Option<JoinHandle<()>>,
 }
 
 impl MpvPlayer {
-    pub fn new<F>(dll_path: &Path, target_hwnd: isize, on_event: F) -> Result<Self, String>
+    pub fn new<F>(dll_path: &Path, target_hwnd: isize, on_event: F) -> Result<Self, EngineLoadError>
     where
         F: Fn(PlayerCallbackEvent) + Send + Sync + 'static,
     {
         let api = load_or_get_shared_api(dll_path)?;
         let raw_handle = unsafe { (api.create)() };
         if raw_handle.is_null() {
-            return Err("mpv_create() a échoué.".to_string());
+            return Err(EngineLoadError::Other("mpv_create() a échoué.".to_string()));
         }
+        let handle_guard = RawMpvHandleGuard {
+            api: api.clone(),
+            handle: raw_handle,
+        };
+
+        let set_opt_required = |k: &str, v: &str| -> Result<(), EngineLoadError> {
+            let ck = CString::new(k)
+                .map_err(|_| EngineLoadError::Other(format!("Option mpv invalide: {k}")))?;
+            let cv = CString::new(v)
+                .map_err(|_| EngineLoadError::Other(format!("Valeur mpv invalide: {k}")))?;
+            let rc = unsafe { (api.set_option_string)(raw_handle, ck.as_ptr(), cv.as_ptr()) };
+            if rc < 0 {
+                return Err(EngineLoadError::Other(format!(
+                    "Option de sécurité mpv '{k}' refusée : {}",
+                    api.err_msg(rc)
+                )));
+            }
+            Ok(())
+        };
 
         let set_opt_str = |k: &str, v: &str| {
             if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
@@ -1016,19 +1149,24 @@ impl MpvPlayer {
                 )
             };
             if rc < 0 {
-                unsafe { (api.terminate_destroy)(raw_handle) };
-                return Err(format!("mpv wid option échouée : {}", api.err_msg(rc)));
+                return Err(EngineLoadError::Other(format!(
+                    "mpv wid option échouée : {}",
+                    api.err_msg(rc)
+                )));
             }
         }
 
-        // Security hardening: disable external mpv user config, Lua scripts, yt-dlp, IPC socket,
-        // auto subtitle globbing, and MKV external segment references (`CP3`)
-        set_opt_str("config", "no");
-        set_opt_str("load-scripts", "no");
-        set_opt_str("ytdl", "no");
-        set_opt_str("input-ipc-server", "");
-        set_opt_str("sub-auto", "no");
-        set_opt_str("access-references", "no");
+        // Security hardening (return codes strictly checked, `MPV-06`):
+        // disable external mpv config, Lua scripts, yt-dlp, IPC socket, auto subtitle globbing,
+        // MKV external segment references, neighbor file autoloading, and unsafe playlists.
+        set_opt_required("config", "no")?;
+        set_opt_required("load-scripts", "no")?;
+        set_opt_required("ytdl", "no")?;
+        set_opt_required("input-ipc-server", "")?;
+        set_opt_required("sub-auto", "no")?;
+        set_opt_required("access-references", "no")?;
+        set_opt_required("autoload-files", "no")?;
+        set_opt_required("load-unsafe-playlists", "no")?;
 
         // Hardware-accelerated GPU rendering (D3D11) + full custom overlay UI
         set_opt_str("vo", "gpu");
@@ -1052,11 +1190,10 @@ impl MpvPlayer {
 
         let init_rc = unsafe { (api.initialize)(raw_handle) };
         if init_rc < 0 {
-            unsafe { (api.terminate_destroy)(raw_handle) };
-            return Err(format!(
+            return Err(EngineLoadError::Other(format!(
                 "mpv_initialize() a échoué : {}",
                 api.err_msg(init_rc)
-            ));
+            )));
         }
 
         // Observe live playback properties
@@ -1087,13 +1224,113 @@ impl MpvPlayer {
         let pending_load = Arc::new(Mutex::new(PendingLoadState::default()));
         let handle_addr = raw_handle as usize;
 
+        // Dedicated non-blocking command worker thread (`MPV-02`) so UI thread never blocks on libmpv
+        let (cmd_tx, cmd_rx) = mpsc::channel::<MpvCommand>();
+        let api_cmd = api.clone();
+        let cmd_thread = thread::Builder::new()
+            .name("zakiev-mpv-cmd".to_string())
+            .spawn(move || {
+                while let Ok(cmd) = cmd_rx.recv() {
+                    match cmd {
+                        MpvCommand::LoadFile {
+                            video_path,
+                            start_secs,
+                            alang_hint,
+                            slang_hint,
+                        } => {
+                            let _ = set_mpv_prop_str(&api_cmd, handle_addr, "alang", &alang_hint);
+                            let _ = set_mpv_prop_str(&api_cmd, handle_addr, "slang", &slang_hint);
+                            let _ = set_mpv_prop_double(&api_cmd, handle_addr, "sub-delay", 0.0);
+                            // Apply resume offset natively via mpv's `start` option (`MPV-01`)
+                            let start_opt = match start_secs {
+                                Some(s) if s > 1.0 => format!("+{s:.2}"),
+                                _ => "none".to_string(),
+                            };
+                            let _ = set_mpv_prop_str(&api_cmd, handle_addr, "start", &start_opt);
+                            let _ = set_mpv_prop_flag(&api_cmd, handle_addr, "pause", false);
+                            let _ = send_mpv_cmd(
+                                &api_cmd,
+                                handle_addr,
+                                &["loadfile", &video_path, "replace"],
+                            );
+                        }
+                        MpvCommand::Cmd(args) => {
+                            let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+                            let _ = send_mpv_cmd(&api_cmd, handle_addr, &refs);
+                        }
+                        MpvCommand::SetPropStr(k, v) => {
+                            let _ = set_mpv_prop_str(&api_cmd, handle_addr, &k, &v);
+                        }
+                        MpvCommand::SetPropFlag(k, v) => {
+                            let _ = set_mpv_prop_flag(&api_cmd, handle_addr, &k, v);
+                        }
+                        MpvCommand::SetPropDouble(k, v) => {
+                            let _ = set_mpv_prop_double(&api_cmd, handle_addr, &k, v);
+                        }
+                        MpvCommand::SetAspect(mode) => match mode.as_str() {
+                            "fill" => {
+                                let _ = set_mpv_prop_str(&api_cmd, handle_addr, "keepaspect", "yes");
+                                let _ = set_mpv_prop_double(&api_cmd, handle_addr, "panscan", 1.0);
+                            }
+                            "stretch" => {
+                                let _ = set_mpv_prop_double(&api_cmd, handle_addr, "panscan", 0.0);
+                                let _ = set_mpv_prop_str(&api_cmd, handle_addr, "keepaspect", "no");
+                            }
+                            _ => {
+                                let _ = set_mpv_prop_str(&api_cmd, handle_addr, "keepaspect", "yes");
+                                let _ = set_mpv_prop_double(&api_cmd, handle_addr, "panscan", 0.0);
+                            }
+                        },
+                        MpvCommand::TogglePause { is_eof } => {
+                            if is_eof {
+                                let _ = send_mpv_cmd(
+                                    &api_cmd,
+                                    handle_addr,
+                                    &["seek", "0.000", "absolute", "exact"],
+                                );
+                                let _ = set_mpv_prop_flag(&api_cmd, handle_addr, "pause", false);
+                            } else {
+                                let _ = send_mpv_cmd(&api_cmd, handle_addr, &["cycle", "pause"]);
+                            }
+                        }
+                        MpvCommand::SeekToChapter(secs) => {
+                            let _ = send_mpv_cmd(
+                                &api_cmd,
+                                handle_addr,
+                                &["seek", &format!("{:.3}", secs.max(0.0)), "absolute", "exact"],
+                            );
+                            let _ = set_mpv_prop_flag(&api_cmd, handle_addr, "pause", false);
+                        }
+                        MpvCommand::SetSubtitleTrack(id) => match id {
+                            Some(tid) => {
+                                let _ = set_mpv_prop_flag(&api_cmd, handle_addr, "sub-visibility", true);
+                                let _ = set_mpv_prop_str(&api_cmd, handle_addr, "sid", &tid.to_string());
+                            }
+                            None => {
+                                let _ = set_mpv_prop_str(&api_cmd, handle_addr, "sid", "no");
+                            }
+                        },
+                        MpvCommand::Stop => {
+                            let _ = send_mpv_cmd(&api_cmd, handle_addr, &["stop"]);
+                        }
+                        MpvCommand::Quit => {
+                            let _ = send_mpv_cmd(&api_cmd, handle_addr, &["quit"]);
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| {
+                EngineLoadError::Other(format!("Impossible de démarrer le thread commandes libmpv : {e}"))
+            })?;
+
         let api_bg = api.clone();
         let running_bg = running.clone();
         let snap_bg = snapshot.clone();
         let pend_bg = pending_load.clone();
         let cb = Arc::new(on_event);
 
-        let event_thread = thread::Builder::new()
+        let event_thread = match thread::Builder::new()
             .name("zakiev-mpv-events".to_string())
             .spawn(move || {
                 let mut last_emit = Instant::now()
@@ -1102,6 +1339,8 @@ impl MpvPlayer {
                 let mut last_progress_emit = Instant::now()
                     .checked_sub(Duration::from_secs(10))
                     .unwrap_or_else(Instant::now);
+                let mut last_reported_pos_secs: f64 = -1.0;
+                let mut last_reported_item_id: String = String::new();
                 let mut dirty_time = false;
 
                 while running_bg.load(Ordering::Acquire) {
@@ -1119,28 +1358,42 @@ impl MpvPlayer {
                             running_bg.store(false, Ordering::Release);
                             break;
                         }
-                        MPV_EVENT_FILE_LOADED => {
-                            let (seek_to, ext_subs, pref_lang, already_applied) = {
-                                let mut p = pend_bg.lock().unwrap_or_else(|e| e.into_inner());
-                                let seek_val = p.seek_secs.take();
-                                // Keep file_ready false while an initial resume seek is in flight (`BUG-B5`)
-                                p.file_ready = seek_val.map(|s| s <= 1.0).unwrap_or(true);
-                                (
-                                    seek_val,
-                                    std::mem::take(&mut p.external_subtitles),
-                                    p.preferred_audio_lang.clone(),
-                                    p.audio_pref_applied,
-                                )
-                            };
-                            if let Some(secs) = seek_to {
-                                if secs > 1.0 {
-                                    let _ = send_mpv_cmd(
-                                        &api_bg,
-                                        handle_addr,
-                                        &["seek", &format!("{secs:.2}"), "absolute"],
-                                    );
+                        MPV_EVENT_START_FILE => {
+                            if !ev.data.is_null() {
+                                let sf = unsafe { &*(ev.data as *const MpvEventStartFile) };
+                                if let Ok(mut p) = pend_bg.lock() {
+                                    p.active_entry_id = Some(sf.playlist_entry_id);
+                                    p.active_seq = p.desired_seq;
+                                    p.file_ready = false;
                                 }
                             }
+                        }
+                        MPV_EVENT_FILE_LOADED => {
+                            // Only consume pending subtitles/audio preference if this FILE_LOADED
+                            // belongs to the latest requested load_seq (`MPV-01`)
+                            let load_info = {
+                                let mut p = pend_bg.lock().unwrap_or_else(|e| e.into_inner());
+                                if p.active_seq != 0 && p.active_seq != p.desired_seq {
+                                    None
+                                } else {
+                                    p.file_ready = true;
+                                    let item_id = p.desired_item_id.clone();
+                                    p.loaded_item_id = Some(item_id.clone());
+                                    Some((
+                                        item_id,
+                                        std::mem::take(&mut p.desired_external_subtitles),
+                                        p.desired_preferred_audio_lang.clone(),
+                                        p.audio_pref_applied,
+                                    ))
+                                }
+                            };
+                            let Some((loaded_item_id, ext_subs, pref_lang, already_applied)) = load_info else {
+                                continue;
+                            };
+
+                            // Reset mpv's global `start` option back to "none" once loaded
+                            let _ = set_mpv_prop_str(&api_bg, handle_addr, "start", "none");
+
                             for sub_path in ext_subs {
                                 let _ = send_mpv_cmd(
                                     &api_bg,
@@ -1190,20 +1443,41 @@ impl MpvPlayer {
                                 st.active_sub_id =
                                     st.subtitle_tracks.iter().find(|t| t.selected).map(|t| t.id);
                             }
+                            if !loaded_item_id.is_empty() {
+                                cb(PlayerCallbackEvent::FileLoaded {
+                                    item_id: loaded_item_id,
+                                });
+                            }
                             emit_now = true;
                         }
                         MPV_EVENT_PLAYBACK_RESTART => {
-                            if let Ok(mut p) = pend_bg.lock() {
-                                p.file_ready = true;
+                            let is_current = pend_bg
+                                .lock()
+                                .map(|p| p.active_seq == 0 || p.active_seq == p.desired_seq)
+                                .unwrap_or(false);
+                            if is_current {
+                                if let Ok(mut st) = snap_bg.lock() {
+                                    st.buffering = false;
+                                }
+                                emit_now = true;
                             }
-                            if let Ok(mut st) = snap_bg.lock() {
-                                st.buffering = false;
-                            }
-                            emit_now = true;
                         }
                         MPV_EVENT_END_FILE => {
                             if !ev.data.is_null() {
                                 let end = unsafe { &*(ev.data as *const MpvEventEndFile) };
+                                // Ignore stale END_FILE from an earlier playlist entry (`MPV-01`)
+                                let matches_current = pend_bg
+                                    .lock()
+                                    .map(|p| {
+                                        p.active_entry_id
+                                            .map(|id| id == end.playlist_entry_id)
+                                            .unwrap_or(true)
+                                            && (p.active_seq == 0 || p.active_seq == p.desired_seq)
+                                    })
+                                    .unwrap_or(false);
+                                if !matches_current {
+                                    continue;
+                                }
                                 if end.reason == MPV_END_FILE_REASON_ERROR {
                                     let err_txt = api_bg.err_msg(end.error);
                                     let msg = crate::i18n::pick6(
@@ -1221,11 +1495,18 @@ impl MpvPlayer {
                                     cb(PlayerCallbackEvent::PlaybackError(msg));
                                     emit_now = true;
                                 } else if end.reason == MPV_END_FILE_REASON_EOF {
-                                    if let Ok(mut st) = snap_bg.lock() {
+                                    // Only trigger EndOfFile auto-chain if playback truly reached the end (`MPV-11`)
+                                    let near_end = if let Ok(mut st) = snap_bg.lock() {
                                         st.eof = true;
-                                    }
+                                        st.duration_secs <= 10.0
+                                            || st.position_secs >= (st.duration_secs - 5.0)
+                                    } else {
+                                        false
+                                    };
                                     force_progress = true;
-                                    cb(PlayerCallbackEvent::EndOfFile);
+                                    if near_end {
+                                        cb(PlayerCallbackEvent::EndOfFile);
+                                    }
                                     emit_now = true;
                                 }
                             }
@@ -1238,10 +1519,16 @@ impl MpvPlayer {
                                         if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() {
                                             let v = unsafe { *(prop.data as *const c_double) };
                                             if v.is_finite() && v >= 0.0 {
-                                                if let Ok(mut st) = snap_bg.lock() {
-                                                    st.position_secs = v;
+                                                let ready = pend_bg
+                                                    .lock()
+                                                    .map(|p| p.file_ready)
+                                                    .unwrap_or(false);
+                                                if ready {
+                                                    if let Ok(mut st) = snap_bg.lock() {
+                                                        st.position_secs = v;
+                                                    }
+                                                    dirty_time = true;
                                                 }
-                                                dirty_time = true;
                                             }
                                         }
                                     }
@@ -1252,8 +1539,10 @@ impl MpvPlayer {
                                                 let (markers, chapters) = read_chapters(&api_bg, handle_addr, v);
                                                 if let Ok(mut st) = snap_bg.lock() {
                                                     st.duration_secs = v;
-                                                    st.markers = markers;
-                                                    st.chapters = chapters;
+                                                    if st.markers != markers || st.chapters != chapters {
+                                                        st.markers = markers;
+                                                        st.chapters = chapters;
+                                                    }
                                                 }
                                                 emit_now = true;
                                             }
@@ -1274,16 +1563,20 @@ impl MpvPlayer {
                                     OBS_EOF_REACHED => {
                                         if prop.format == MPV_FORMAT_FLAG && !prop.data.is_null() {
                                             let v = unsafe { *(prop.data as *const c_int) } != 0;
-                                            let became_eof = if let Ok(mut st) = snap_bg.lock() {
+                                            let (became_eof, near_end) = if let Ok(mut st) = snap_bg.lock() {
                                                 let prev = st.eof;
                                                 st.eof = v;
-                                                v && !prev
+                                                let ok_end = st.duration_secs <= 10.0
+                                                    || st.position_secs >= (st.duration_secs - 5.0);
+                                                (v && !prev, ok_end)
                                             } else {
-                                                false
+                                                (false, false)
                                             };
                                             if became_eof {
                                                 force_progress = true;
-                                                cb(PlayerCallbackEvent::EndOfFile);
+                                                if near_end {
+                                                    cb(PlayerCallbackEvent::EndOfFile);
+                                                }
                                             }
                                             emit_now = true;
                                         }
@@ -1338,7 +1631,7 @@ impl MpvPlayer {
                                                     .unwrap_or_else(|e| e.into_inner());
                                                 if !p.audio_pref_applied {
                                                     p.audio_pref_applied = true;
-                                                    Some(p.preferred_audio_lang.clone())
+                                                    Some(p.desired_preferred_audio_lang.clone())
                                                 } else {
                                                     None
                                                 }
@@ -1368,21 +1661,26 @@ impl MpvPlayer {
                                                 }
                                             }
                                         }
-                                        if let Ok(mut st) = snap_bg.lock() {
-                                            st.audio_tracks = audio;
-                                            st.subtitle_tracks = subs;
-                                            st.active_audio_id = st
-                                                .audio_tracks
-                                                .iter()
-                                                .find(|t| t.selected)
-                                                .map(|t| t.id);
-                                            st.active_sub_id = st
-                                                .subtitle_tracks
-                                                .iter()
-                                                .find(|t| t.selected)
-                                                .map(|t| t.id);
+                                        let changed = if let Ok(mut st) = snap_bg.lock() {
+                                            let next_aid = audio.iter().find(|t| t.selected).map(|t| t.id);
+                                            let next_sid = subs.iter().find(|t| t.selected).map(|t| t.id);
+                                            let diff = st.audio_tracks != audio
+                                                || st.subtitle_tracks != subs
+                                                || st.active_audio_id != next_aid
+                                                || st.active_sub_id != next_sid;
+                                            if diff {
+                                                st.audio_tracks = audio;
+                                                st.subtitle_tracks = subs;
+                                                st.active_audio_id = next_aid;
+                                                st.active_sub_id = next_sid;
+                                            }
+                                            diff
+                                        } else {
+                                            false
+                                        };
+                                        if changed {
+                                            emit_now = true;
                                         }
-                                        emit_now = true;
                                     }
                                     OBS_SUB_VIS => {
                                         if prop.format == MPV_FORMAT_FLAG && !prop.data.is_null() {
@@ -1410,11 +1708,19 @@ impl MpvPlayer {
                                             .map(|st| st.duration_secs)
                                             .unwrap_or(0.0);
                                         let (markers, chapters) = read_chapters(&api_bg, handle_addr, dur);
-                                        if let Ok(mut st) = snap_bg.lock() {
-                                            st.markers = markers;
-                                            st.chapters = chapters;
+                                        let changed = if let Ok(mut st) = snap_bg.lock() {
+                                            let diff = st.markers != markers || st.chapters != chapters;
+                                            if diff {
+                                                st.markers = markers;
+                                                st.chapters = chapters;
+                                            }
+                                            diff
+                                        } else {
+                                            false
+                                        };
+                                        if changed {
+                                            emit_now = true;
                                         }
-                                        emit_now = true;
                                     }
                                     _ => {}
                                 }
@@ -1432,52 +1738,88 @@ impl MpvPlayer {
                         }
                     }
 
+                    // Do NOT rewrite progress while paused unless position moved >= 0.5s or force_progress (`MPV-05`)
                     if force_progress || now.duration_since(last_progress_emit) >= Duration::from_secs(3) {
-                        let ready = pend_bg.lock().map(|p| p.file_ready).unwrap_or(false);
-                        if ready {
+                        let ready_item = pend_bg.lock().ok().and_then(|p| {
+                            if p.file_ready {
+                                p.loaded_item_id.clone()
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(item_id) = ready_item {
                             if let Ok(st) = snap_bg.lock() {
                                 if st.active && st.duration_secs > 1.0 {
-                                    last_progress_emit = now;
-                                    cb(PlayerCallbackEvent::ProgressTick {
-                                        position_ms: (st.position_secs.max(0.0) * 1000.0) as u64,
-                                        duration_ms: (st.duration_secs.max(0.0) * 1000.0) as u64,
-                                        force_save: force_progress,
-                                    });
+                                    let moved = item_id != last_reported_item_id
+                                        || (st.position_secs - last_reported_pos_secs).abs() >= 0.5;
+                                    if force_progress || moved {
+                                        last_progress_emit = now;
+                                        last_reported_pos_secs = st.position_secs;
+                                        last_reported_item_id = item_id.clone();
+                                        cb(PlayerCallbackEvent::ProgressTick {
+                                            item_id,
+                                            position_ms: (st.position_secs.max(0.0) * 1000.0) as u64,
+                                            duration_ms: (st.duration_secs.max(0.0) * 1000.0) as u64,
+                                            force_save: force_progress,
+                                        });
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            })
-            .map_err(|e| format!("Impossible de démarrer le thread libmpv : {e}"))?;
+            }) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = cmd_tx.send(MpvCommand::Quit);
+                let _ = cmd_thread.join();
+                return Err(EngineLoadError::Other(format!(
+                    "Impossible de démarrer le thread libmpv : {e}"
+                )));
+            }
+        };
 
+        let owned_handle = handle_guard.into_addr();
         Ok(Self {
             api,
-            handle: handle_addr,
+            handle: owned_handle,
             running,
             snapshot,
             pending_load,
+            load_seq_counter: AtomicU64::new(0),
+            cmd_tx: Some(cmd_tx),
+            cmd_thread: Some(cmd_thread),
             event_thread: Some(event_thread),
         })
     }
 
+    fn enqueue(&self, cmd: MpvCommand) -> Result<(), String> {
+        self.cmd_tx
+            .as_ref()
+            .ok_or_else(|| "Lecteur libmpv arrêté.".to_string())?
+            .send(cmd)
+            .map_err(|_| "File de commandes libmpv fermée.".to_string())
+    }
+
     pub fn load_file(
         &self,
+        item_id: &str,
         video_path: &str,
         start_secs: Option<f64>,
         external_subtitles: Vec<String>,
         preferred_audio_lang: &str,
     ) -> Result<(), String> {
         let normalized_pref = crate::models::normalize_preferred_audio_lang(preferred_audio_lang);
+        let next_seq = self.load_seq_counter.fetch_add(1, Ordering::AcqRel) + 1;
         {
             let mut p = self.pending_load.lock().unwrap_or_else(|e| e.into_inner());
-            p.seek_secs = start_secs.filter(|s| *s > 1.0);
-            p.external_subtitles = external_subtitles;
-            p.preferred_audio_lang = normalized_pref.to_string();
+            p.desired_seq = next_seq;
+            p.desired_item_id = item_id.to_string();
+            p.desired_external_subtitles = external_subtitles;
+            p.desired_preferred_audio_lang = normalized_pref.to_string();
             p.audio_pref_applied = false;
             p.file_ready = false;
         }
-        // Align mpv's native alang hint with user preference ("default" clears alang so container default wins)
         let alang_hint = match normalized_pref {
             "fr_vff" | "fr_vfq" => "fr,fre,fra,en,eng",
             "en" => "en,eng,fr,fre,fra",
@@ -1489,9 +1831,6 @@ impl MpvPlayer {
             "default" => "",
             _ => crate::i18n::alang_default(),
         };
-        let _ = self.set_prop_str("alang", alang_hint);
-        let _ = self.set_prop_str("slang", crate::i18n::slang_default());
-        let _ = self.set_prop_double("sub-delay", 0.0);
         {
             if let Ok(mut st) = self.snapshot.lock() {
                 st.active = true;
@@ -1507,8 +1846,12 @@ impl MpvPlayer {
                 st.subtitle_tracks.clear();
             }
         }
-        let _ = self.set_prop_flag("pause", false);
-        send_mpv_cmd(&self.api, self.handle, &["loadfile", video_path, "replace"])
+        self.enqueue(MpvCommand::LoadFile {
+            video_path: video_path.to_string(),
+            start_secs: start_secs.filter(|s| *s > 1.0),
+            alang_hint: alang_hint.to_string(),
+            slang_hint: crate::i18n::slang_default().to_string(),
+        })
     }
 
     pub fn current_snapshot(&self) -> PlayerStateSnapshot {
@@ -1522,84 +1865,87 @@ impl MpvPlayer {
         self.pending_load.lock().map(|p| p.file_ready).unwrap_or(false)
     }
 
+    pub fn loaded_item_id(&self) -> Option<String> {
+        self.pending_load
+            .lock()
+            .ok()
+            .and_then(|p| if p.file_ready { p.loaded_item_id.clone() } else { None })
+    }
+
     pub fn toggle_pause(&self) -> Result<(), String> {
         let is_eof = self.snapshot.lock().map(|s| s.eof).unwrap_or(false);
-        if is_eof {
-            self.seek_absolute(0.0)?;
-            return self.set_pause(false);
-        }
-        send_mpv_cmd(&self.api, self.handle, &["cycle", "pause"])
+        self.enqueue(MpvCommand::TogglePause { is_eof })
     }
 
     pub fn seek_to_chapter(&self, secs: f64) -> Result<(), String> {
-        self.seek_absolute(secs)?;
-        let _ = self.set_pause(false);
-        Ok(())
+        self.enqueue(MpvCommand::SeekToChapter(secs))
     }
 
     pub fn set_pause(&self, paused: bool) -> Result<(), String> {
-        self.set_prop_flag("pause", paused)
+        self.enqueue(MpvCommand::SetPropFlag("pause".to_string(), paused))
     }
 
     pub fn seek_absolute(&self, secs: f64) -> Result<(), String> {
         let clamped = secs.max(0.0);
-        send_mpv_cmd(
-            &self.api,
-            self.handle,
-            &["seek", &format!("{clamped:.3}"), "absolute", "exact"],
-        )
+        self.enqueue(MpvCommand::Cmd(vec![
+            "seek".to_string(),
+            format!("{clamped:.3}"),
+            "absolute".to_string(),
+            "exact".to_string(),
+        ]))
     }
 
     pub fn seek_relative(&self, delta_secs: f64) -> Result<(), String> {
-        send_mpv_cmd(
-            &self.api,
-            self.handle,
-            &["seek", &format!("{delta_secs:.2}"), "relative"],
-        )
+        self.enqueue(MpvCommand::Cmd(vec![
+            "seek".to_string(),
+            format!("{delta_secs:.2}"),
+            "relative".to_string(),
+        ]))
     }
 
     pub fn set_volume(&self, volume: f64) -> Result<(), String> {
         let clamped = volume.clamp(0.0, 150.0);
-        self.set_prop_double("volume", clamped)
+        self.enqueue(MpvCommand::SetPropDouble("volume".to_string(), clamped))
     }
 
     pub fn toggle_mute(&self) -> Result<(), String> {
-        send_mpv_cmd(&self.api, self.handle, &["cycle", "mute"])
+        self.enqueue(MpvCommand::Cmd(vec!["cycle".to_string(), "mute".to_string()]))
     }
 
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {
         let clamped = speed.clamp(0.25, 4.0);
-        self.set_prop_double("speed", clamped)
+        self.enqueue(MpvCommand::SetPropDouble("speed".to_string(), clamped))
     }
 
     pub fn set_audio_track(&self, id: i64) -> Result<(), String> {
         if let Ok(mut p) = self.pending_load.lock() {
             p.audio_pref_applied = true;
         }
-        self.set_prop_str("aid", &id.to_string())
+        self.enqueue(MpvCommand::SetPropStr("aid".to_string(), id.to_string()))
     }
 
     pub fn set_subtitle_track(&self, id: Option<i64>) -> Result<(), String> {
-        match id {
-            Some(tid) => {
-                let _ = self.set_prop_flag("sub-visibility", true);
-                self.set_prop_str("sid", &tid.to_string())
-            }
-            None => self.set_prop_str("sid", "no"),
-        }
+        self.enqueue(MpvCommand::SetSubtitleTrack(id))
     }
 
     pub fn toggle_subtitles(&self) -> Result<(), String> {
-        send_mpv_cmd(&self.api, self.handle, &["cycle", "sub-visibility"])
+        self.enqueue(MpvCommand::Cmd(vec![
+            "cycle".to_string(),
+            "sub-visibility".to_string(),
+        ]))
     }
 
     pub fn add_external_subtitle(&self, path: &str) -> Result<(), String> {
-        send_mpv_cmd(&self.api, self.handle, &["sub-add", path, "select"])
+        self.enqueue(MpvCommand::Cmd(vec![
+            "sub-add".to_string(),
+            path.to_string(),
+            "select".to_string(),
+        ]))
     }
 
     pub fn set_sub_delay(&self, delay_secs: f64) -> Result<(), String> {
         let clamped = (delay_secs.clamp(-30.0, 30.0) * 1000.0).round() / 1000.0;
-        self.set_prop_double("sub-delay", clamped)?;
+        self.enqueue(MpvCommand::SetPropDouble("sub-delay".to_string(), clamped))?;
         if let Ok(mut st) = self.snapshot.lock() {
             st.sub_delay_secs = clamped;
         }
@@ -1622,28 +1968,14 @@ impl MpvPlayer {
             .ok()
             .and_then(|s| s.markers.intro.as_ref().map(|w| w.end_secs));
         if let Some(target_secs) = intro_end {
-            self.seek_absolute(target_secs)?;
-            let _ = self.set_pause(false);
+            self.seek_to_chapter(target_secs)?;
         }
         Ok(())
     }
 
     pub fn set_aspect_mode(&self, mode: &str) -> Result<String, String> {
         let normalized = normalize_aspect_mode(mode);
-        match normalized {
-            "fill" => {
-                self.set_prop_str("keepaspect", "yes")?;
-                self.set_prop_double("panscan", 1.0)?;
-            }
-            "stretch" => {
-                self.set_prop_double("panscan", 0.0)?;
-                self.set_prop_str("keepaspect", "no")?;
-            }
-            _ => {
-                self.set_prop_str("keepaspect", "yes")?;
-                self.set_prop_double("panscan", 0.0)?;
-            }
-        }
+        self.enqueue(MpvCommand::SetAspect(normalized.to_string()))?;
         if let Ok(mut st) = self.snapshot.lock() {
             st.aspect_mode = normalized.to_string();
         }
@@ -1655,63 +1987,20 @@ impl MpvPlayer {
             st.active = false;
             st.paused = true;
         }
-        let _ = send_mpv_cmd(&self.api, self.handle, &["stop"]);
-    }
-
-    fn set_prop_str(&self, name: &str, value: &str) -> Result<(), String> {
-        let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
-        let cv = CString::new(value).map_err(|_| "Valeur de propriété invalide.".to_string())?;
-        let rc = unsafe {
-            (self.api.set_property_string)(self.handle as *mut c_void, cn.as_ptr(), cv.as_ptr())
-        };
-        if rc < 0 {
-            Err(self.api.err_msg(rc))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn set_prop_flag(&self, name: &str, value: bool) -> Result<(), String> {
-        let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
-        let mut flag: c_int = if value { 1 } else { 0 };
-        let rc = unsafe {
-            (self.api.set_property)(
-                self.handle as *mut c_void,
-                cn.as_ptr(),
-                MPV_FORMAT_FLAG,
-                (&mut flag as *mut c_int).cast::<c_void>(),
-            )
-        };
-        if rc < 0 {
-            Err(self.api.err_msg(rc))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn set_prop_double(&self, name: &str, value: f64) -> Result<(), String> {
-        let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
-        let mut v: c_double = value;
-        let rc = unsafe {
-            (self.api.set_property)(
-                self.handle as *mut c_void,
-                cn.as_ptr(),
-                MPV_FORMAT_DOUBLE,
-                (&mut v as *mut c_double).cast::<c_void>(),
-            )
-        };
-        if rc < 0 {
-            Err(self.api.err_msg(rc))
-        } else {
-            Ok(())
-        }
+        let _ = self.enqueue(MpvCommand::Stop);
     }
 }
 
 impl Drop for MpvPlayer {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
-        let _ = send_mpv_cmd(&self.api, self.handle, &["quit"]);
+        if let Some(tx) = self.cmd_tx.take() {
+            let _ = tx.send(MpvCommand::Quit);
+            drop(tx);
+        }
+        if let Some(t) = self.cmd_thread.take() {
+            let _ = t.join();
+        }
         unsafe {
             (self.api.wakeup)(self.handle as *mut c_void);
         }
@@ -1728,6 +2017,42 @@ fn set_mpv_prop_str(api: &MpvApi, handle: usize, name: &str, value: &str) -> Res
     let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
     let cv = CString::new(value).map_err(|_| "Valeur de propriété invalide.".to_string())?;
     let rc = unsafe { (api.set_property_string)(handle as *mut c_void, cn.as_ptr(), cv.as_ptr()) };
+    if rc < 0 {
+        Err(api.err_msg(rc))
+    } else {
+        Ok(())
+    }
+}
+
+fn set_mpv_prop_flag(api: &MpvApi, handle: usize, name: &str, value: bool) -> Result<(), String> {
+    let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
+    let mut flag: c_int = if value { 1 } else { 0 };
+    let rc = unsafe {
+        (api.set_property)(
+            handle as *mut c_void,
+            cn.as_ptr(),
+            MPV_FORMAT_FLAG,
+            (&mut flag as *mut c_int).cast::<c_void>(),
+        )
+    };
+    if rc < 0 {
+        Err(api.err_msg(rc))
+    } else {
+        Ok(())
+    }
+}
+
+fn set_mpv_prop_double(api: &MpvApi, handle: usize, name: &str, value: f64) -> Result<(), String> {
+    let cn = CString::new(name).map_err(|_| "Nom de propriété invalide.".to_string())?;
+    let mut v: c_double = value;
+    let rc = unsafe {
+        (api.set_property)(
+            handle as *mut c_void,
+            cn.as_ptr(),
+            MPV_FORMAT_DOUBLE,
+            (&mut v as *mut c_double).cast::<c_void>(),
+        )
+    };
     if rc < 0 {
         Err(api.err_msg(rc))
     } else {
@@ -1872,19 +2197,23 @@ pub fn parse_mpv_chapters_json(raw_json: &str, duration_secs: f64) -> (PlaybackM
         return (PlaybackMarkers::default(), Vec::new());
     }
 
+    // Bound chapters and metadata title length (`MPV-10`)
     let mut chapters: Vec<(f64, String)> = arr
         .into_iter()
+        .take(MAX_CHAPTERS_COUNT)
         .filter_map(|v| {
             let time = v.get("time").and_then(|t| t.as_f64())?;
             if !time.is_finite() || time < 0.0 {
                 return None;
             }
-            let title = v
+            let title: String = v
                 .get("title")
                 .and_then(|s| s.as_str())
                 .unwrap_or("")
                 .trim()
-                .to_string();
+                .chars()
+                .take(MAX_METADATA_TEXT_CHARS)
+                .collect();
             Some((time, title))
         })
         .collect();
@@ -2276,7 +2605,8 @@ pub fn parse_mpv_track_list_json(raw_json: &str) -> (Vec<PlayerTrack>, Vec<Playe
     let mut audio = Vec::new();
     let mut subs = Vec::new();
 
-    for entry in arr {
+    // Bound tracks and metadata strings (`MPV-10`)
+    for entry in arr.into_iter().take(MAX_TRACKS_COUNT) {
         let track_type = entry
             .get("type")
             .and_then(|v| v.as_str())
@@ -2288,23 +2618,30 @@ pub fn parse_mpv_track_list_json(raw_json: &str) -> (Vec<PlayerTrack>, Vec<Playe
         let Some(id) = entry.get("id").and_then(|v| v.as_i64()) else {
             continue;
         };
-        let lang = entry
+        let lang: String = entry
             .get("lang")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim()
-            .to_string();
-        let title = entry
+            .chars()
+            .take(64)
+            .collect();
+        let title: String = entry
             .get("title")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim()
-            .to_string();
-        let codec = entry
+            .chars()
+            .take(MAX_METADATA_TEXT_CHARS)
+            .collect();
+        let codec: String = entry
             .get("codec")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim()
+            .chars()
+            .take(64)
+            .collect::<String>()
             .to_ascii_uppercase();
         let selected = entry
             .get("selected")

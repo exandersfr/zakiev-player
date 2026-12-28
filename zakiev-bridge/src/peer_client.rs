@@ -833,8 +833,71 @@ pub async fn ping_and_auth_peer(
     })
 }
 
+/// Verifies that `origin` still belongs to the exact pinned `peer.server_id` via unauthenticated
+/// `GET /api/ping` BEFORE transmitting any Bearer session token (`P2-2`, anti-DHCP token leak).
+async fn verify_pinned_peer_identity(
+    client: &Client,
+    origin: &str,
+    peer: &RemotePeerConfig,
+    self_server_id: &str,
+) -> Result<(), String> {
+    let expected_sid = peer.server_id.trim();
+    if expected_sid.is_empty() {
+        return Err(crate::i18n::pick6(
+            "Identifiant serveur absent — reconnecte ce PC dans Autres PC.",
+            "Missing server identifier — reconnect this PC in Other PCs.",
+            "Identificador de servidor ausente: vuelve a conectar este PC en Otros PC.",
+            "Identificador do servidor ausente — reconecte este PC em Outros PCs.",
+            "Server-Kennung fehlt — verbinde diesen PC unter Andere PCs neu.",
+            "Identificativo server assente — riconnetti questo PC in Altri PC.",
+        )
+        .to_string());
+    }
+    let ping_resp = client
+        .get(format!("{origin}/api/ping"))
+        .send()
+        .await
+        .map_err(|_| {
+            crate::i18n::pick6(
+                "PC hors ligne ou injoignable sur le réseau local.",
+                "PC offline or unreachable on the local network.",
+                "PC sin conexión o inaccesible en la red local.",
+                "PC offline ou inacessível na rede local.",
+                "PC offline oder im lokalen Netzwerk nicht erreichbar.",
+                "PC offline o irraggiungibile sulla rete locale.",
+            )
+            .to_string()
+        })?;
+    if !ping_resp.status().is_success() {
+        return Err(format!("HTTP {}", ping_resp.status().as_u16()));
+    }
+    let ping_bytes = read_bounded_bytes(ping_resp, MAX_SMALL_JSON_BYTES).await?;
+    let ping: RemotePingResponse = serde_json::from_slice(&ping_bytes)
+        .map_err(|_| "Réponse /api/ping invalide.".to_string())?;
+    let remote_sid = ping.server_id.trim();
+    if ping.app != "ZakievBridge" || remote_sid.is_empty() {
+        return Err("Ce serveur n'est pas un Zakiev Bridge compatible.".to_string());
+    }
+    if remote_sid == self_server_id {
+        return Err("Auto-connexion bloquée.".to_string());
+    }
+    if remote_sid != expected_sid {
+        return Err(crate::i18n::pick6(
+            "Un autre PC répond à cette IP (serverId différent). Modifie l'adresse.",
+            "Another PC responded at this IP (different serverId). Update the address.",
+            "Otro PC respondió en esta IP (serverId distinto). Actualiza la dirección.",
+            "Outro PC respondeu neste IP (serverId diferente). Atualize o endereço.",
+            "Ein anderer PC antwortet unter dieser IP (andere serverId). Adresse aktualisieren.",
+            "Un altro PC risponde a questo IP (serverId diverso). Aggiorna l'indirizzo.",
+        )
+        .to_string());
+    }
+    Ok(())
+}
+
 /// Fetches a configured remote peer's `/api/library` directly over the private LAN.
-/// Strictly verifies `server_id` pinning and never relays peer items to local `/api/library`.
+/// Strictly verifies `server_id` pinning via `/api/ping` BEFORE sending Bearer token (`P2-2`)
+/// and never relays peer items to local `/api/library`.
 pub async fn fetch_peer_library(
     client: &Client,
     peer: &RemotePeerConfig,
@@ -871,6 +934,15 @@ pub async fn fetch_peer_library(
             };
         }
     };
+
+    if let Err(e) = verify_pinned_peer_identity(client, &origin, peer, self_server_id).await {
+        return PeerRuntimeState {
+            online: false,
+            auth_required: peer.server_id.trim().is_empty(),
+            last_error: Some(e),
+            ..Default::default()
+        };
+    }
 
     let resp = match client
         .get(format!("{origin}/api/library"))
@@ -951,15 +1023,8 @@ pub async fn fetch_peer_library(
     };
 
     let remote_sid = parsed.server_id.trim();
-    if remote_sid == self_server_id {
-        return PeerRuntimeState {
-            online: false,
-            auth_required: false,
-            last_error: Some("Auto-connexion bloquée.".to_string()),
-            ..Default::default()
-        };
-    }
-    if !peer.server_id.is_empty() && !remote_sid.is_empty() && remote_sid != peer.server_id {
+    if remote_sid.is_empty() || remote_sid == self_server_id || remote_sid != peer.server_id.trim()
+    {
         return PeerRuntimeState {
             online: false,
             auth_required: false,
@@ -1066,6 +1131,7 @@ pub async fn request_peer_stream_url(
     client: &Client,
     peer: &RemotePeerConfig,
     remote_item_id: &str,
+    self_server_id: &str,
 ) -> Result<(String, String), StreamTokenError> {
     if !is_valid_item_id(remote_item_id) {
         return Err(StreamTokenError::Other("Identifiant vidéo distant invalide.".to_string()));
@@ -1085,6 +1151,9 @@ pub async fn request_peer_stream_url(
         ));
     }
     let origin = resolve_safe_peer_origin(&peer.base_url)
+        .await
+        .map_err(StreamTokenError::Other)?;
+    verify_pinned_peer_identity(client, &origin, peer, self_server_id)
         .await
         .map_err(StreamTokenError::Other)?;
 
@@ -1236,6 +1305,7 @@ pub async fn push_peer_progress(
     remote_item_id: &str,
     position_ms: u64,
     duration_ms: u64,
+    self_server_id: &str,
 ) -> Result<(), String> {
     if !is_valid_item_id(remote_item_id) {
         return Err("Invalid remote item id".to_string());
@@ -1245,6 +1315,7 @@ pub async fn push_peer_progress(
         return Err("Missing peer token".to_string());
     }
     let origin = resolve_safe_peer_origin(&peer.base_url).await?;
+    verify_pinned_peer_identity(client, &origin, peer, self_server_id).await?;
     let resp = client
         .post(format!("{origin}/api/progress/{remote_item_id}"))
         .bearer_auth(token.trim())

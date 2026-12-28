@@ -7,7 +7,7 @@ use crate::models::{
 use crate::security::{
     is_dangerous_reparse_point, is_private_lan_ip, is_reparse_point_or_symlink,
     is_safe_video_file_cached, is_valid_host_header, is_valid_item_id, open_safe_video_file,
-    unix_now_secs, validate_open_file_handle, validate_safe_local_path, verify_pin_argon2,
+    unix_now_secs, validate_open_file_handle_for_path, validate_safe_local_path, verify_pin_argon2,
     write_bytes_atomic, write_bytes_atomic_ex, AuthRateLimiter, TokenManager,
 };
 use axum::{
@@ -1317,7 +1317,7 @@ async fn subtitle_handler(
         let Ok(file) = std::fs::File::open(&p) else {
             return SubReadResult::Unavailable;
         };
-        if validate_open_file_handle(&file).is_err() {
+        if validate_open_file_handle_for_path(&file, &p).is_err() {
             return SubReadResult::Forbidden;
         }
         let Ok(meta) = file.metadata() else {

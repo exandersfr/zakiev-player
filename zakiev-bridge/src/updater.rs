@@ -849,8 +849,19 @@ where
             }
         }
     }
-    let _ = out_file.flush().await;
-    let _ = out_file.sync_all().await;
+    if out_file.flush().await.is_err() || out_file.sync_all().await.is_err() {
+        drop(out_file);
+        let _ = fs::remove_file(&new_path);
+        return Err(crate::i18n::pick6(
+            "Erreur d'écriture disque pendant la finalisation de la mise à jour.",
+            "Disk flush error while finalizing update.",
+            "Error de escritura en disco al finalizar la actualización.",
+            "Erro de gravação em disco ao finalizar a atualização.",
+            "Festplattenfehler beim Abschließen des Updates.",
+            "Errore di scrittura su disco durante il completamento dell'aggiornamento.",
+        )
+        .to_string());
+    }
 
     on_progress(
         92,

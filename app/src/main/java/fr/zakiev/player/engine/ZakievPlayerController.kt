@@ -128,6 +128,7 @@ class ZakievPlayerController(
     private var mediaGeneration: Long = 0L
     private var openJob: Job? = null
     private var pendingRemoteMediaKey: String? = null
+    private var pendingOpen: (() -> Unit)? = null
     private var hasEnteredPlayingForCurrentMedia: Boolean = false
     private var awaitingInitialSeekCompletion: Boolean = false
 
@@ -429,8 +430,18 @@ class ZakievPlayerController(
                 (localRec == null || (remoteUpdatedMs > 0L && remoteUpdatedMs > localRec.lastPlayedAt))
             val resumeSeekMs = if (useRemoteResume) item.progressPositionMs else null
 
-            // Do NOT overwrite currentMediaKey / currentRemoteItemId until openResolvedMediaOnMain (`VLC-01`)
+            // Do NOT overwrite currentMediaKey / currentRemoteItemId until openResolvedMediaOnMain (`VLC-01`),
+            // but retain the pending open request so retryCurrentMedia() retries B rather than A (`P1-1`)
             pendingRemoteMediaKey = item.mediaKey
+            pendingOpen = {
+                openRemoteMedia(
+                    item = item,
+                    folderPlaylist = folderPlaylist,
+                    baseUrl = baseUrl,
+                    isSeriesPlaylist = isSeriesPlaylist,
+                    playlistLabel = playlistLabel,
+                )
+            }
 
             mediaGeneration += 1L
             val gen = mediaGeneration
@@ -463,6 +474,7 @@ class ZakievPlayerController(
                     runOnMain {
                         if (mediaGeneration != gen) return@runOnMain
                         pendingRemoteMediaKey = null
+                        // Keep pendingOpen intact so "Retry" retries this failed item (`P1-1`)
                         _state.update {
                             it.copy(
                                 isBuffering = false,
@@ -643,6 +655,9 @@ class ZakievPlayerController(
             }
             return
         }
+
+        // Clear pending open retry lambda now that the media is actually opening (`P1-1`)
+        pendingOpen = null
 
         // Persist previous video's position before switching
         persistCurrentProgress(force = true)
@@ -947,6 +962,7 @@ class ZakievPlayerController(
             if (index == _state.value.currentPlaylistIndex && !_state.value.isEnded && _state.value.errorMessage == null) {
                 return@runOnMain
             }
+            pendingOpen = null
             val remoteId = item.remoteItemId
             if (!remoteId.isNullOrBlank()) {
                 val baseUrl = remoteServerClient.config.value.baseUrl
@@ -954,6 +970,7 @@ class ZakievPlayerController(
                     showBanner(TvBranding.sanitizeText(appContext.getString(R.string.banner_bridge_not_connected), isTvDevice))
                     return@runOnMain
                 }
+                pendingOpen = { playPlaylistIndex(index) }
                 mediaGeneration += 1L
                 val gen = mediaGeneration
                 openJob?.cancel()
@@ -1046,6 +1063,10 @@ class ZakievPlayerController(
 
     fun retryCurrentMedia() {
         runOnMain {
+            pendingOpen?.let { retry ->
+                retry()
+                return@runOnMain
+            }
             val pos = _progress.value.positionMs.takeIf { it > 2_000L }
             reopenCurrentMedia(startFromBeginning = pos == null, initialSeekMs = pos)
         }
@@ -1725,6 +1746,7 @@ class ZakievPlayerController(
             }
 
             pendingRemoteMediaKey = null
+            pendingOpen = null
             hasEnteredPlayingForCurrentMedia = false
             awaitingInitialSeekCompletion = false
             resumeAfterTransientFocusLoss = false

@@ -404,6 +404,13 @@ impl AuthRateLimiter {
             locked_until: None,
             last_seen: now,
         });
+        // Decay accumulated failures after 15 min of inactivity once unlocked (`P2-5`)
+        if now.duration_since(entry.last_seen) >= Duration::from_secs(900)
+            && entry.locked_until.map(|u| now >= u).unwrap_or(true)
+        {
+            entry.failures = 0;
+            entry.locked_until = None;
+        }
         entry.failures = entry.failures.saturating_add(1);
         entry.last_seen = now;
         if entry.failures >= 5 {
@@ -430,6 +437,12 @@ impl AuthRateLimiter {
             locked_until: None,
             last_seen: now,
         });
+        if now.duration_since(s_entry.last_seen) >= Duration::from_secs(900)
+            && s_entry.locked_until.map(|u| now >= u).unwrap_or(true)
+        {
+            s_entry.failures = 0;
+            s_entry.locked_until = None;
+        }
         s_entry.failures = s_entry.failures.saturating_add(1);
         s_entry.last_seen = now;
         if s_entry.failures >= SUBNET_FAILURE_THRESHOLD {
@@ -547,10 +560,8 @@ pub fn has_active_tailscale_interface() -> bool {
     use std::sync::OnceLock;
     static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
-        Mutex::new((
-            Instant::now() - Duration::from_secs(60),
-            detect_tailscale_interface_windows(),
-        ))
+        // Date with current Instant::now() directly — never subtract 60s which panics if uptime < 60s (`P1-3`)
+        Mutex::new((Instant::now(), detect_tailscale_interface_windows()))
     });
     if let Ok(mut guard) = cache.lock() {
         if guard.0.elapsed() >= Duration::from_secs(30) {
@@ -782,11 +793,11 @@ fn is_blocked_sensitive_component(raw_seg: &str) -> bool {
     )
 }
 
-/// Validates path syntax and blocked system folders without hitting the filesystem.
-fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
-    validate_local_path_syntax(path)?;
-
+fn validate_sensitive_components(path: &Path) -> Result<(), String> {
     for comp in path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("Traversée de chemin '..' refusée.".to_string());
+        }
         if let Component::Normal(seg) = comp {
             if is_blocked_sensitive_component(&seg.to_string_lossy()) {
                 return Err("Répertoire système ou sensible refusé.".to_string());
@@ -796,19 +807,53 @@ fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Normalizes a Windows final path (`\\?\C:\...` -> `C:\...`), rejecting UNC (`\\?\UNC\...`).
-fn normalize_final_disk_path(raw: &str) -> Result<PathBuf, String> {
+/// Validates path syntax and blocked system folders without hitting the filesystem.
+fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
+    validate_local_path_syntax(path)?;
+    validate_sensitive_components(path)
+}
+
+/// Returns `true` if `path` starts with a Windows drive letter (`Z:\...`) mapped to a network drive
+/// (`DRIVE_REMOTE`), allowing existing NAS libraries on mapped drives while still rejecting raw UNC inputs (`P1-5`).
+#[cfg(windows)]
+fn is_mapped_network_drive(path: &Path) -> bool {
+    use std::path::Prefix;
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    const DRIVE_REMOTE: u32 = 4;
+
+    let Some(Component::Prefix(p)) = path.components().next() else {
+        return false;
+    };
+    let Prefix::Disk(letter) = p.kind() else {
+        return false;
+    };
+    let root: [u16; 4] = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+#[cfg(not(windows))]
+fn is_mapped_network_drive(_path: &Path) -> bool {
+    false
+}
+
+/// Normalizes a Windows final path (`\\?\C:\...` -> `C:\...`), rejecting UNC (`\\?\UNC\...`)
+/// unless explicitly permitted for a validated `Prefix::Disk` mapped network drive (`P1-5`).
+fn normalize_final_disk_path(raw: &str, allow_mapped_unc: bool) -> Result<(PathBuf, bool), String> {
     if raw.starts_with(r"\\?\UNC\") || raw.starts_with(r"\\?\unc\") {
+        if allow_mapped_unc {
+            return Ok((PathBuf::from(raw), true));
+        }
         return Err("Chemin réseau UNC refusé.".to_string());
     }
     let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
-    Ok(PathBuf::from(stripped))
+    Ok((PathBuf::from(stripped), false))
 }
 
 /// Resolves the canonical final disk path of an open `File` handle via `GetFinalPathNameByHandleW`
-/// and validates it against `Prefix::Disk`, UNC rejection, and the sensitive folder blocklist (`SEC-04`, `SEC-07`).
+/// and validates it against `Prefix::Disk`, UNC rejection (permitting mapped `DRIVE_REMOTE` drives),
+/// and the sensitive folder blocklist (`SEC-04`, `SEC-07`, `P1-5`).
 #[cfg(windows)]
-pub fn validate_open_file_handle(file: &File) -> Result<PathBuf, String> {
+pub fn validate_open_file_handle_for_path(file: &File, orig_path: &Path) -> Result<PathBuf, String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -858,8 +903,13 @@ pub fn validate_open_file_handle(file: &File) -> Result<PathBuf, String> {
         buf
     };
     let final_raw = String::from_utf16_lossy(&final_wide);
-    let final_path = normalize_final_disk_path(&final_raw)?;
-    validate_path_syntax_and_blocklist(&final_path)?;
+    let allow_mapped = is_mapped_network_drive(orig_path);
+    let (final_path, is_mapped_unc) = normalize_final_disk_path(&final_raw, allow_mapped)?;
+    if is_mapped_unc {
+        validate_sensitive_components(&final_path)?;
+    } else {
+        validate_path_syntax_and_blocklist(&final_path)?;
+    }
 
     // If handle itself carries REPARSE_POINT, verify it is an allowed OneDrive/WOF tag
     if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
@@ -871,16 +921,22 @@ pub fn validate_open_file_handle(file: &File) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(windows))]
-pub fn validate_open_file_handle(_file: &File) -> Result<PathBuf, String> {
+pub fn validate_open_file_handle_for_path(_file: &File, _orig_path: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::new())
 }
 
 /// Validates the canonicalized on-disk path (catches 8.3 short names like `PROGRA~1` and trailing dots like `Windows.`).
 fn validate_canonical_if_exists(path: &Path) -> Result<(), String> {
+    let allow_mapped = is_mapped_network_drive(path);
     match fs::canonicalize(path) {
         Ok(canon) => {
-            let clean = normalize_final_disk_path(&canon.to_string_lossy())?;
-            validate_path_syntax_and_blocklist(&clean)
+            let (clean, is_mapped_unc) =
+                normalize_final_disk_path(&canon.to_string_lossy(), allow_mapped)?;
+            if is_mapped_unc {
+                validate_sensitive_components(&clean)
+            } else {
+                validate_path_syntax_and_blocklist(&clean)
+            }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err("Chemin canonique inaccessible.".to_string()),
@@ -1007,7 +1063,7 @@ pub fn open_safe_video_file(
     validate_ancestors_safe(path, None)?;
 
     let mut file = File::open(path).map_err(|e| format!("open: {e}"))?;
-    validate_open_file_handle(&file)?;
+    validate_open_file_handle_for_path(&file, path)?;
     let meta = file.metadata().map_err(|e| format!("metadata: {e}"))?;
     if !meta.is_file() {
         return Err("Fichier non régulier refusé.".to_string());

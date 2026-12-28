@@ -2079,10 +2079,15 @@
     if (bestWatched) {
       const p = bestWatched.item.progress;
       const done = p.durationMs > 0 && p.positionMs / p.durationMs >= 0.95;
-      if (done && bestIdx + 1 < onlineEps.length) {
-        const next = onlineEps[bestIdx + 1];
-        const code = `S${String(next.seasonNumber).padStart(2, "0")}E${String(next.episodeNumber).padStart(2, "0")}`;
-        return { item: next.item, label: t("playWatchCode", { code }) };
+      if (done) {
+        // Skip duplicate copies of the exact same (season, episode) across merged PCs (`P1-2`)
+        const next = onlineEps
+          .slice(bestIdx + 1)
+          .find((e) => e.seasonNumber !== bestWatched.seasonNumber || e.episodeNumber !== bestWatched.episodeNumber);
+        if (next) {
+          const code = `S${String(next.seasonNumber).padStart(2, "0")}E${String(next.episodeNumber).padStart(2, "0")}`;
+          return { item: next.item, label: t("playWatchCode", { code }) };
+        }
       }
       const code = `S${String(bestWatched.seasonNumber).padStart(2, "0")}E${String(bestWatched.episodeNumber).padStart(2, "0")}`;
       return {
@@ -2909,9 +2914,53 @@
     banner.classList.toggle("visible", Boolean(state.peerError));
   }
 
-  function renderPeersModal() {
+  function capturePeerModalInputs() {
+    const ids = ["peerRenameInput", "peerEditUrlInput", "peerEditPinInput", "discPinInput"];
+    const values = {};
+    let activeId = null;
+    let selStart = null;
+    let selEnd = null;
+    const active = document.activeElement;
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) {
+        values[id] = el.value;
+        if (active === el) {
+          activeId = id;
+          try {
+            selStart = el.selectionStart;
+            selEnd = el.selectionEnd;
+          } catch (_) {}
+        }
+      }
+    }
+    return { values, activeId, selStart, selEnd };
+  }
+
+  function restorePeerModalInputs(snap) {
+    if (!snap) return;
+    for (const [id, val] of Object.entries(snap.values)) {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    }
+    if (snap.activeId) {
+      const el = document.getElementById(snap.activeId);
+      if (el) {
+        el.focus();
+        if (snap.selStart != null && snap.selEnd != null) {
+          try {
+            el.setSelectionRange(snap.selStart, snap.selEnd);
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  function renderPeersModal(opts = {}) {
+    const { listOnly = false, discoveryOnly = false, preserveInputs = true } = opts;
+    const inputSnap = preserveInputs ? capturePeerModalInputs() : null;
     setPeerError(state.peerError);
-    const listWrap = document.getElementById("peersList");
+    const listWrap = !discoveryOnly ? document.getElementById("peersList") : null;
     if (listWrap) {
       if (state.peers.length === 0) {
         listWrap.innerHTML = `<div style="text-align:center;padding:18px;color:var(--muted);font-size:12.5px;background:var(--elevated);border-radius:10px;border:1px dashed var(--border);">${escapeHtml(t("peersEmptyList"))}</div>`;
@@ -2984,57 +3033,60 @@
       }
     }
 
-    const discTitle = document.getElementById("peersDiscoveryTitle");
-    const discList = document.getElementById("peersDiscoveredList");
-    const configuredSids = new Set(state.peers.map((p) => p.serverId).filter(Boolean));
-    const discovered = state.discoveredPeers.map((d) => ({
-      ...d,
-      alreadyConfigured: d.alreadyConfigured || configuredSids.has(d.serverId),
-    }));
-    const freshDiscovered = discovered.filter((d) => !d.alreadyConfigured);
+    const discTitle = !listOnly ? document.getElementById("peersDiscoveryTitle") : null;
+    const discList = !listOnly ? document.getElementById("peersDiscoveredList") : null;
+    if (discTitle || discList) {
+      const configuredSids = new Set(state.peers.map((p) => p.serverId).filter(Boolean));
+      const discovered = state.discoveredPeers.map((d) => ({
+        ...d,
+        alreadyConfigured: d.alreadyConfigured || configuredSids.has(d.serverId),
+      }));
+      const freshDiscovered = discovered.filter((d) => !d.alreadyConfigured);
 
-    if (discTitle) {
-      if (state.discoveringPeers) {
-        discTitle.textContent = t("peerDiscoveryScanning");
-      } else if (freshDiscovered.length > 0) {
-        discTitle.textContent = `● ${t("peerDiscoveryFound", { count: freshDiscovered.length })}`;
-      } else {
-        discTitle.textContent = t("peerDiscoveryNone");
+      if (discTitle) {
+        if (state.discoveringPeers) {
+          discTitle.textContent = t("peerDiscoveryScanning");
+        } else if (freshDiscovered.length > 0) {
+          discTitle.textContent = `● ${t("peerDiscoveryFound", { count: freshDiscovered.length })}`;
+        } else {
+          discTitle.textContent = t("peerDiscoveryNone");
+        }
       }
-    }
-    if (discList) {
-      if (discovered.length === 0) {
-        discList.innerHTML = "";
-      } else {
-        discList.innerHTML = discovered.map((d) => {
-          const shortAddr = (d.baseUrl || "").replace(/^https?:\/\//i, "");
-          const isOpenPin = state.discoveredPinServerId === d.serverId && !d.alreadyConfigured;
-          const rightEl = d.alreadyConfigured
-            ? `<span class="peer-status-pill">${escapeHtml(t("peerAlreadyAdded"))}</span>`
-            : `<button class="btn btn-sm btn-primary" type="button" data-disc-toggle-pin="${escapeHtml(d.serverId)}">${escapeHtml(t("peerBtnConnect"))}</button>`;
-          const pinForm = isOpenPin
-            ? `
-              <div class="peer-inline-form">
-                <input class="peer-inline-input" id="discPinInput" type="password" maxlength="32" placeholder="${escapeHtml(t("peerPinPlaceholder", { name: d.serverName }))}" autocomplete="off" />
-                <button class="btn btn-sm btn-primary" type="button" data-disc-connect="${escapeHtml(d.serverId)}" ${state.peerBusy ? "disabled" : ""}>${escapeHtml(state.peerBusy ? t("peerConnecting") : t("peerBtnValidate"))}</button>
-              </div>
-            `
-            : "";
-          return `
-            <div class="peer-disc-row">
-              <div class="peer-disc-top">
-                <div style="min-width:0;">
-                  <div style="font-size:12.5px;font-weight:700;color:var(--text);">${escapeHtml(d.serverName)}</div>
-                  <div style="font-size:11px;color:var(--muted);">${escapeHtml(shortAddr)}${d.version ? ` · v${escapeHtml(d.version)}` : ""}</div>
+      if (discList) {
+        if (discovered.length === 0) {
+          discList.innerHTML = "";
+        } else {
+          discList.innerHTML = discovered.map((d) => {
+            const shortAddr = (d.baseUrl || "").replace(/^https?:\/\//i, "");
+            const isOpenPin = state.discoveredPinServerId === d.serverId && !d.alreadyConfigured;
+            const rightEl = d.alreadyConfigured
+              ? `<span class="peer-status-pill">${escapeHtml(t("peerAlreadyAdded"))}</span>`
+              : `<button class="btn btn-sm btn-primary" type="button" data-disc-toggle-pin="${escapeHtml(d.serverId)}">${escapeHtml(t("peerBtnConnect"))}</button>`;
+            const pinForm = isOpenPin
+              ? `
+                <div class="peer-inline-form">
+                  <input class="peer-inline-input" id="discPinInput" type="password" maxlength="32" placeholder="${escapeHtml(t("peerPinPlaceholder", { name: d.serverName }))}" autocomplete="off" />
+                  <button class="btn btn-sm btn-primary" type="button" data-disc-connect="${escapeHtml(d.serverId)}" ${state.peerBusy ? "disabled" : ""}>${escapeHtml(state.peerBusy ? t("peerConnecting") : t("peerBtnValidate"))}</button>
                 </div>
-                ${rightEl}
+              `
+              : "";
+            return `
+              <div class="peer-disc-row">
+                <div class="peer-disc-top">
+                  <div style="min-width:0;">
+                    <div style="font-size:12.5px;font-weight:700;color:var(--text);">${escapeHtml(d.serverName)}</div>
+                    <div style="font-size:11px;color:var(--muted);">${escapeHtml(shortAddr)}${d.version ? ` · v${escapeHtml(d.version)}` : ""}</div>
+                  </div>
+                  ${rightEl}
+                </div>
+                ${pinForm}
               </div>
-              ${pinForm}
-            </div>
-          `;
-        }).join("");
+            `;
+          }).join("");
+        }
       }
     }
+    restorePeerModalInputs(inputSnap);
   }
 
   function openPeersModal(initialInlineMode = null) {
@@ -3105,12 +3157,12 @@
       state.openKebabPeerId = null;
       state.peerInlineMode = { type: "rename", peerId };
       setPeerError("");
-      renderPeersModal();
+      renderPeersModal({ preserveInputs: false });
     } else if (action === "open-edit" && peerId) {
       state.openKebabPeerId = null;
       state.peerInlineMode = { type: "edit", peerId };
       setPeerError("");
-      renderPeersModal();
+      renderPeersModal({ preserveInputs: false });
     } else if (action === "cancel-inline") {
       state.peerInlineMode = null;
       setPeerError("");
@@ -3290,7 +3342,8 @@
       case "peers_discovered":
         state.discoveringPeers = false;
         state.discoveredPeers = Array.isArray(evt.peers) ? evt.peers : [];
-        if (peersModal.classList.contains("open")) renderPeersModal();
+        // Update ONLY the discovery section so open rename/edit inputs stay untouched (`P2-1`)
+        if (peersModal.classList.contains("open")) renderPeersModal({ discoveryOnly: true });
         break;
       case "peer_connect_result": {
         state.peerBusy = false;

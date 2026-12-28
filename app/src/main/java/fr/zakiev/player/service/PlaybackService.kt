@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.net.Uri
@@ -57,16 +55,7 @@ class PlaybackService : Service() {
     private var lastSessionSyncElapsedMs: Long = 0L
     private var isForegroundStarted: Boolean = false
     private var hasPostedNotification: Boolean = false
-    private var stopReceiverRegistered: Boolean = false
-
-    private val stopNotificationReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_STOP_BROADCAST) {
-                app.playerController.stopAndClose()
-                stopSelf()
-            }
-        }
-    }
+    private var lastStartId: Int = 0
 
     private val app: ZakievApp
         get() = application as ZakievApp
@@ -77,11 +66,12 @@ class PlaybackService : Service() {
         createNotificationChannel()
         initMediaSession()
         initWakeLock()
-        registerStopReceiver()
         observePlayerState()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Track startId so observer stopSelf(lastStartId) never preempts startForeground() (`P0-1`)
+        lastStartId = startId
         if (intent != null) {
             MediaButtonReceiver.handleIntent(mediaSession, intent)
             when (intent.action) {
@@ -140,7 +130,6 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterStopReceiver()
         currentArtwork = null
         lastArtworkKey = null
         lastMetaArtwork = null
@@ -148,25 +137,6 @@ class PlaybackService : Service() {
         serviceScope.cancel()
         mediaSession.isActive = false
         mediaSession.release()
-    }
-
-    private fun registerStopReceiver() {
-        if (stopReceiverRegistered) return
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                stopNotificationReceiver,
-                IntentFilter(ACTION_STOP_BROADCAST),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            stopReceiverRegistered = true
-        }
-    }
-
-    private fun unregisterStopReceiver() {
-        if (!stopReceiverRegistered) return
-        runCatching { unregisterReceiver(stopNotificationReceiver) }
-        stopReceiverRegistered = false
     }
 
     private fun initMediaSession() {
@@ -254,8 +224,10 @@ class PlaybackService : Service() {
                         runCatching { notificationManager.cancel(NOTIFICATION_ID) }
                         hasPostedNotification = false
                     }
-                    // Release idle Service + MediaSession when playback ends/fails with no active media (`SVC-03`)
-                    stopSelf()
+                    // Release idle Service + MediaSession only after onStartCommand has run (`SVC-03`, `P0-1`)
+                    if (lastStartId != 0) {
+                        stopSelf(lastStartId)
+                    }
                     return@collectLatest
                 }
 
@@ -512,8 +484,9 @@ class PlaybackService : Service() {
     }
 
     private fun stopBroadcastPendingIntent(requestCode: Int): PendingIntent {
-        // Non-exported internal broadcast avoids startForegroundService() contract on Stop / notification swipe (`SVC-01`)
-        val intent = Intent(ACTION_STOP_BROADCAST).setPackage(packageName)
+        // Manifest-declared non-exported receiver avoids startForegroundService() contract on Stop /
+        // notification swipe and still cancels notification after process death (`SVC-01`, `P2-9`)
+        val intent = Intent(this, PlaybackStopReceiver::class.java).setAction(ACTION_STOP_BROADCAST)
         return PendingIntent.getBroadcast(
             this,
             requestCode,
@@ -553,7 +526,7 @@ class PlaybackService : Service() {
         const val ACTION_REWIND_10 = "fr.zakiev.player.action.REWIND_10"
         const val ACTION_FORWARD_10 = "fr.zakiev.player.action.FORWARD_10"
         const val ACTION_STOP = "fr.zakiev.player.action.STOP"
-        private const val ACTION_STOP_BROADCAST = "fr.zakiev.player.action.STOP_BROADCAST"
+        const val ACTION_STOP_BROADCAST = "fr.zakiev.player.action.STOP_BROADCAST"
 
         fun startOrUpdate(context: Context) {
             val intent = Intent(context, PlaybackService::class.java)

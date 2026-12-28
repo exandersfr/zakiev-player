@@ -1187,6 +1187,7 @@ impl MpvPlayer {
         set_opt_str("demuxer-max-bytes", "64MiB");
         set_opt_str("demuxer-max-back-bytes", "32MiB");
         set_opt_str("network-timeout", "15");
+        set_opt_str("http-proxy", "");
         set_opt_str("tls-verify", "yes");
         set_opt_str("audio-client-name", "Zakiev Bridge");
 
@@ -1875,8 +1876,17 @@ impl MpvPlayer {
     }
 
     pub fn toggle_pause(&self) -> Result<(), String> {
-        let is_eof = self.snapshot.lock().map(|s| s.eof).unwrap_or(false);
-        self.enqueue(MpvCommand::TogglePause { is_eof })
+        let (is_eof, pos, dur) = self
+            .snapshot
+            .lock()
+            .map(|s| (s.eof, s.position_secs, s.duration_secs))
+            .unwrap_or((false, 0.0, 0.0));
+        if is_eof && dur > 10.0 && pos > 1.0 && pos < (dur - 5.0) {
+            // Premature network EOF: resume at current position instead of restarting at 0:00 (`P1-4`)
+            self.enqueue(MpvCommand::SeekToChapter(pos))
+        } else {
+            self.enqueue(MpvCommand::TogglePause { is_eof })
+        }
     }
 
     pub fn seek_to_chapter(&self, secs: f64) -> Result<(), String> {

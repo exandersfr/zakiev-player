@@ -657,8 +657,42 @@ async fn record_peer_progress_and_sync(
         remote_id,
         position_ms,
         duration_ms,
+        &state.server_id,
     )
     .await
+}
+
+/// Sorts and deduplicates merged multi-PC series playlist entries sharing the same `(season, episode)`
+/// (`P1-2`), preferring the active playing copy > available copy > local copy.
+fn deduplicate_series_playlist(
+    mut entries: Vec<(i32, i32, String, serde_json::Value)>,
+    active_id: &str,
+) -> Vec<serde_json::Value> {
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let rank = |v: &serde_json::Value| -> u8 {
+        let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
+        let is_active = id == active_id;
+        let is_avail = v.get("isAvailable").and_then(|x| x.as_bool()).unwrap_or(false);
+        let is_local = !id.starts_with("peer:");
+        (if is_active { 4 } else { 0 })
+            + (if is_avail { 2 } else { 0 })
+            + (if is_local { 1 } else { 0 })
+    };
+    let mut out: Vec<(i32, i32, serde_json::Value)> = Vec::with_capacity(entries.len());
+    for (sn, en, _, val) in entries {
+        if en > 0 {
+            if let Some(last) = out.last_mut() {
+                if last.0 == sn && last.1 == en {
+                    if rank(&val) > rank(&last.2) {
+                        last.2 = val;
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push((sn, en, val));
+    }
+    out.into_iter().map(|(_, _, v)| v).collect()
 }
 
 async fn build_peers_update_payload(state: &AppState) -> serde_json::Value {
@@ -1480,8 +1514,14 @@ async fn prepare_playback_request(
             .replace("{drive}", &drive));
         }
 
-        let (resolved_origin, stream_url) =
-            match request_peer_stream_url(&state.peer_http_client, &peer_cfg, remote_id).await {
+        let (resolved_origin, stream_url) = match request_peer_stream_url(
+            &state.peer_http_client,
+            &peer_cfg,
+            remote_id,
+            &state.server_id,
+        )
+        .await
+        {
                 Ok(v) => v,
                 Err(StreamTokenError::AuthRequired(msg)) => {
                     let mut rt_map = state.peer_runtime.write().await;
@@ -1654,8 +1694,7 @@ async fn prepare_playback_request(
             };
             let display_subtitle = format!("{base_subtitle} • {peer_name}");
 
-            let playlist_json: Vec<serde_json::Value> =
-                playlist_entries.into_iter().map(|e| e.3).collect();
+            let playlist_json = deduplicate_series_playlist(playlist_entries, &composite_id);
             let payload = serde_json::json!({
                 "type": "media",
                 "lang": i18n::code(),
@@ -1888,8 +1927,7 @@ async fn prepare_playback_request(
             _ => target.extension.clone(),
         };
 
-        let playlist_json: Vec<serde_json::Value> =
-            playlist_entries.into_iter().map(|e| e.3).collect();
+            let playlist_json = deduplicate_series_playlist(playlist_entries, &target.id);
 
         let payload = serde_json::json!({
             "type": "media",
@@ -2624,21 +2662,60 @@ async fn handle_ipc_command(
                         })
                 };
                 if let Some(dur) = dur {
-                    let _ = record_peer_progress_and_sync(&state, peer_id, remote_id, dur, dur, true).await;
-                    push_event(
-                        &proxy,
-                        serde_json::json!({
-                            "type": "toast",
-                            "message": i18n::pick6(
-                                "Marqué comme vu.",
-                                "Marked as watched.",
-                                "Marcado como visto.",
-                                "Marcado como assistido.",
-                                "Als gesehen markiert.",
-                                "Segnato come visto."
-                            )
-                        }),
-                    );
+                    let prev_prog = state
+                        .peer_runtime
+                        .read()
+                        .await
+                        .get(peer_id)
+                        .and_then(|r| r.items.iter().find(|i| i.id == remote_id))
+                        .and_then(|i| i.progress.clone());
+                    match record_peer_progress_and_sync(&state, peer_id, remote_id, dur, dur, true).await {
+                        Ok(()) => {
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Marqué comme vu.",
+                                        "Marked as watched.",
+                                        "Marcado como visto.",
+                                        "Marcado como assistido.",
+                                        "Als gesehen markiert.",
+                                        "Segnato come visto."
+                                    )
+                                }),
+                            );
+                        }
+                        Err(_) => {
+                            // Revert local cache & UI progress bar on remote failure (`P2-7`)
+                            {
+                                let mut rt_map = state.peer_runtime.write().await;
+                                if let Some(rt) = rt_map.get_mut(peer_id) {
+                                    if let Some(it) = rt.items.iter_mut().find(|i| i.id == remote_id) {
+                                        it.progress = prev_prog.clone();
+                                    }
+                                }
+                            }
+                            if let Ok(mut pending) = state.progress_pending_ui.lock() {
+                                pending.insert(id.clone(), prev_prog.unwrap_or_default());
+                            }
+                            state.progress_ui_notify.notify_one();
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Impossible de synchroniser la progression avec le PC distant.",
+                                        "Failed to sync progress with the remote PC.",
+                                        "No se pudo sincronizar el progreso con el PC remoto.",
+                                        "Falha ao sincronizar o progresso com o PC remoto.",
+                                        "Fortschritt konnte nicht mit dem entfernten PC synchronisiert werden.",
+                                        "Impossibile sincronizzare l'avanzamento con il PC remoto."
+                                    )
+                                }),
+                            );
+                        }
+                    }
                 }
                 return;
             }
@@ -2694,21 +2771,59 @@ async fn handle_ipc_command(
         }
         IpcCommand::ResetProgress { id } => {
             if let Some((peer_id, remote_id)) = parse_peer_item_id(&id) {
-                let _ = record_peer_progress_and_sync(&state, peer_id, remote_id, 0, 0, true).await;
-                push_event(
-                    &proxy,
-                    serde_json::json!({
-                        "type": "toast",
-                        "message": i18n::pick6(
-                            "Progression remise à zéro.",
-                            "Progress reset.",
-                            "Progreso restablecido.",
-                            "Progresso zerado.",
-                            "Fortschritt zurückgesetzt.",
-                            "Avanzamento azzerato."
-                        )
-                    }),
-                );
+                let prev_prog = state
+                    .peer_runtime
+                    .read()
+                    .await
+                    .get(peer_id)
+                    .and_then(|r| r.items.iter().find(|i| i.id == remote_id))
+                    .and_then(|i| i.progress.clone());
+                match record_peer_progress_and_sync(&state, peer_id, remote_id, 0, 0, true).await {
+                    Ok(()) => {
+                        push_event(
+                            &proxy,
+                            serde_json::json!({
+                                "type": "toast",
+                                "message": i18n::pick6(
+                                    "Progression remise à zéro.",
+                                    "Progress reset.",
+                                    "Progreso restablecido.",
+                                    "Progresso zerado.",
+                                    "Fortschritt zurückgesetzt.",
+                                    "Avanzamento azzerato."
+                                )
+                            }),
+                        );
+                    }
+                    Err(_) => {
+                        {
+                            let mut rt_map = state.peer_runtime.write().await;
+                            if let Some(rt) = rt_map.get_mut(peer_id) {
+                                if let Some(it) = rt.items.iter_mut().find(|i| i.id == remote_id) {
+                                    it.progress = prev_prog.clone();
+                                }
+                            }
+                        }
+                        if let Ok(mut pending) = state.progress_pending_ui.lock() {
+                            pending.insert(id.clone(), prev_prog.unwrap_or_default());
+                        }
+                        state.progress_ui_notify.notify_one();
+                        push_event(
+                            &proxy,
+                            serde_json::json!({
+                                "type": "toast",
+                                "message": i18n::pick6(
+                                    "Impossible de synchroniser la progression avec le PC distant.",
+                                    "Failed to sync progress with the remote PC.",
+                                    "No se pudo sincronizar el progreso con el PC remoto.",
+                                    "Falha ao sincronizar o progresso com o PC remoto.",
+                                    "Fortschritt konnte nicht mit dem entfernten PC synchronisiert werden.",
+                                    "Impossibile sincronizzare l'avanzamento con il PC remoto."
+                                )
+                            }),
+                        );
+                    }
+                }
                 return;
             }
             let existed = {
@@ -3942,6 +4057,28 @@ async fn handle_ipc_command(
                 .await
                 {
                     Ok(auth) => {
+                        // Reject duplicate peer serverId already linked under another entry (`P2-3`)
+                        let is_dup = state.config.read().await.remote_peers.iter().any(|p| {
+                            p.id != existing.id
+                                && !p.server_id.is_empty()
+                                && p.server_id == auth.server_id
+                        });
+                        if is_dup {
+                            let msg = i18n::pick6(
+                                "Ce PC est déjà enregistré dans ta liste d'autres PC.",
+                                "This PC is already saved in your Other PCs list.",
+                                "Este PC ya está guardado en tu lista de Otros PC.",
+                                "Este PC já está salvo na sua lista de Outros PCs.",
+                                "Dieser PC ist bereits in deiner Liste gespeichert.",
+                                "Questo PC è già presente nella lista Altri PC.",
+                            )
+                            .to_string();
+                            push_event(
+                                &proxy,
+                                serde_json::json!({ "type": "peer_connect_result", "ok": false, "error": msg }),
+                            );
+                            return;
+                        }
                         let tok = auth.session_token;
                         let enc = tokio::task::spawn_blocking(move || dpapi_protect_base64(&tok))
                             .await;
@@ -4049,6 +4186,11 @@ async fn handle_ipc_command(
 }
 
 fn main() {
+    // Strip proxy env vars before spawning any threads so libmpv/FFmpeg never leaks LAN stream tokens
+    // through an external HTTP proxy (`P2-8`).
+    for var in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+        std::env::remove_var(var);
+    }
     win_instance::harden_dll_search_order();
     win_instance::wait_for_previous_pid_if_requested();
 
@@ -4095,6 +4237,7 @@ fn main() {
 
     let minimize_to_tray_flag = Arc::new(AtomicBool::new(init_min_to_tray));
     let start_minimized = std::env::args().any(|a| a == "--minimized");
+    let main_window_visible = Arc::new(AtomicBool::new(!start_minimized));
 
     let latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>> =
         Arc::new(tokio::sync::RwLock::new(None));
@@ -4257,14 +4400,18 @@ fn main() {
         });
     }
 
-    // Periodic background refresh of configured remote PC peers (non-blocking, every 90s)
+    // Periodic background refresh of configured remote PC peers (spaced to 5 min & paused while hidden
+    // in tray so remote PC hard drives can spin down cleanly, `P2-6`)
     {
         let st_peers = state.clone();
         let px_peers = proxy.clone();
+        let vis_peers = main_window_visible.clone();
         rt.spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(90)).await;
-                if st_peers.config.read().await.remote_peers.is_empty() {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                if !vis_peers.load(Ordering::Acquire)
+                    || st_peers.config.read().await.remote_peers.is_empty()
+                {
                     continue;
                 }
                 refresh_all_peers_state(&st_peers).await;
@@ -4544,6 +4691,7 @@ fn main() {
                             true,
                         );
                         window.set_visible(false);
+                        main_window_visible.store(false, Ordering::Release);
                         tray_icon.notify_minimized_once();
                         return;
                     }
@@ -4600,6 +4748,7 @@ fn main() {
                     }
                 }
                 window.set_focus();
+                main_window_visible.store(true, Ordering::Release);
                 win_tray::bring_to_front(main_hwnd);
                 if player_active {
                     win_video_host::sync_video_and_overlay(
@@ -5670,6 +5819,46 @@ mod e2e_tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn deduplicate_series_playlist_prefers_active_then_available_then_local() {
+        let entries = vec![
+            (
+                1,
+                1,
+                "s01e01.mkv".to_string(),
+                serde_json::json!({ "id": "peer:p1:rem1", "isAvailable": true }),
+            ),
+            (
+                1,
+                1,
+                "s01e01.mkv".to_string(),
+                serde_json::json!({ "id": "loc1", "isAvailable": true }),
+            ),
+            (
+                1,
+                2,
+                "s01e02.mkv".to_string(),
+                serde_json::json!({ "id": "loc2", "isAvailable": false }),
+            ),
+            (
+                1,
+                2,
+                "s01e02.mkv".to_string(),
+                serde_json::json!({ "id": "peer:p1:rem2", "isAvailable": true }),
+            ),
+        ];
+        // Playing the remote copy of S01E01 keeps it active; S01E02 picks available remote over offline local
+        let dedup = deduplicate_series_playlist(entries.clone(), "peer:p1:rem1");
+        assert_eq!(dedup.len(), 2);
+        assert_eq!(dedup[0].get("id").and_then(|v| v.as_str()), Some("peer:p1:rem1"));
+        assert_eq!(dedup[1].get("id").and_then(|v| v.as_str()), Some("peer:p1:rem2"));
+
+        // Playing another item makes local online S01E01 beat remote online S01E01
+        let dedup2 = deduplicate_series_playlist(entries, "other");
+        assert_eq!(dedup2.len(), 2);
+        assert_eq!(dedup2[0].get("id").and_then(|v| v.as_str()), Some("loc1"));
     }
 
     #[test]

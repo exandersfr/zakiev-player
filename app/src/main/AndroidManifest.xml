@@ -111,6 +111,10 @@
         </service>
 
         <receiver
+            android:name=".service.PlaybackStopReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name="androidx.media.session.MediaButtonReceiver"
             android:exported="true">
             <intent-filter>

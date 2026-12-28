@@ -23,9 +23,13 @@ static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const STREAM_TTL_SECS: u64 = 4 * 3600;
 const MAX_RATE_LIMIT_IPS: usize = 512;
+const MAX_RATE_LIMIT_SUBNETS: usize = 256;
 const GLOBAL_FAILURE_WINDOW_SECS: u64 = 60;
 const GLOBAL_FAILURE_THRESHOLD: usize = 20;
-const GLOBAL_LOCK_SECS: u64 = 30;
+const GLOBAL_LOCK_STEPS_SECS: [u64; 4] = [30, 60, 300, 900]; // 30s -> 1m -> 5m -> 15m
+const GLOBAL_LEVEL_RESET_SECS: u64 = 1800;
+const SUBNET_FAILURE_THRESHOLD: u32 = 10;
+const AUTH_ALERT_COOLDOWN_SECS: u64 = 60;
 
 pub fn generate_random_pin_6() -> String {
     let mut rng = OsRng;
@@ -137,11 +141,22 @@ impl TokenManager {
         }
     }
 
+    pub fn current_secret(&self) -> [u8; 32] {
+        self.secret
+            .read()
+            .map(|g| *g)
+            .unwrap_or_else(|e| *e.into_inner())
+    }
+
+    pub fn set_secret(&self, secret: [u8; 32]) {
+        if let Ok(mut guard) = self.secret.write() {
+            *guard = secret;
+        }
+    }
+
     pub fn rotate_secret(&self) -> [u8; 32] {
         let fresh = generate_random_secret_32();
-        if let Ok(mut guard) = self.secret.write() {
-            *guard = fresh;
-        }
+        self.set_secret(fresh);
         fresh
     }
 
@@ -232,16 +247,42 @@ impl TokenManager {
     }
 }
 
-/// Per-IP + global rate limiter with in-flight single-attempt guard for PIN authentication (`SEC-H4`).
+/// Per-IP + per-subnet (/24 IPv4, /64 IPv6) + progressive global rate limiter
+/// with in-flight single-attempt guard for PIN authentication (`SEC-H4`, `SEC-02`).
 pub struct AuthRateLimiter {
     inner: Mutex<RateLimiterState>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SubnetKey {
+    V4([u8; 3]),
+    V6([u8; 8]),
+}
+
+impl SubnetKey {
+    fn from_ip(ip: IpAddr) -> Self {
+        match ip {
+            IpAddr::V4(v4) => {
+                let o = v4.octets();
+                SubnetKey::V4([o[0], o[1], o[2]])
+            }
+            IpAddr::V6(v6) => {
+                let o = v6.octets();
+                SubnetKey::V6([o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7]])
+            }
+        }
+    }
+}
+
 struct RateLimiterState {
     entries: HashMap<IpAddr, RateEntry>,
+    subnets: HashMap<SubnetKey, RateEntry>,
     in_flight: HashSet<IpAddr>,
     global_failures: Vec<Instant>,
     global_locked_until: Option<Instant>,
+    global_lock_level: u32,
+    last_global_lock: Option<Instant>,
+    last_alert_at: Option<Instant>,
 }
 
 struct RateEntry {
@@ -268,9 +309,13 @@ impl AuthRateLimiter {
         Self {
             inner: Mutex::new(RateLimiterState {
                 entries: HashMap::new(),
+                subnets: HashMap::new(),
                 in_flight: HashSet::new(),
                 global_failures: Vec::new(),
                 global_locked_until: None,
+                global_lock_level: 0,
+                last_global_lock: None,
+                last_alert_at: None,
             }),
         }
     }
@@ -289,9 +334,22 @@ impl AuthRateLimiter {
                 }
             }
         }
+        let subnet = SubnetKey::from_ip(ip);
+        if let Some(s_entry) = st.subnets.get(&subnet) {
+            if let Some(until) = s_entry.locked_until {
+                if now < until {
+                    return true;
+                }
+            }
+        }
         if st.entries.len() > MAX_RATE_LIMIT_IPS {
             if let Some(cutoff) = now.checked_sub(Duration::from_secs(600)) {
                 st.entries.retain(|_, v| v.last_seen > cutoff);
+            }
+        }
+        if st.subnets.len() > MAX_RATE_LIMIT_SUBNETS {
+            if let Some(cutoff) = now.checked_sub(Duration::from_secs(600)) {
+                st.subnets.retain(|_, v| v.last_seen > cutoff);
             }
         }
         false
@@ -305,7 +363,8 @@ impl AuthRateLimiter {
         Self::is_locked_locked(&mut st, ip, Instant::now())
     }
 
-    /// Atomically verifies the IP is not locked and no other PIN attempt from this IP is already running.
+    /// Atomically verifies the IP/subnet/global bucket is not locked and no other PIN attempt
+    /// from this IP is already running.
     pub fn try_begin_attempt(&self, ip: IpAddr) -> Option<AuthAttemptGuard<'_>> {
         let mut st = self.inner.lock().ok()?;
         let now = Instant::now();
@@ -318,12 +377,16 @@ impl AuthRateLimiter {
         Some(AuthAttemptGuard { limiter: self, ip })
     }
 
-    pub fn record_failure(&self, ip: IpAddr) {
+    /// Records a failed PIN attempt and returns `true` when the local desktop UI should be alerted
+    /// about repeated failed PIN attempts on the LAN (throttled to avoid toast spam).
+    pub fn record_failure(&self, ip: IpAddr) -> bool {
         let mut st = match self.inner.lock() {
             Ok(g) => g,
-            Err(_) => return,
+            Err(_) => return false,
         };
         let now = Instant::now();
+        let mut trigger_alert = false;
+
         if !st.entries.contains_key(&ip) && st.entries.len() >= MAX_RATE_LIMIT_IPS {
             if let Some(oldest_ip) = st
                 .entries
@@ -342,9 +405,43 @@ impl AuthRateLimiter {
         entry.failures = entry.failures.saturating_add(1);
         entry.last_seen = now;
         if entry.failures >= 5 {
-            let exp_step = (entry.failures - 5).min(4);
-            let penalty_secs = (15u64 << exp_step).min(300);
+            let exp_step = (entry.failures - 5).min(5);
+            let penalty_secs = (15u64 << exp_step).min(900);
             entry.locked_until = Some(now + Duration::from_secs(penalty_secs));
+            trigger_alert = true;
+        }
+
+        // Per-subnet tracking (/24 IPv4, /64 IPv6) blocks IP-alias rotation on the LAN
+        let subnet = SubnetKey::from_ip(ip);
+        if !st.subnets.contains_key(&subnet) && st.subnets.len() >= MAX_RATE_LIMIT_SUBNETS {
+            if let Some(oldest_sub) = st
+                .subnets
+                .iter()
+                .min_by_key(|(_, v)| v.last_seen)
+                .map(|(k, _)| *k)
+            {
+                st.subnets.remove(&oldest_sub);
+            }
+        }
+        let s_entry = st.subnets.entry(subnet).or_insert(RateEntry {
+            failures: 0,
+            locked_until: None,
+            last_seen: now,
+        });
+        s_entry.failures = s_entry.failures.saturating_add(1);
+        s_entry.last_seen = now;
+        if s_entry.failures >= SUBNET_FAILURE_THRESHOLD {
+            let exp_step = (s_entry.failures - SUBNET_FAILURE_THRESHOLD).min(5);
+            let penalty_secs = (30u64 << exp_step).min(900);
+            s_entry.locked_until = Some(now + Duration::from_secs(penalty_secs));
+            trigger_alert = true;
+        }
+
+        // Reset escalating global level after a long quiet period without global locks
+        if let Some(last_lock) = st.last_global_lock {
+            if now.duration_since(last_lock) >= Duration::from_secs(GLOBAL_LEVEL_RESET_SECS) {
+                st.global_lock_level = 0;
+            }
         }
 
         if let Some(cutoff) = now.checked_sub(Duration::from_secs(GLOBAL_FAILURE_WINDOW_SECS)) {
@@ -352,14 +449,35 @@ impl AuthRateLimiter {
         }
         st.global_failures.push(now);
         if st.global_failures.len() >= GLOBAL_FAILURE_THRESHOLD {
-            st.global_locked_until = Some(now + Duration::from_secs(GLOBAL_LOCK_SECS));
+            let idx = (st.global_lock_level as usize).min(GLOBAL_LOCK_STEPS_SECS.len() - 1);
+            let lock_secs = GLOBAL_LOCK_STEPS_SECS[idx];
+            st.global_locked_until = Some(now + Duration::from_secs(lock_secs));
+            st.global_lock_level = st.global_lock_level.saturating_add(1).min(10);
+            st.last_global_lock = Some(now);
             st.global_failures.clear();
+            trigger_alert = true;
         }
+
+        if trigger_alert {
+            let can_alert = st
+                .last_alert_at
+                .map(|t| now.duration_since(t) >= Duration::from_secs(AUTH_ALERT_COOLDOWN_SECS))
+                .unwrap_or(true);
+            if can_alert {
+                st.last_alert_at = Some(now);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn record_success(&self, ip: IpAddr) {
         if let Ok(mut st) = self.inner.lock() {
             st.entries.remove(&ip);
+            let subnet = SubnetKey::from_ip(ip);
+            st.subnets.remove(&subnet);
+            st.global_lock_level = 0;
+            st.global_locked_until = None;
         }
     }
 }
@@ -408,8 +526,11 @@ pub fn is_valid_host_header(host_header: &str, expected_port: u16) -> bool {
     }
 
     let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".lan") || lower.ends_with(".ts.net") {
+    if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".lan") {
         return true;
+    }
+    if lower.ends_with(".ts.net") {
+        return has_active_tailscale_interface();
     }
     if let Ok(ip) = lower.parse::<IpAddr>() {
         return is_private_lan_ip(ip);
@@ -417,19 +538,122 @@ pub fn is_valid_host_header(host_header: &str, expected_port: u16) -> bool {
     false
 }
 
+/// Detects whether this host currently has an active Tailscale interface (RFC 6598 `100.64.0.0/10`
+/// address on an up adapter named/described as Tailscale). Cached for 30s (`SEC-11`).
+#[cfg(windows)]
+pub fn has_active_tailscale_interface() -> bool {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(60),
+            detect_tailscale_interface_windows(),
+        ))
+    });
+    if let Ok(mut guard) = cache.lock() {
+        if guard.0.elapsed() >= Duration::from_secs(30) {
+            guard.1 = detect_tailscale_interface_windows();
+            guard.0 = Instant::now();
+        }
+        return guard.1;
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn has_active_tailscale_interface() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn detect_tailscale_interface_windows() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    unsafe fn wide_ptr_to_lower(ptr: *const u16) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        while len < 256 && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)).to_ascii_lowercase()
+    }
+
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u8> = vec![0u8; size as usize];
+
+    for _ in 0..3 {
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+        if rc == ERROR_BUFFER_OVERFLOW {
+            buf.resize(size as usize, 0);
+            continue;
+        }
+        if rc != NO_ERROR {
+            return false;
+        }
+        let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !cur.is_null() {
+            let adapter = unsafe { &*cur };
+            if adapter.OperStatus == 1 && adapter.IfType != 24 {
+                let friendly = unsafe { wide_ptr_to_lower(adapter.FriendlyName) };
+                let desc = unsafe { wide_ptr_to_lower(adapter.Description) };
+                let is_ts_adapter = friendly.contains("tailscale") || desc.contains("tailscale");
+                if is_ts_adapter {
+                    let mut uni = adapter.FirstUnicastAddress;
+                    while !uni.is_null() {
+                        let ua = unsafe { &*uni };
+                        if !ua.Address.lpSockaddr.is_null() {
+                            let sa = unsafe { &*(ua.Address.lpSockaddr as *const SOCKADDR_IN) };
+                            if sa.sin_family == AF_INET {
+                                let o = unsafe { sa.sin_addr.S_un.S_un_b };
+                                if o.s_b1 == 100 && (64..=127).contains(&o.s_b2) {
+                                    return true;
+                                }
+                            }
+                        }
+                        uni = ua.Next;
+                    }
+                }
+            }
+            cur = adapter.Next;
+        }
+        return false;
+    }
+    false
+}
+
 pub fn is_private_lan_ip(ip: IpAddr) -> bool {
+    is_private_lan_ip_with_cgnat(ip, has_active_tailscale_interface())
+}
+
+pub fn is_private_lan_ip_with_cgnat(ip: IpAddr, allow_cgnat: bool) -> bool {
     match ip {
-        IpAddr::V4(v4) => is_private_v4(v4),
+        IpAddr::V4(v4) => is_private_v4(v4, allow_cgnat),
         IpAddr::V6(v6) => is_private_v6(v6),
     }
 }
 
-fn is_private_v4(ip: Ipv4Addr) -> bool {
+fn is_private_v4(ip: Ipv4Addr, allow_cgnat: bool) -> bool {
     let [a, b, _, _] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
-        || (a == 100 && (64..=127).contains(&b)) // RFC 6598 / Tailscale CGNAT
+        || (allow_cgnat && a == 100 && (64..=127).contains(&b)) // RFC 6598 / Tailscale CGNAT only when Tailscale active
 }
 
 fn is_private_v6(ip: Ipv6Addr) -> bool {
@@ -506,17 +730,30 @@ pub fn is_dangerous_reparse_point(path: &Path, meta: &fs::Metadata) -> bool {
 }
 
 /// Validates basic local path syntax without applying the user-media folder blocklist (used for engine DLL path).
+/// Requires `Prefix::Disk` on Windows (`SEC-04`) to reject mixed-slash UNC (`\/srv`, `/\srv`), verbatim, and device namespaces.
 fn validate_local_path_syntax(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     if raw.is_empty()
         || raw.starts_with("\\\\")
         || raw.starts_with("//")
+        || raw.starts_with("\\/")
+        || raw.starts_with("/\\")
         || raw.contains('\0')
     {
         return Err("Chemin réseau UNC ou espace de noms Windows refusé.".to_string());
     }
     if !path.is_absolute() {
         return Err("Chemin relatif refusé.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        match path.components().next() {
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)) => {}
+            _ => {
+                return Err("Seul un chemin de disque local (ex. C:\\...) est autorisé.".to_string());
+            }
+        }
     }
     for comp in path.components() {
         if matches!(comp, Component::ParentDir) {
@@ -526,28 +763,126 @@ fn validate_local_path_syntax(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn is_blocked_sensitive_component(raw_seg: &str) -> bool {
+    let low = raw_seg.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "windows"
+            | "program files"
+            | "program files (x86)"
+            | "progra~1"
+            | "progra~2"
+            | ".ssh"
+            | "zakievbridge"
+            | "zakiev-bridge"
+            | "system32"
+            | "syswow64"
+    )
+}
+
 /// Validates path syntax and blocked system folders without hitting the filesystem.
 fn validate_path_syntax_and_blocklist(path: &Path) -> Result<(), String> {
     validate_local_path_syntax(path)?;
 
     for comp in path.components() {
         if let Component::Normal(seg) = comp {
-            let low = seg.to_string_lossy().to_ascii_lowercase();
-            if matches!(
-                low.as_str(),
-                "windows"
-                    | "program files"
-                    | "program files (x86)"
-                    | ".ssh"
-                    | "zakievbridge"
-                    | "zakiev-bridge"
-                    | "system32"
-            ) {
+            if is_blocked_sensitive_component(&seg.to_string_lossy()) {
                 return Err("Répertoire système ou sensible refusé.".to_string());
             }
         }
     }
     Ok(())
+}
+
+/// Normalizes a Windows final path (`\\?\C:\...` -> `C:\...`), rejecting UNC (`\\?\UNC\...`).
+fn normalize_final_disk_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.starts_with(r"\\?\UNC\") || raw.starts_with(r"\\?\unc\") {
+        return Err("Chemin réseau UNC refusé.".to_string());
+    }
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    Ok(PathBuf::from(stripped))
+}
+
+/// Resolves the canonical final disk path of an open `File` handle via `GetFinalPathNameByHandleW`
+/// and validates it against `Prefix::Disk`, UNC rejection, and the sensitive folder blocklist (`SEC-04`, `SEC-07`).
+#[cfg(windows)]
+pub fn validate_open_file_handle(file: &File) -> Result<PathBuf, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_NAME_NORMALIZED,
+        VOLUME_NAME_DOS,
+    };
+
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+        return Err("Impossible de lire les informations du descripteur de fichier.".to_string());
+    }
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return Err("Un répertoire ne peut pas être ouvert comme fichier média.".to_string());
+    }
+
+    let mut buf = vec![0u16; 1024];
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            handle,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+        )
+    };
+    if len == 0 {
+        return Err("Impossible de résoudre le chemin final du fichier.".to_string());
+    }
+    let final_wide = if (len as usize) >= buf.len() {
+        let mut big = vec![0u16; (len as usize) + 2];
+        let len2 = unsafe {
+            GetFinalPathNameByHandleW(
+                handle,
+                big.as_mut_ptr(),
+                big.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        };
+        if len2 == 0 || (len2 as usize) >= big.len() {
+            return Err("Chemin final du fichier trop long.".to_string());
+        }
+        big.truncate(len2 as usize);
+        big
+    } else {
+        buf.truncate(len as usize);
+        buf
+    };
+    let final_raw = String::from_utf16_lossy(&final_wide);
+    let final_path = normalize_final_disk_path(&final_raw)?;
+    validate_path_syntax_and_blocklist(&final_path)?;
+
+    // If handle itself carries REPARSE_POINT, verify it is an allowed OneDrive/WOF tag
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        && windows_reparse_tag_is_dangerous(&final_path)
+    {
+        return Err("Point d'analyse NTFS non autorisé.".to_string());
+    }
+    Ok(final_path)
+}
+
+#[cfg(not(windows))]
+pub fn validate_open_file_handle(_file: &File) -> Result<PathBuf, String> {
+    Ok(PathBuf::new())
+}
+
+/// Validates the canonicalized on-disk path (catches 8.3 short names like `PROGRA~1` and trailing dots like `Windows.`).
+fn validate_canonical_if_exists(path: &Path) -> Result<(), String> {
+    match fs::canonicalize(path) {
+        Ok(canon) => {
+            let clean = normalize_final_disk_path(&canon.to_string_lossy())?;
+            validate_path_syntax_and_blocklist(&clean)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Chemin canonique inaccessible.".to_string()),
+    }
 }
 
 /// Rejects symlinks/NTFS junctions on ancestor directories using an optional per-batch cache.
@@ -593,13 +928,15 @@ pub fn validate_ancestors_safe(
 }
 
 /// Rejects UNC paths (`\\server\share`), Windows device namespaces (`\\.\`, `\\?\`), relative paths,
-/// parent traversal, sensitive system directories, and symlinks/NTFS junctions.
+/// parent traversal, sensitive system directories (including 8.3 short names & trailing dots via canonicalization),
+/// and symlinks/NTFS junctions (`SEC-04`).
 pub fn validate_safe_local_path(path: &Path) -> Result<(), String> {
     validate_path_syntax_and_blocklist(path)?;
     if is_reparse_point_or_symlink(path) {
         return Err("Lien symbolique ou jonction NTFS refusé.".to_string());
     }
-    validate_ancestors_safe(path, None)
+    validate_ancestors_safe(path, None)?;
+    validate_canonical_if_exists(path)
 }
 
 /// Validates an engine binary path (permits `%ProgramFiles%\Zakiev Bridge\engine`, rejects UNC/traversal/symlinks).
@@ -622,21 +959,99 @@ pub fn is_reparse_point_or_symlink(path: &Path) -> bool {
 }
 
 /// Verifies MPEG-TS binary sync byte (`0x47`) at offset 0 and 188 (or 192 for M2TS)
+/// on an already-open file handle so plain-text TypeScript `.ts` files are rejected without TOCTOU (`SEC-07`).
+pub fn verify_mpeg_ts_magic_reader<R: Read>(reader: &mut R) -> bool {
+    let mut buf = [0u8; 576];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return false,
+        }
+    }
+    if filled < 377 {
+        return false;
+    }
+    let standard_ts = buf[0] == 0x47 && buf[188] == 0x47 && buf[376] == 0x47;
+    let m2ts_192 = filled >= 389 && buf[4] == 0x47 && buf[196] == 0x47 && buf[388] == 0x47;
+    standard_ts || m2ts_192
+}
+
+/// Verifies MPEG-TS binary sync byte (`0x47`) at offset 0 and 188 (or 192 for M2TS)
 /// so plain-text TypeScript `.ts` source files are never imported or streamed.
 pub fn verify_mpeg_ts_magic(path: &Path) -> bool {
     let Ok(mut f) = File::open(path) else {
         return false;
     };
-    let mut buf = [0u8; 576];
-    let Ok(n) = f.read(&mut buf) else {
-        return false;
-    };
-    if n < 377 {
-        return false;
+    verify_mpeg_ts_magic_reader(&mut f)
+}
+
+/// Opens a local video file safely in a single check-and-open sequence (zero TOCTOU between validation
+/// and streaming, `SEC-04` + `SEC-07`). Validates syntax, ancestors, handle final path, regular file,
+/// and `.ts` magic bytes from the opened handle before resetting offset to 0.
+pub fn open_safe_video_file(
+    path: &Path,
+    ext: &str,
+    ts_cache: Option<(&str, &Mutex<HashMap<String, (u64, u64, bool)>>)>,
+) -> Result<(File, u64), String> {
+    use std::io::{Seek, SeekFrom};
+
+    validate_path_syntax_and_blocklist(path)?;
+    let link_meta = fs::symlink_metadata(path).map_err(|e| format!("symlink_metadata: {e}"))?;
+    if is_dangerous_reparse_point(path, &link_meta) || !link_meta.is_file() {
+        return Err("Fichier vidéo invalide ou lien symbolique refusé.".to_string());
     }
-    let standard_ts = buf[0] == 0x47 && buf[188] == 0x47 && (n < 377 || buf[376] == 0x47);
-    let m2ts_192 = n >= 389 && buf[4] == 0x47 && buf[196] == 0x47 && buf[388] == 0x47;
-    standard_ts || m2ts_192
+    validate_ancestors_safe(path, None)?;
+
+    let mut file = File::open(path).map_err(|e| format!("open: {e}"))?;
+    validate_open_file_handle(&file)?;
+    let meta = file.metadata().map_err(|e| format!("metadata: {e}"))?;
+    if !meta.is_file() {
+        return Err("Fichier non régulier refusé.".to_string());
+    }
+    let file_size = meta.len();
+
+    if ext.eq_ignore_ascii_case("ts") {
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut cached_ok = None;
+        if let Some((item_id, cache_mutex)) = ts_cache {
+            if let Ok(guard) = cache_mutex.lock() {
+                if let Some(&(c_size, c_mtime, c_ok)) = guard.get(item_id) {
+                    if c_size == file_size && c_mtime == mtime {
+                        cached_ok = Some(c_ok);
+                    }
+                }
+            }
+        }
+        let valid = match cached_ok {
+            Some(v) => v,
+            None => {
+                let ok = verify_mpeg_ts_magic_reader(&mut file);
+                file.seek(SeekFrom::Start(0))
+                    .map_err(|e| format!("seek: {e}"))?;
+                if let Some((item_id, cache_mutex)) = ts_cache {
+                    if let Ok(mut guard) = cache_mutex.lock() {
+                        if guard.len() >= 2048 && !guard.contains_key(item_id) {
+                            guard.clear();
+                        }
+                        guard.insert(item_id.to_string(), (file_size, mtime, ok));
+                    }
+                }
+                ok
+            }
+        };
+        if !valid {
+            return Err("Fichier .ts invalide (pas un flux MPEG-TS).".to_string());
+        }
+    }
+
+    Ok((file, file_size))
 }
 
 #[allow(dead_code)]
@@ -721,13 +1136,6 @@ pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> R
         }
     }
 
-    if write_through && path.is_file() && !is_reparse_point_or_symlink(path) {
-        let bak_path = path.with_file_name(format!("{file_name}.bak"));
-        if !is_reparse_point_or_symlink(&bak_path) {
-            let _ = fs::copy(path, &bak_path);
-        }
-    }
-
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -735,10 +1143,46 @@ pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> R
             GetLastError, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION,
         };
         use windows_sys::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            REPLACEFILE_IGNORE_MERGE_ERRORS,
         };
         let src_w: Vec<u16> = tmp_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let dst_w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let bak_path = path.with_file_name(format!("{file_name}.bak"));
+
+        // Atomic ReplaceFileW with integrated .bak rotation when replacing an existing file (`SEC-06`)
+        if write_through
+            && path.is_file()
+            && !is_reparse_point_or_symlink(path)
+            && !is_reparse_point_or_symlink(&bak_path)
+        {
+            let bak_w: Vec<u16> = bak_path.as_os_str().encode_wide().chain(Some(0)).collect();
+            for attempt in 0..5u32 {
+                let ok = unsafe {
+                    ReplaceFileW(
+                        dst_w.as_ptr(),
+                        src_w.as_ptr(),
+                        bak_w.as_ptr(),
+                        REPLACEFILE_IGNORE_MERGE_ERRORS,
+                        std::ptr::null(),
+                        std::ptr::null(),
+                    )
+                };
+                if ok != 0 {
+                    return Ok(());
+                }
+                let err = unsafe { GetLastError() };
+                if attempt + 1 < 5
+                    && (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED)
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                break;
+            }
+            // Fallback to MoveFileExW if ReplaceFileW failed (e.g., cross-volume/non-NTFS/AV quirk)
+        }
+
         let flags = if write_through {
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
         } else {
@@ -765,7 +1209,12 @@ pub fn write_bytes_atomic_ex(path: &Path, data: &[u8], write_through: bool) -> R
 
     #[cfg(not(windows))]
     {
-        let _ = write_through;
+        if write_through && path.is_file() && !is_reparse_point_or_symlink(path) {
+            let bak_path = path.with_file_name(format!("{file_name}.bak"));
+            if !is_reparse_point_or_symlink(&bak_path) {
+                let _ = fs::copy(path, &bak_path);
+            }
+        }
         fs::rename(&tmp_path, path).map_err(|e| {
             let _ = fs::remove_file(&tmp_path);
             format!("rename: {e}")
@@ -914,10 +1363,15 @@ pub fn is_allowed_external_https_url(raw: &str) -> bool {
     )
 }
 
-pub fn open_external_https_url(url: &str) -> bool {
-    if !is_allowed_external_https_url(url) {
+pub fn open_external_https_url(raw_url: &str) -> bool {
+    if !is_allowed_external_https_url(raw_url) {
         return false;
     }
+    // Always pass canonicalized Url::as_str() to ShellExecuteW (`SEC-11`)
+    let Ok(parsed) = reqwest::Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    let canonical = parsed.as_str();
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
@@ -926,7 +1380,7 @@ pub fn open_external_https_url(url: &str) -> bool {
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
         let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
-        let target: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = OsStr::new(canonical).encode_wide().chain(Some(0)).collect();
         let hinst = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -941,7 +1395,7 @@ pub fn open_external_https_url(url: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = url;
+        let _ = canonical;
         false
     }
 }
@@ -987,21 +1441,38 @@ mod tests {
         drop(g1);
         assert!(rl.try_begin_attempt(ip1).is_some());
 
-        // Trigger global burst across distinct IPs
-        for octet in 20..40u8 {
+        // Trigger /24 subnet lockout across distinct IPs in same /24 (`SEC-02`)
+        let mut alerted = false;
+        for octet in 20..30u8 {
             let ip: IpAddr = format!("192.168.1.{octet}").parse().unwrap();
-            rl.record_failure(ip);
+            if rl.record_failure(ip) {
+                alerted = true;
+            }
         }
-        let fresh_ip: IpAddr = "192.168.1.250".parse().unwrap();
-        assert!(rl.is_locked(fresh_ip));
-        assert!(rl.try_begin_attempt(fresh_ip).is_none());
+        assert!(alerted, "Repeated subnet failures must raise an alert");
+        let same_subnet_ip: IpAddr = "192.168.1.250".parse().unwrap();
+        assert!(rl.is_locked(same_subnet_ip));
+        assert!(rl.try_begin_attempt(same_subnet_ip).is_none());
+
+        // Trigger global burst across distinct /24 subnets (alert stays throttled during cooldown)
+        for third in 10..30u8 {
+            let ip: IpAddr = format!("192.168.{third}.5").parse().unwrap();
+            let _ = rl.record_failure(ip);
+        }
+        let fresh_subnet_ip: IpAddr = "10.0.55.9".parse().unwrap();
+        assert!(rl.is_locked(fresh_subnet_ip));
+        assert!(rl.try_begin_attempt(fresh_subnet_ip).is_none());
     }
 
     #[test]
     fn rejects_unc_and_typescript_files() {
         assert!(validate_safe_local_path(Path::new(r"\\attacker\share\video.mp4")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"\/attacker\share\video.mp4")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"/\attacker/share/video.mp4")).is_err());
         assert!(validate_safe_local_path(Path::new(r"\\.\PhysicalDrive0")).is_err());
         assert!(validate_safe_local_path(Path::new(r"C:\Windows\System32\cmd.exe")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"C:\Windows.\System32\cmd.exe")).is_err());
+        assert!(validate_safe_local_path(Path::new(r"C:\PROGRA~1\secret.mp4")).is_err());
         assert!(validate_safe_local_path(Path::new(r"C:\Windows")).is_err());
         assert!(validate_safe_local_path(Path::new(r"C:\Users\bob\.ssh")).is_err());
 
@@ -1015,6 +1486,7 @@ mod tests {
         valid_ts[376] = 0x47;
         fs::write(&tmp_ts, &valid_ts).unwrap();
         assert!(verify_mpeg_ts_magic(&tmp_ts));
+        assert!(open_safe_video_file(&tmp_ts, "ts", None).is_ok());
         let _ = fs::remove_file(&tmp_ts);
     }
 
@@ -1022,7 +1494,8 @@ mod tests {
     fn validates_host_header_anti_dns_rebinding() {
         assert!(is_valid_host_header("192.168.1.42:8765", 8765));
         assert!(is_valid_host_header("127.0.0.1:8765", 8765));
-        assert!(is_valid_host_header("100.64.12.8:8765", 8765));
+        assert!(is_private_lan_ip_with_cgnat("100.64.12.8".parse().unwrap(), true));
+        assert!(!is_private_lan_ip_with_cgnat("100.64.12.8".parse().unwrap(), false));
         assert!(is_valid_host_header("localhost:8765", 8765));
         assert!(is_valid_host_header("[::1]:8765", 8765));
         assert!(!is_valid_host_header("[::1]:invalid", 8765));

@@ -12,7 +12,7 @@ use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState}
 use crate::models::{
     data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
     is_video_extension, normalize_preferred_audio_lang, stable_id_for_path, LocalUiMediaItem,
-    MediaItem, ProgressRecord, SubtitleDirIndex, UpdateCheckResult, BRIDGE_PATCH_REV,
+    MediaItem, ProgressRecord, ServerConfig, SubtitleDirIndex, UpdateCheckResult, BRIDGE_PATCH_REV,
     BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
 };
 use crate::mpv_engine::{
@@ -20,9 +20,9 @@ use crate::mpv_engine::{
     PlayerCallbackEvent,
 };
 use crate::security::{
-    dpapi_protect_base64, generate_random_pin_6, hash_pin_argon2, is_dangerous_reparse_point,
-    is_reparse_point_or_symlink, is_safe_video_file_cached, open_external_https_url, unix_now_secs,
-    validate_safe_local_path,
+    dpapi_protect_base64, generate_random_pin_6, generate_random_secret_32, hash_pin_argon2,
+    is_dangerous_reparse_point, is_reparse_point_or_symlink, is_safe_video_file_cached,
+    open_external_https_url, unix_now_secs, validate_safe_local_path,
 };
 use crate::tmdb::{
     expand_common_abbreviations, extract_ancestor_folders, fetch_movie_by_id,
@@ -551,7 +551,7 @@ fn save_placement_to_config_sync(
             }
         };
         if changed {
-            state.save_config().await;
+            let _ = state.save_config().await;
         }
     });
 }
@@ -1725,7 +1725,7 @@ async fn import_paths(
         }
         drop(cfg);
         if cfg_changed {
-            state.save_config().await;
+            let _ = state.save_config().await;
         }
     }
 
@@ -1776,7 +1776,7 @@ async fn import_paths(
     }
 
     if added_count > 0 {
-        state.save_catalog().await;
+        let _ = state.save_catalog().await;
         push_event(
             &proxy,
             serde_json::json!({
@@ -1822,7 +1822,7 @@ async fn import_paths(
                     }
                 }
                 if changed {
-                    st_bg.save_catalog().await;
+                    let _ = st_bg.save_catalog().await;
                     push_event(&px_bg, build_ui_state_payload(&st_bg).await);
                 }
             });
@@ -1967,7 +1967,7 @@ async fn handle_ipc_command(
                         cfg.excluded_paths.push(norm);
                     }
                 }
-                state.save_config().await;
+                let _ = state.save_config().await;
                 let prog_removed = {
                     let mut prog = state.progress.write().await;
                     prog.remove(&id).is_some()
@@ -1979,7 +1979,7 @@ async fn handle_ipc_command(
                     state.progress_dirty.store(true, Ordering::Release);
                     state.progress_flush_notify.notify_one();
                 }
-                state.save_catalog().await;
+                let _ = state.save_catalog().await;
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
@@ -2082,83 +2082,180 @@ async fn handle_ipc_command(
             );
         }
         IpcCommand::RegeneratePin => {
-            // Compute Argon2id + DPAPI off the config write lock, and rotate HMAC secret to disconnect old sessions
+            // Compute Argon2id + DPAPI + encrypted HMAC secret off the config write lock (`SEC-05`)
             let pin_for_task = generate_random_pin_6();
-            let new_secret = state.tokens.rotate_secret();
+            let prev_secret = state.tokens.current_secret();
+            let new_secret = generate_random_secret_32();
             let computed = tokio::task::spawn_blocking(move || {
                 let hash = hash_pin_argon2(&pin_for_task)?;
                 let dpapi = dpapi_protect_base64(&pin_for_task)?;
-                Ok::<(String, String, String, [u8; 32]), String>((
+                let hmac_dpapi = ServerConfig::encrypt_hmac_secret(&new_secret)?;
+                Ok::<(String, String, String, String, [u8; 32]), String>((
                     pin_for_task,
                     hash,
                     dpapi,
+                    hmac_dpapi,
                     new_secret,
                 ))
             })
             .await;
-            if let Ok(Ok((raw_pin, pin_hash, pin_dpapi, secret))) = computed {
-                {
-                    let mut cfg = state.config.write().await;
-                    cfg.pin_hash = pin_hash;
-                    cfg.pin_dpapi = pin_dpapi;
-                    let _ = cfg.set_hmac_secret(&secret);
+            match computed {
+                Ok(Ok((raw_pin, pin_hash, pin_dpapi, hmac_dpapi, secret))) => {
+                    let prev_cfg = state.config.read().await.clone();
+                    let prev_pin = state.cached_display_pin.read().await.clone();
+                    {
+                        let mut cfg = state.config.write().await;
+                        cfg.pin_hash = pin_hash;
+                        cfg.pin_dpapi = pin_dpapi;
+                        cfg.hmac_secret_dpapi = hmac_dpapi;
+                    }
+                    state.tokens.set_secret(secret);
+                    *state.cached_display_pin.write().await = raw_pin;
+                    match state.save_config().await {
+                        Ok(()) => {
+                            state.clear_connected_clients();
+                            push_event(&proxy, build_ui_state_payload(&state).await);
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Nouveau code PIN généré et sessions révoquées.",
+                                        "New PIN generated and sessions revoked.",
+                                        "Nuevo código PIN generado y sesiones revocadas.",
+                                        "Novo código PIN gerado e sessões revogadas.",
+                                        "Neue PIN erstellt und Sitzungen widerrufen.",
+                                        "Nuovo codice PIN generato e sessioni revocate."
+                                    )
+                                }),
+                            );
+                        }
+                        Err(_) => {
+                            // Rollback in-memory state if disk persistence failed (`SEC-05`)
+                            *state.config.write().await = prev_cfg;
+                            state.tokens.set_secret(prev_secret);
+                            *state.cached_display_pin.write().await = prev_pin;
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Erreur d'enregistrement du nouveau PIN (config.json inaccessible).",
+                                        "Failed to save new PIN (config.json unavailable).",
+                                        "Error al guardar el nuevo PIN (config.json inaccesible).",
+                                        "Falha ao salvar o novo PIN (config.json inacessível).",
+                                        "Neue PIN konnte nicht gespeichert werden (config.json nicht erreichbar).",
+                                        "Errore nel salvataggio del nuovo PIN (config.json inaccessibile)."
+                                    )
+                                }),
+                            );
+                        }
+                    }
                 }
-                *state.cached_display_pin.write().await = raw_pin;
-                state.clear_connected_clients();
-                state.save_config().await;
-                push_event(&proxy, build_ui_state_payload(&state).await);
-                push_event(
-                    &proxy,
-                    serde_json::json!({
-                        "type": "toast",
-                        "message": i18n::pick6(
-                            "Nouveau code PIN généré et sessions révoquées.",
-                            "New PIN generated and sessions revoked.",
-                            "Nuevo código PIN generado y sesiones revocadas.",
-                            "Novo código PIN gerado e sessões revogadas.",
-                            "Neue PIN erstellt und Sitzungen widerrufen.",
-                            "Nuovo codice PIN generato e sessioni revocate."
-                        )
-                    }),
-                );
+                _ => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick6(
+                                "Impossible de chiffrer le nouveau code PIN (Windows DPAPI).",
+                                "Failed to encrypt new PIN (Windows DPAPI).",
+                                "No se pudo cifrar el nuevo código PIN (Windows DPAPI).",
+                                "Falha ao criptografar o novo código PIN (Windows DPAPI).",
+                                "Neue PIN konnte nicht verschlüsselt werden (Windows DPAPI).",
+                                "Impossibile cifrare il nuovo codice PIN (Windows DPAPI)."
+                            )
+                        }),
+                    );
+                }
             }
         }
         IpcCommand::RevokeAllSessions => {
-            let new_secret = state.tokens.rotate_secret();
-            {
-                let mut cfg = state.config.write().await;
-                let _ = cfg.set_hmac_secret(&new_secret);
+            let prev_secret = state.tokens.current_secret();
+            let new_secret = generate_random_secret_32();
+            let encrypted_hmac = tokio::task::spawn_blocking(move || {
+                let hmac_dpapi = ServerConfig::encrypt_hmac_secret(&new_secret)?;
+                Ok::<(String, [u8; 32]), String>((hmac_dpapi, new_secret))
+            })
+            .await;
+            match encrypted_hmac {
+                Ok(Ok((hmac_dpapi, secret))) => {
+                    let prev_hmac_dpapi = {
+                        let mut cfg = state.config.write().await;
+                        let old = cfg.hmac_secret_dpapi.clone();
+                        cfg.hmac_secret_dpapi = hmac_dpapi;
+                        old
+                    };
+                    state.tokens.set_secret(secret);
+                    match state.save_config().await {
+                        Ok(()) => {
+                            state.clear_connected_clients();
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "clients_update",
+                                    "connectedClients": state.connected_client_count(),
+                                }),
+                            );
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Tous les appareils ont été déconnectés.",
+                                        "All devices have been disconnected.",
+                                        "Todos los dispositivos han sido desconectados.",
+                                        "Todos os dispositivos foram desconectados.",
+                                        "Alle Geräte wurden getrennt.",
+                                        "Tutti i dispositivi sono stati disconnessi."
+                                    )
+                                }),
+                            );
+                        }
+                        Err(_) => {
+                            state.config.write().await.hmac_secret_dpapi = prev_hmac_dpapi;
+                            state.tokens.set_secret(prev_secret);
+                            push_event(
+                                &proxy,
+                                serde_json::json!({
+                                    "type": "toast",
+                                    "message": i18n::pick6(
+                                        "Impossible d'enregistrer la révocation des sessions (config.json inaccessible).",
+                                        "Failed to persist session revocation (config.json unavailable).",
+                                        "No se pudo guardar la revocación de sesiones (config.json inaccesible).",
+                                        "Falha ao salvar a revogação de sessões (config.json inacessível).",
+                                        "Sitzungswiderruf konnte nicht gespeichert werden (config.json nicht erreichbar).",
+                                        "Impossibile salvare la revoca delle sessioni (config.json inaccessibile)."
+                                    )
+                                }),
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick6(
+                                "Impossible de révoquer les sessions (erreur chiffrement DPAPI).",
+                                "Failed to revoke sessions (DPAPI encryption error).",
+                                "No se pudieron revocar las sesiones (error de cifrado DPAPI).",
+                                "Falha ao revogar sessões (erro de criptografia DPAPI).",
+                                "Sitzungen konnten nicht widerrufen werden (DPAPI-Fehler).",
+                                "Impossibile revocare le sessioni (errore cifratura DPAPI)."
+                            )
+                        }),
+                    );
+                }
             }
-            state.clear_connected_clients();
-            state.save_config().await;
-            push_event(
-                &proxy,
-                serde_json::json!({
-                    "type": "clients_update",
-                    "connectedClients": state.connected_client_count(),
-                }),
-            );
-            push_event(
-                &proxy,
-                serde_json::json!({
-                    "type": "toast",
-                    "message": i18n::pick6(
-                        "Tous les appareils ont été déconnectés.",
-                        "All devices have been disconnected.",
-                        "Todos los dispositivos han sido desconectados.",
-                        "Todos os dispositivos foram desconectados.",
-                        "Alle Geräte wurden getrennt.",
-                        "Tutti i dispositivi sono stati disconnessi."
-                    )
-                }),
-            );
         }
         IpcCommand::SetCompactHeader { compact } => {
             {
                 let mut cfg = state.config.write().await;
                 cfg.compact_header_mode = Some(compact);
             }
-            state.save_config().await;
+            let _ = state.save_config().await;
             push_event(
                 &proxy,
                 serde_json::json!({
@@ -2180,7 +2277,7 @@ async fn handle_ipc_command(
             let pin_trim = new_pin.trim().to_string();
             let tmdb_trim = new_tmdb.trim().to_string();
 
-            // Validate & compute heavy Argon2id / DPAPI operations BEFORE taking any write lock
+            // Validate & compute heavy Argon2id / DPAPI operations BEFORE taking any write lock (`SEC-05`)
             let prepared = tokio::task::spawn_blocking(move || {
                 let pin_update = if !pin_trim.is_empty() {
                     if pin_trim.len() < 6 || pin_trim.len() > 32 {
@@ -2196,7 +2293,9 @@ async fn handle_ipc_command(
                     }
                     let hash = hash_pin_argon2(&pin_trim)?;
                     let dpapi = dpapi_protect_base64(&pin_trim)?;
-                    Some((pin_trim, hash, dpapi))
+                    let fresh_secret = generate_random_secret_32();
+                    let hmac_dpapi = ServerConfig::encrypt_hmac_secret(&fresh_secret)?;
+                    Some((pin_trim, hash, dpapi, hmac_dpapi, fresh_secret))
                 } else {
                     None
                 };
@@ -2224,11 +2323,10 @@ async fn handle_ipc_command(
                             startup_err = Some(e);
                         }
                     }
-                    let rotated_secret = if pin_update.is_some() {
-                        Some(state.tokens.rotate_secret())
-                    } else {
-                        None
-                    };
+                    let prev_cfg = state.config.read().await.clone();
+                    let prev_secret = state.tokens.current_secret();
+                    let prev_pin = state.cached_display_pin.read().await.clone();
+                    let prev_tmdb = state.cached_custom_tmdb_key.read().await.clone();
 
                     let (effective_auto_next, lang_updated) = {
                         let mut cfg = state.config.write().await;
@@ -2236,12 +2334,10 @@ async fn handle_ipc_command(
                         if !clean_name.is_empty() {
                             cfg.server_name = clean_name;
                         }
-                        if let Some((_, ref hash, ref dpapi)) = pin_update {
+                        if let Some((_, ref hash, ref dpapi, ref hmac_dpapi, _)) = pin_update {
                             cfg.pin_hash = hash.clone();
                             cfg.pin_dpapi = dpapi.clone();
-                        }
-                        if let Some(ref sec) = rotated_secret {
-                            let _ = cfg.set_hmac_secret(sec);
+                            cfg.hmac_secret_dpapi = hmac_dpapi.clone();
                         }
                         if let Some((_, ref dpapi)) = tmdb_update {
                             cfg.tmdb_api_key_dpapi = dpapi.clone();
@@ -2273,14 +2369,43 @@ async fn handle_ipc_command(
                         }
                         (cfg.auto_play_next_episode, lang_changed)
                     };
-                    if let Some((raw_pin, _, _)) = pin_update {
-                        *state.cached_display_pin.write().await = raw_pin;
+                    if let Some((ref raw_pin, _, _, _, secret)) = pin_update {
+                        state.tokens.set_secret(secret);
+                        *state.cached_display_pin.write().await = raw_pin.clone();
+                    }
+                    if let Some((ref raw_tmdb, _)) = tmdb_update {
+                        *state.cached_custom_tmdb_key.write().await = raw_tmdb.clone();
+                    }
+                    if let Err(_) = state.save_config().await {
+                        // Rollback all in-memory settings on persistence failure (`SEC-05`)
+                        let prev_ui_lang = prev_cfg.ui_language.clone();
+                        let prev_min_tray = prev_cfg.minimize_to_tray;
+                        *state.config.write().await = prev_cfg;
+                        state.tokens.set_secret(prev_secret);
+                        *state.cached_display_pin.write().await = prev_pin;
+                        *state.cached_custom_tmdb_key.write().await = prev_tmdb;
+                        i18n::set_override_code(&prev_ui_lang);
+                        minimize_to_tray_flag.store(prev_min_tray, Ordering::Release);
+                        push_event(&proxy, build_ui_state_payload(&state).await);
+                        push_event(
+                            &proxy,
+                            serde_json::json!({
+                                "type": "toast",
+                                "message": i18n::pick6(
+                                    "Erreur d'enregistrement des paramètres (config.json inaccessible).",
+                                    "Failed to save settings (config.json unavailable).",
+                                    "Error al guardar los ajustes (config.json inaccesible).",
+                                    "Falha ao salvar configurações (config.json inacessível).",
+                                    "Einstellungen konnten nicht gespeichert werden (config.json nicht erreichbar).",
+                                    "Errore nel salvataggio delle impostazioni (config.json inaccessibile)."
+                                )
+                            }),
+                        );
+                        return;
+                    }
+                    if pin_update.is_some() {
                         state.clear_connected_clients();
                     }
-                    if let Some((raw_tmdb, _)) = tmdb_update {
-                        *state.cached_custom_tmdb_key.write().await = raw_tmdb;
-                    }
-                    state.save_config().await;
                     if lang_updated {
                         push_player_event(
                             &proxy,
@@ -2359,7 +2484,7 @@ async fn handle_ipc_command(
                         item.tmdb = Some(m);
                     }
                 }
-                state.save_catalog().await;
+                let _ = state.save_catalog().await;
                 push_event(&proxy, build_ui_state_payload(&state).await);
                 push_event(
                     &proxy,
@@ -2479,7 +2604,7 @@ async fn handle_ipc_command(
                 }
             }
             if updated_count > 0 {
-                state.save_catalog().await;
+                let _ = state.save_catalog().await;
                 push_event(&proxy, build_ui_state_payload(&state).await);
             }
             push_event(
@@ -2617,7 +2742,7 @@ async fn handle_ipc_command(
                 }
             }
             if updated_count > 0 {
-                state.save_catalog().await;
+                let _ = state.save_catalog().await;
                 push_event(&proxy, build_ui_state_payload(&state).await);
             }
             state.tmdb_refresh_running.store(false, Ordering::SeqCst);
@@ -2660,10 +2785,10 @@ async fn handle_ipc_command(
                     cfg.window_height = Some(p.height);
                     cfg.window_maximized = p.maximized;
                 }
-                state.save_config().await;
+                let _ = state.save_config().await;
             }
             if state.progress_dirty.swap(false, Ordering::AcqRel) {
-                state.save_progress(true).await;
+                let _ = state.save_progress(true).await;
             }
             // Ensure no concurrent config/catalog/progress writes are in flight before spawning updated exe
             {
@@ -2971,7 +3096,7 @@ fn main() {
                     _ = st_flush.progress_flush_notify.notified() => {}
                 }
                 if st_flush.progress_dirty.swap(false, Ordering::AcqRel) {
-                    st_flush.save_progress(false).await;
+                    let _ = st_flush.save_progress(false).await;
                 }
             }
         });
@@ -2999,6 +3124,31 @@ fn main() {
                         }),
                     );
                 }
+            }
+        });
+    }
+
+    // Alert local desktop UI on repeated failed PIN attempts on the LAN (`SEC-02`)
+    {
+        let st_alert = state.clone();
+        let px_alert = proxy.clone();
+        rt.spawn(async move {
+            loop {
+                st_alert.auth_alert_notify.notified().await;
+                push_event(
+                    &px_alert,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Alerte sécurité : plusieurs tentatives de PIN erroné détectées sur le réseau.",
+                            "Security alert: repeated invalid PIN attempts detected on the network.",
+                            "Alerta de seguridad: varios intentos de PIN incorrectos detectados en la red.",
+                            "Alerta de segurança: várias tentativas de PIN incorreto detectadas na rede.",
+                            "Sicherheitswarnung: wiederholte falsche PIN-Versuche im Netzwerk erkannt.",
+                            "Avviso di sicurezza: rilevati ripetuti tentativi di PIN errato sulla rete."
+                        )
+                    }),
+                );
             }
         });
     }
@@ -3131,7 +3281,7 @@ fn main() {
                     .header("X-Content-Type-Options", "nosniff")
                     .header(
                         "Content-Security-Policy",
-                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none';",
+                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none';",
                     )
                     .body(UI_HTML.as_bytes().to_vec().into())
                     .unwrap()
@@ -3207,7 +3357,7 @@ fn main() {
                     .header("X-Content-Type-Options", "nosniff")
                     .header(
                         "Content-Security-Policy",
-                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none';",
+                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none';",
                     )
                     .body(PLAYER_HTML.as_bytes().to_vec().into())
                     .unwrap()
@@ -3287,7 +3437,7 @@ fn main() {
                     }
                     win_video_host::destroy_hwnd(video_hwnd);
                     if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
-                        rt_exit.block_on(st_exit.save_progress(true));
+                        let _ = rt_exit.block_on(st_exit.save_progress(true));
                     }
                     single_instance_guard.release();
                     *control_flow = ControlFlow::Exit;
@@ -3348,7 +3498,7 @@ fn main() {
                 }
                 win_video_host::destroy_hwnd(video_hwnd);
                 if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
-                    rt_exit.block_on(st_exit.save_progress(true));
+                    let _ = rt_exit.block_on(st_exit.save_progress(true));
                 }
                 single_instance_guard.release();
                 *control_flow = ControlFlow::Exit;
@@ -3788,7 +3938,7 @@ fn main() {
                             let mut cfg = st_an.config.write().await;
                             cfg.auto_play_next_episode = enabled;
                         }
-                        st_an.save_config().await;
+                        let _ = st_an.save_config().await;
                         push_player_event(
                             &px_an,
                             serde_json::json!({ "type": "auto_play_next", "enabled": enabled }),
@@ -3915,7 +4065,7 @@ fn main() {
                 }
                 win_video_host::destroy_hwnd(video_hwnd);
                 if st_exit.progress_dirty.swap(false, Ordering::AcqRel) {
-                    rt_exit.block_on(st_exit.save_progress(true));
+                    let _ = rt_exit.block_on(st_exit.save_progress(true));
                 }
                 single_instance_guard.release();
                 *control_flow = ControlFlow::Exit;
@@ -3966,44 +4116,82 @@ mod e2e_tests {
         }
 
         let router = build_lan_router(state.clone());
+        let with_lan_peer = |mut req: Request<Body>| -> Request<Body> {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                    [127, 0, 0, 1],
+                    54321,
+                ))));
+            req
+        };
+
+        // 0. Missing ConnectInfo MUST fail closed with 500 (`SEC-11`)
+        let no_ci_req = Request::builder()
+            .uri("/api/ping")
+            .header("host", "127.0.0.1:8765")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(no_ci_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
         // 1. Admin routes MUST NOT exist on LAN (404)
         for forbidden in ["/", "/api/config", "/api/import/paths", "/api/update/check"] {
-            let req = Request::builder()
-                .uri(forbidden)
-                .header("host", "127.0.0.1:8765")
-                .body(Body::empty())
-                .unwrap();
+            let req = with_lan_peer(
+                Request::builder()
+                    .uri(forbidden)
+                    .header("host", "127.0.0.1:8765")
+                    .body(Body::empty())
+                    .unwrap(),
+            );
             let resp = router.clone().oneshot(req).await.unwrap();
             assert_eq!(resp.status(), StatusCode::NOT_FOUND, "Route {forbidden} must not exist");
         }
 
         // 2. DNS rebinding Host header MUST be blocked (403)
-        let req = Request::builder()
-            .uri("/api/ping")
-            .header("host", "evil.attacker.com:8765")
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri("/api/ping")
+                .header("host", "evil.attacker.com:8765")
+                .body(Body::empty())
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
         // 3. Unauthenticated /api/library MUST be rejected (401)
-        let req = Request::builder()
-            .uri("/api/library")
-            .header("host", "127.0.0.1:8765")
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri("/api/library")
+                .header("host", "127.0.0.1:8765")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 3b. Unauthenticated /api/progress/:id with malformed body MUST return 401 BEFORE JSON parsing (`SEC-01`)
+        let req = with_lan_peer(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/progress/{item_id}"))
+                .header("host", "127.0.0.1:8765")
+                .header("content-type", "application/json")
+                .body(Body::from("{not-valid-json"))
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
         // 4. Issue session token directly and verify library hides filePath & folderPath
         let session_token = state.tokens.issue_session_token();
-        let req = Request::builder()
-            .uri("/api/library")
-            .header("host", "127.0.0.1:8765")
-            .header("authorization", format!("Bearer {session_token}"))
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri("/api/library")
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {session_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(resp.headers().get("access-control-allow-origin").is_none());
@@ -4015,22 +4203,26 @@ mod e2e_tests {
 
         // 5. Issue stream token and verify Range: bytes=-0 returns 416 (no panic!)
         let stream_token = state.tokens.issue_stream_token(&item_id);
-        let req = Request::builder()
-            .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
-            .header("host", "127.0.0.1:8765")
-            .header("range", "bytes=-0")
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
+                .header("host", "127.0.0.1:8765")
+                .header("range", "bytes=-0")
+                .body(Body::empty())
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
 
         // 6. Valid HTTP 206 partial content stream with ephemeral stream token
-        let req = Request::builder()
-            .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
-            .header("host", "127.0.0.1:8765")
-            .header("range", "bytes=0-127")
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
+                .header("host", "127.0.0.1:8765")
+                .header("range", "bytes=0-127")
+                .body(Body::empty())
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
         let chunk = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
@@ -4039,47 +4231,55 @@ mod e2e_tests {
 
         // 7. Unplugged external drive -> item remains visible as offline, stream returns 503
         std::fs::remove_file(&vid_path).unwrap();
-        let req = Request::builder()
-            .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
-            .header("host", "127.0.0.1:8765")
-            .body(Body::empty())
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
+                .header("host", "127.0.0.1:8765")
+                .body(Body::empty())
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 
         // 8. Progress on unknown ID is rejected (404)
-        let req = Request::builder()
-            .method("POST")
-            .uri("/api/progress/nonexistent_id")
-            .header("host", "127.0.0.1:8765")
-            .header("authorization", format!("Bearer {session_token}"))
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"positionMs":1000,"durationMs":5000}"#))
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/api/progress/nonexistent_id")
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {session_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"positionMs":1000,"durationMs":5000}"#))
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
         // 9. Progress save and reset (positionMs=0 removes progress record cleanly)
-        let req = Request::builder()
-            .method("POST")
-            .uri(format!("/api/progress/{item_id}"))
-            .header("host", "127.0.0.1:8765")
-            .header("authorization", format!("Bearer {session_token}"))
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"positionMs":120000,"durationMs":600000}"#))
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/progress/{item_id}"))
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {session_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"positionMs":120000,"durationMs":600000}"#))
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
         assert!(state.progress.read().await.contains_key(&item_id));
 
-        let req = Request::builder()
-            .method("POST")
-            .uri(format!("/api/progress/{item_id}"))
-            .header("host", "127.0.0.1:8765")
-            .header("authorization", format!("Bearer {session_token}"))
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"positionMs":0,"durationMs":600000}"#))
-            .unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/progress/{item_id}"))
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {session_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"positionMs":0,"durationMs":600000}"#))
+                .unwrap(),
+        );
         let resp = router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
         assert!(!state.progress.read().await.contains_key(&item_id));
@@ -4099,12 +4299,14 @@ mod e2e_tests {
         let resp = router.clone().oneshot(pub_req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
-        // 11. /api/ping exposes persistent serverId & sessions survive reload until rotated
-        let ping_req = Request::builder()
-            .uri("/api/ping")
-            .header("host", "127.0.0.1:8765")
-            .body(Body::empty())
-            .unwrap();
+        // 11. /api/ping exposes persistent serverId, hides counters before auth (`SEC-08`), and reveals them when authed
+        let ping_req = with_lan_peer(
+            Request::builder()
+                .uri("/api/ping")
+                .header("host", "127.0.0.1:8765")
+                .body(Body::empty())
+                .unwrap(),
+        );
         let ping_resp = router.clone().oneshot(ping_req).await.unwrap();
         assert_eq!(ping_resp.status(), StatusCode::OK);
         let ping_body = axum::body::to_bytes(ping_resp.into_body(), 64 * 1024)
@@ -4115,6 +4317,23 @@ mod e2e_tests {
             ping_json.get("serverId").and_then(|v| v.as_str()),
             Some(state.server_id.as_str())
         );
+        assert_eq!(ping_json.get("totalItems").and_then(|v| v.as_u64()), Some(0));
+
+        let authed_ping_req = with_lan_peer(
+            Request::builder()
+                .uri("/api/ping")
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {session_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        );
+        let authed_ping_resp = router.clone().oneshot(authed_ping_req).await.unwrap();
+        assert_eq!(authed_ping_resp.status(), StatusCode::OK);
+        let authed_ping_body = axum::body::to_bytes(authed_ping_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let authed_ping_json: serde_json::Value = serde_json::from_slice(&authed_ping_body).unwrap();
+        assert_eq!(authed_ping_json.get("totalItems").and_then(|v| v.as_u64()), Some(1));
 
         let reloaded = AppState::load_or_init(tmp_dir.clone());
         assert_eq!(reloaded.server_id, state.server_id);

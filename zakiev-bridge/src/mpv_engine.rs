@@ -1,10 +1,9 @@
 use crate::models::{OFFICIAL_GITHUB_REPO, BRIDGE_VERSION};
 use crate::security::{is_reparse_point_or_symlink, sha256_hex_file, validate_safe_engine_path};
-use crate::updater::is_allowed_github_url;
 use futures_util::StreamExt;
 use libloading::Library;
 use reqwest::redirect::Policy;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
@@ -298,6 +297,37 @@ pub fn engine_download_urls() -> Vec<String> {
     ]
 }
 
+fn is_allowed_engine_download_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if let Some(p) = url.port() {
+        if p != 443 {
+            return false;
+        }
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host_low = host.to_ascii_lowercase();
+    let path_low = url.path().to_ascii_lowercase();
+    if path_low.split('/').any(|seg| seg == "..") {
+        return false;
+    }
+    match host_low.as_str() {
+        "github.com" => {
+            let official = format!("/{}/releases/download/", OFFICIAL_GITHUB_REPO.to_ascii_lowercase());
+            path_low.starts_with(&official)
+                || path_low.starts_with("/zhongfly/mpv-winbuild/releases/download/")
+        }
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
+        _ => false,
+    }
+}
+
 fn shared_engine_http_client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
@@ -313,7 +343,7 @@ fn shared_engine_http_client() -> Result<&'static Client, String> {
                         "Troppi reindirizzamenti GitHub.",
                     ));
                 }
-                if !is_allowed_github_url(attempt.url().as_str()) {
+                if !is_allowed_engine_download_url(attempt.url().as_str()) {
                     return attempt.error(crate::i18n::pick6(
                         "Redirection hors domaine GitHub refusée.",
                         "Redirect outside GitHub domain blocked.",
@@ -420,7 +450,7 @@ where
     let mut response_opt = None;
     let mut last_err = String::new();
     for url in engine_download_urls() {
-        if !is_allowed_github_url(&url) {
+        if !is_allowed_engine_download_url(&url) {
             continue;
         }
         match client.get(&url).send().await {
@@ -2345,7 +2375,7 @@ mod tests {
     #[test]
     fn engine_urls_are_strictly_github_https() {
         for url in engine_download_urls() {
-            assert!(is_allowed_github_url(&url), "URL rejected: {url}");
+            assert!(is_allowed_engine_download_url(&url), "URL rejected: {url}");
         }
     }
 

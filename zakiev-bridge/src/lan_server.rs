@@ -5,12 +5,13 @@ use crate::models::{
     MIN_CLIENT_API_VERSION,
 };
 use crate::security::{
-    is_dangerous_reparse_point, is_private_lan_ip, is_safe_video_file_cached, is_valid_host_header,
-    is_valid_item_id, unix_now_secs, validate_safe_local_path, verify_pin_argon2,
+    is_dangerous_reparse_point, is_private_lan_ip, is_reparse_point_or_symlink,
+    is_safe_video_file_cached, is_valid_host_header, is_valid_item_id, open_safe_video_file,
+    unix_now_secs, validate_open_file_handle, validate_safe_local_path, verify_pin_argon2,
     write_bytes_atomic, write_bytes_atomic_ex, AuthRateLimiter, TokenManager,
 };
 use axum::{
-    body::Body,
+    body::{to_bytes, Body},
     extract::{ConnectInfo, DefaultBodyLimit, Extension, Path as AxumPath, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
@@ -22,9 +23,10 @@ use bytes::{Bytes, BytesMut};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs::File;
@@ -36,6 +38,12 @@ use tower::limit::ConcurrencyLimitLayer;
 const MAX_SUBTITLE_READ_BYTES: u64 = 5 * 1024 * 1024;
 const STREAM_CHUNK_SIZE: usize = 64 * 1024;
 const MAX_CONCURRENT_STREAMS: usize = 24;
+const MAX_STREAMS_PER_IP: usize = 6;
+const MAX_IN_FLIGHT_REQUESTS_PER_IP: usize = 8;
+const HANDLER_REQUEST_TIMEOUT_SECS: u64 = 12;
+const STREAM_CHUNK_READ_TIMEOUT_SECS: u64 = 30;
+const LIBRARY_CACHE_TTL_SECS: u64 = 3;
+const MAX_UDP_PER_IP_PER_SEC: u32 = 4;
 const MAX_CONCURRENT_ARGON2: usize = 4;
 const CLIENT_ACTIVITY_TTL_SECS: u64 = 240;
 const MAX_PROGRESS_MS: u64 = 48 * 3600 * 1000;
@@ -62,9 +70,16 @@ pub struct AppState {
     pub lan_server_online: AtomicBool,
     pub connected_clients: std::sync::Mutex<HashMap<IpAddr, Instant>>,
     pub active_streams: std::sync::Mutex<HashMap<IpAddr, usize>>,
+    pub in_flight_requests: std::sync::Mutex<HashMap<IpAddr, usize>>,
     pub clients_ui_notify: Arc<Notify>,
     pub first_client_authed: AtomicBool,
     pub first_client_notify: Arc<Notify>,
+    pub auth_alert_notify: Arc<Notify>,
+    pub config_save_blocked: AtomicBool,
+    pub catalog_save_blocked: AtomicBool,
+    pub progress_save_blocked: AtomicBool,
+    pub library_version: AtomicU64,
+    pub library_cache: RwLock<Option<(Instant, u64, Bytes)>>,
     pub config_write_lock: Mutex<()>,
     pub catalog_write_lock: Mutex<()>,
     pub progress_write_lock: Mutex<()>,
@@ -72,6 +87,25 @@ pub struct AppState {
     pub progress_ui_notify: Arc<Notify>,
     pub progress_dirty: AtomicBool,
     pub progress_flush_notify: Arc<Notify>,
+}
+
+struct InFlightIpGuard {
+    state: Arc<AppState>,
+    ip: IpAddr,
+}
+
+impl Drop for InFlightIpGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.state.in_flight_requests.lock() {
+            if let Some(count) = map.get_mut(&self.ip) {
+                if *count <= 1 {
+                    map.remove(&self.ip);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
 }
 
 pub struct StreamClientGuard {
@@ -94,16 +128,55 @@ impl Drop for StreamClientGuard {
     }
 }
 
+/// Moves an unreadable existing JSON file to `<name>.corrupt-<ts>` so original data is preserved
+/// before allowing future writes. Returns `true` if the file could NOT be quarantined (caller must block saves, `SEC-06`).
+fn quarantine_corrupt_file_or_block(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    if is_reparse_point_or_symlink(path) {
+        return true;
+    }
+    let Some(fname) = path.file_name().map(|f| f.to_string_lossy().to_string()) else {
+        return true;
+    };
+    let ts = unix_now_secs();
+    let corrupt_path = path.with_file_name(format!("{fname}.corrupt-{ts}"));
+    if is_reparse_point_or_symlink(&corrupt_path) {
+        return true;
+    }
+    std::fs::rename(path, &corrupt_path).is_err()
+}
+
 impl AppState {
     pub fn load_or_init(data_dir: PathBuf) -> Self {
         let config_path = data_dir.join("config.json");
+        let catalog_path = data_dir.join("catalog.json");
+        let progress_path = data_dir.join("progress.json");
+
         let (mut config, config_ok) = load_json_resilient::<ServerConfig>(&config_path);
+        let config_save_blocked = if !config_ok {
+            quarantine_corrupt_file_or_block(&config_path)
+        } else {
+            false
+        };
+
         let pin_was_created = config.ensure_pin_initialized();
         let (identity_changed, hmac_secret) = config.ensure_identity_and_secret();
-        let (catalog_file, catalog_ok) =
-            load_json_resilient::<CatalogFile>(&data_dir.join("catalog.json"));
-        let (mut progress_file, progress_ok) =
-            load_json_resilient::<ProgressFile>(&data_dir.join("progress.json"));
+
+        let (catalog_file, catalog_ok) = load_json_resilient::<CatalogFile>(&catalog_path);
+        let catalog_save_blocked = if !catalog_ok {
+            quarantine_corrupt_file_or_block(&catalog_path)
+        } else {
+            false
+        };
+
+        let (mut progress_file, progress_ok) = load_json_resilient::<ProgressFile>(&progress_path);
+        let progress_save_blocked = if !progress_ok {
+            quarantine_corrupt_file_or_block(&progress_path)
+        } else {
+            false
+        };
 
         // Prune orphaned progress records ONLY if both catalog.json and progress.json loaded cleanly
         let mut pruned_progress = false;
@@ -115,14 +188,14 @@ impl AppState {
         }
 
         // Never overwrite an existing unreadable config.json with a freshly generated PIN
-        if config_ok && (pin_was_created || identity_changed || !config_path.exists()) {
+        if !config_save_blocked && (pin_was_created || identity_changed || !config_path.exists()) {
             if let Ok(bytes) = serde_json::to_vec_pretty(&config) {
                 let _ = write_bytes_atomic(&config_path, &bytes);
             }
         }
-        if pruned_progress {
+        if pruned_progress && !progress_save_blocked {
             if let Ok(bytes) = serde_json::to_vec(&progress_file) {
-                let _ = write_bytes_atomic_ex(&data_dir.join("progress.json"), &bytes, false);
+                let _ = write_bytes_atomic_ex(&progress_path, &bytes, false);
             }
         }
 
@@ -162,9 +235,16 @@ impl AppState {
             lan_server_online: AtomicBool::new(false),
             connected_clients: std::sync::Mutex::new(HashMap::new()),
             active_streams: std::sync::Mutex::new(HashMap::new()),
+            in_flight_requests: std::sync::Mutex::new(HashMap::new()),
             clients_ui_notify: Arc::new(Notify::new()),
             first_client_authed: AtomicBool::new(false),
             first_client_notify: Arc::new(Notify::new()),
+            auth_alert_notify: Arc::new(Notify::new()),
+            config_save_blocked: AtomicBool::new(config_save_blocked),
+            catalog_save_blocked: AtomicBool::new(catalog_save_blocked),
+            progress_save_blocked: AtomicBool::new(progress_save_blocked),
+            library_version: AtomicU64::new(1),
+            library_cache: RwLock::new(None),
             config_write_lock: Mutex::new(()),
             catalog_write_lock: Mutex::new(()),
             progress_write_lock: Mutex::new(()),
@@ -173,6 +253,23 @@ impl AppState {
             progress_dirty: AtomicBool::new(false),
             progress_flush_notify: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn invalidate_library_cache(&self) {
+        self.library_version.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn try_acquire_in_flight(self: &Arc<Self>, ip: IpAddr) -> Option<InFlightIpGuard> {
+        let mut map = self.in_flight_requests.lock().ok()?;
+        let cur = map.get(&ip).copied().unwrap_or(0);
+        if cur >= MAX_IN_FLIGHT_REQUESTS_PER_IP {
+            return None;
+        }
+        map.insert(ip, cur + 1);
+        Some(InFlightIpGuard {
+            state: self.clone(),
+            ip,
+        })
     }
 
     pub fn connected_client_count(&self) -> usize {
@@ -208,16 +305,22 @@ impl AppState {
         }
     }
 
-    pub fn register_stream_client(self: &Arc<Self>, ip: IpAddr) -> StreamClientGuard {
-        self.touch_client(ip);
-        if let Ok(mut streams) = self.active_streams.lock() {
-            *streams.entry(ip).or_insert(0) += 1;
+    /// Atomically checks per-IP stream quota (`MAX_STREAMS_PER_IP`, `SEC-09`) and registers the active stream.
+    pub fn try_register_stream_client(self: &Arc<Self>, ip: IpAddr) -> Option<StreamClientGuard> {
+        {
+            let mut streams = self.active_streams.lock().ok()?;
+            let cur = streams.get(&ip).copied().unwrap_or(0);
+            if cur >= MAX_STREAMS_PER_IP {
+                return None;
+            }
+            streams.insert(ip, cur + 1);
         }
+        self.touch_client(ip);
         self.clients_ui_notify.notify_one();
-        StreamClientGuard {
+        Some(StreamClientGuard {
             state: self.clone(),
             ip,
-        }
+        })
     }
 
     pub fn clear_connected_clients(&self) {
@@ -236,48 +339,63 @@ impl AppState {
         }
     }
 
-    pub async fn save_config(&self) {
+    pub async fn save_config(&self) -> Result<(), String> {
+        self.invalidate_library_cache();
+        if self.config_save_blocked.load(Ordering::Acquire) {
+            return Err("Sauvegarde config.json bloquée (fichier initial corrompu ou verrouillé).".to_string());
+        }
         let _guard = self.config_write_lock.lock().await;
         let cfg = self.config.read().await.clone();
         let path = self.data_dir.join("config.json");
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(bytes) = serde_json::to_vec_pretty(&cfg) {
-                let _ = write_bytes_atomic(&path, &bytes);
-            }
+        tokio::task::spawn_blocking(move || {
+            let bytes = serde_json::to_vec_pretty(&cfg)
+                .map_err(|e| format!("Sérialisation config.json échouée: {e}"))?;
+            write_bytes_atomic(&path, &bytes)
         })
-        .await;
+        .await
+        .map_err(|e| format!("Tâche sauvegarde config.json interrompue: {e}"))?
     }
 
-    pub async fn save_catalog(&self) {
+    pub async fn save_catalog(&self) -> Result<(), String> {
+        self.invalidate_library_cache();
+        if self.catalog_save_blocked.load(Ordering::Acquire) {
+            return Err("Sauvegarde catalog.json bloquée (fichier initial corrompu ou verrouillé).".to_string());
+        }
         let _guard = self.catalog_write_lock.lock().await;
         let items = self.catalog.read().await.clone();
         let path = self.data_dir.join("catalog.json");
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let wrapper = CatalogFile { items };
-            if let Ok(bytes) = serde_json::to_vec_pretty(&wrapper) {
-                let _ = write_bytes_atomic(&path, &bytes);
-            }
+            let bytes = serde_json::to_vec_pretty(&wrapper)
+                .map_err(|e| format!("Sérialisation catalog.json échouée: {e}"))?;
+            write_bytes_atomic(&path, &bytes)
         })
-        .await;
+        .await
+        .map_err(|e| format!("Tâche sauvegarde catalog.json interrompue: {e}"))?
     }
 
-    pub async fn save_progress(&self, write_through: bool) {
+    pub async fn save_progress(&self, write_through: bool) -> Result<(), String> {
+        self.invalidate_library_cache();
+        if self.progress_save_blocked.load(Ordering::Acquire) {
+            return Err("Sauvegarde progress.json bloquée (fichier initial corrompu ou verrouillé).".to_string());
+        }
         let _guard = self.progress_write_lock.lock().await;
         let records = self.progress.read().await.clone();
         let path = self.data_dir.join("progress.json");
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let wrapper = ProgressFile { records };
-            if let Ok(bytes) = serde_json::to_vec(&wrapper) {
-                let _ = write_bytes_atomic_ex(&path, &bytes, write_through);
-            }
+            let bytes = serde_json::to_vec(&wrapper)
+                .map_err(|e| format!("Sérialisation progress.json échouée: {e}"))?;
+            write_bytes_atomic_ex(&path, &bytes, write_through)
         })
-        .await;
+        .await
+        .map_err(|e| format!("Tâche sauvegarde progress.json interrompue: {e}"))?
     }
 }
 
-/// Resilient JSON loader with short retry loop (handles transient antivirus/update locks)
-/// and `.bak` fallback. Returns `(value, true)` when the file was cleanly read or genuinely absent,
-/// and `(Default, false)` when an existing file could not be read/parsed (preventing accidental overwrites).
+/// Resilient JSON loader with short retry loop on both primary and `.bak` files
+/// (handles transient antivirus/update locks, `SEC-06`). Returns `(value, true)` when cleanly read
+/// or genuinely absent, and `(Default, false)` when an existing file could not be read/parsed.
 fn load_json_resilient<T: serde::de::DeserializeOwned + Default>(path: &Path) -> (T, bool) {
     let bak_path = path
         .file_name()
@@ -305,9 +423,18 @@ fn load_json_resilient<T: serde::de::DeserializeOwned + Default>(path: &Path) ->
     }
 
     if let Some(bak) = bak_path {
-        if let Ok(s) = std::fs::read_to_string(&bak) {
-            if let Ok(parsed) = serde_json::from_str::<T>(s.trim_start_matches('\u{feff}')) {
-                return (parsed, true);
+        for attempt in 0..3u32 {
+            match std::fs::read_to_string(&bak) {
+                Ok(s) => {
+                    if let Ok(parsed) = serde_json::from_str::<T>(s.trim_start_matches('\u{feff}')) {
+                        return (parsed, true);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => {}
+            }
+            if attempt + 1 < 3 {
+                std::thread::sleep(Duration::from_millis(100));
             }
         }
     }
@@ -340,21 +467,24 @@ async fn security_headers_and_host_guard(
     req: Request,
     next: Next,
 ) -> Response {
-    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
-        if !is_private_lan_ip(addr.ip()) {
-            return (
-                StatusCode::FORBIDDEN,
-                crate::i18n::pick6(
-                    "Accès réseau local uniquement",
-                    "Local network access only",
-                    "Solo acceso de red local",
-                    "Apenas acesso à rede local",
-                    "Nur lokaler Netzwerkzugriff",
-                    "Solo accesso dalla rete locale",
-                ),
-            )
-                .into_response();
-        }
+    // Fail-closed if ConnectInfo is missing (`SEC-11`)
+    let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Server configuration error").into_response();
+    };
+    let peer_ip = addr.ip();
+    if !is_private_lan_ip(peer_ip) {
+        return (
+            StatusCode::FORBIDDEN,
+            crate::i18n::pick6(
+                "Accès réseau local uniquement",
+                "Local network access only",
+                "Solo acceso de red local",
+                "Apenas acesso à rede local",
+                "Nur lokaler Netzwerkzugriff",
+                "Solo accesso dalla rete locale",
+            ),
+        )
+            .into_response();
     }
 
     let expected_port = state.port;
@@ -387,7 +517,35 @@ async fn security_headers_and_host_guard(
             .into_response();
     }
 
-    let mut resp = next.run(req).await;
+    // Per-IP in-flight request cap (`SEC-01`) so a slow client cannot exhaust global ConcurrencyLimitLayer(64)
+    let Some(_in_flight_guard) = state.try_acquire_in_flight(peer_ip) else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            crate::i18n::pick6(
+                "Trop de requêtes simultanées",
+                "Too many concurrent requests",
+                "Demasiadas solicitudes simultáneas",
+                "Muitas solicitações simultâneas",
+                "Zu viele gleichzeitige Anfragen",
+                "Troppe richieste simultanee",
+            ),
+        )
+            .into_response();
+    };
+
+    // Handler timeout under ConcurrencyLimitLayer (`SEC-01`): aborts slow-body POSTs without cutting
+    // off streaming response bodies (which stream after `next.run(req)` returns the Response).
+    let mut resp = match tokio::time::timeout(
+        Duration::from_secs(HANDLER_REQUEST_TIMEOUT_SECS),
+        next.run(req),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => {
+            return (StatusCode::REQUEST_TIMEOUT, "Request timeout").into_response();
+        }
+    };
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -460,9 +618,20 @@ struct PingResponse {
     offline_items: usize,
 }
 
-async fn ping_handler(State(state): State<Arc<AppState>>) -> Json<PingResponse> {
+async fn ping_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Json<PingResponse> {
     let server_name = state.config.read().await.server_name.clone();
-    let (total, online) = *state.cached_stats.read().await;
+    // Hide library item counters from unauthenticated callers (`SEC-08`, 100% compatible with Android v2.4.0)
+    let is_authed = extract_bearer_token(&headers)
+        .map(|t| state.tokens.verify_session_token(t))
+        .unwrap_or(false);
+    let (total, online) = if is_authed {
+        *state.cached_stats.read().await
+    } else {
+        (0, 0)
+    };
 
     Json(PingResponse {
         app: "ZakievBridge",
@@ -495,10 +664,10 @@ struct AuthResponse {
 async fn auth_handler(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    Json(req): Json<AuthRequest>,
+    body: Body,
 ) -> Response {
     let ip = addr.ip();
-    // Anti-burst lock (`SEC-H4`): allow at most 1 concurrent Argon2 attempt per IP and check lockout
+    // Check lockout & anti-burst lock BEFORE reading request body (`SEC-01`, `SEC-H4`)
     let Some(_attempt_guard) = state.rate_limiter.try_begin_attempt(ip) else {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -512,6 +681,15 @@ async fn auth_handler(
             ),
         )
             .into_response();
+    };
+
+    let raw_bytes = match to_bytes(body, 4 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::BAD_REQUEST, "Invalid request body").into_response(),
+    };
+    let req: AuthRequest = match serde_json::from_slice(&raw_bytes) {
+        Ok(r) => r,
+        Err(_) => return (StatusCode::BAD_REQUEST, "Invalid JSON payload").into_response(),
     };
 
     let _argon_permit = match state.auth_semaphore.clone().try_acquire_owned() {
@@ -532,24 +710,11 @@ async fn auth_handler(
         }
     };
 
-    if state.rate_limiter.is_locked(ip) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            crate::i18n::pick6(
-                "Trop de tentatives PIN. Réessaie dans quelques instants.",
-                "Too many PIN attempts. Please try again shortly.",
-                "Demasiados intentos de PIN. Inténtalo de nuevo en unos instantes.",
-                "Muitas tentativas de PIN. Tente novamente em instantes.",
-                "Zu viele PIN-Versuche. Bitte versuche es gleich erneut.",
-                "Troppi tentativi PIN. Riprova tra qualche istante.",
-            ),
-        )
-            .into_response();
-    }
-
     let candidate = req.pin.trim().to_string();
     if candidate.is_empty() || candidate.len() > 64 {
-        state.rate_limiter.record_failure(ip);
+        if state.rate_limiter.record_failure(ip) {
+            state.auth_alert_notify.notify_one();
+        }
         return (
             StatusCode::UNAUTHORIZED,
             crate::i18n::pick6(
@@ -573,7 +738,9 @@ async fn auth_handler(
     drop(_argon_permit);
 
     if !verified {
-        state.rate_limiter.record_failure(ip);
+        if state.rate_limiter.record_failure(ip) {
+            state.auth_alert_notify.notify_one();
+        }
         return (
             StatusCode::UNAUTHORIZED,
             crate::i18n::pick6(
@@ -624,6 +791,22 @@ async fn library_handler(
     }
     if let Some(Extension(ConnectInfo(addr))) = peer {
         state.touch_client(addr.ip());
+    }
+
+    // Short TTL response cache (3s) invalidated on catalog/config/progress changes (`SEC-09`)
+    let ver = state.library_version.load(Ordering::Acquire);
+    {
+        let cache = state.library_cache.read().await;
+        if let Some((cached_at, cached_ver, ref payload)) = *cache {
+            if cached_ver == ver && cached_at.elapsed() < Duration::from_secs(LIBRARY_CACHE_TTL_SECS) {
+                return (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    payload.clone(),
+                )
+                    .into_response();
+            }
+        }
     }
 
     let server_name = state.config.read().await.server_name.clone();
@@ -706,15 +889,27 @@ async fn library_handler(
 
     *state.cached_stats.write().await = (total_count, online_count);
 
-    Json(LibraryResponse {
+    let resp_obj = LibraryResponse {
         server_name,
         server_id: state.server_id.clone(),
         version: BRIDGE_VERSION,
         api_version: BRIDGE_API_VERSION,
         min_client_api_version: MIN_CLIENT_API_VERSION,
         items: public_items,
-    })
-    .into_response()
+    };
+    let Ok(serialized) = serde_json::to_vec(&resp_obj) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let payload = Bytes::from(serialized);
+    if state.library_version.load(Ordering::Acquire) == ver {
+        *state.library_cache.write().await = Some((Instant::now(), ver, payload.clone()));
+    }
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        payload,
+    )
+        .into_response()
 }
 
 #[derive(Serialize)]
@@ -890,6 +1085,29 @@ async fn stream_handler(
             .into_response();
     };
 
+    // Per-IP stream quota (`SEC-09`) BEFORE taking a global semaphore slot
+    let client_guard = if let Some(ip) = peer_ip {
+        match state.try_register_stream_client(ip) {
+            Some(g) => Some(g),
+            None => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    crate::i18n::pick6(
+                        "Trop de flux vidéo simultanés depuis cet appareil",
+                        "Too many concurrent video streams from this device",
+                        "Demasiadas transmisiones simultáneas desde este dispositivo",
+                        "Muitos fluxos de vídeo simultâneos deste dispositivo",
+                        "Zu viele gleichzeitige Videostreams von diesem Gerät",
+                        "Troppi flussi video simultanei da questo dispositivo",
+                    ),
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        None
+    };
+
     let stream_permit = match state.stream_semaphore.clone().try_acquire_owned() {
         Ok(p) => p,
         Err(_) => {
@@ -908,73 +1126,45 @@ async fn stream_handler(
         }
     };
 
+    // Single check-and-open sequence via handle validation (`SEC-04`, `SEC-07`, zero TOCTOU)
     let path_buf = PathBuf::from(&item.file_path);
     let ext_clone = item.extension.clone();
     let item_id_clone = item.id.clone();
     let ts_cache = state.ts_magic_cache.clone();
-    let safe_check = tokio::task::spawn_blocking(move || {
-        is_safe_video_file_cached(&path_buf, &ext_clone, None, Some((&item_id_clone, &ts_cache)))
+    let open_res = tokio::task::spawn_blocking(move || {
+        open_safe_video_file(&path_buf, &ext_clone, Some((&item_id_clone, &ts_cache)))
     })
     .await
-    .unwrap_or(false);
-    if !safe_check {
-        let drive = item.drive_label.unwrap_or_else(|| {
-            crate::i18n::pick6(
-                "Disque externe",
-                "External drive",
-                "Disco externo",
-                "Disco externo",
-                "Externes Laufwerk",
-                "Disco esterno",
-            )
-            .to_string()
-        });
-        let msg = crate::i18n::pick6(
-            "Fichier hors ligne ({drive} débranché sur le PC)",
-            "File offline ({drive} disconnected on PC)",
-            "Archivo sin conexión ({drive} desconectado en el PC)",
-            "Arquivo offline ({drive} desconectado no PC)",
-            "Datei offline ({drive} am PC getrennt)",
-            "File offline ({drive} scollegato dal PC)",
-        )
-        .replace("{drive}", &drive);
-        return (StatusCode::SERVICE_UNAVAILABLE, msg).into_response();
-    }
+    .unwrap_or_else(|_| Err("Join error".to_string()));
 
-    let mut file = match File::open(&item.file_path).await {
-        Ok(f) => f,
+    let (std_file, file_size) = match open_res {
+        Ok(v) => v,
         Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
+            let drive = item.drive_label.unwrap_or_else(|| {
                 crate::i18n::pick6(
-                    "Fichier inaccessible sur le PC",
-                    "File inaccessible on PC",
-                    "Archivo inaccesible en el PC",
-                    "Arquivo inacessível no PC",
-                    "Datei auf dem PC nicht erreichbar",
-                    "File inaccessibile sul PC",
-                ),
+                    "Disque externe",
+                    "External drive",
+                    "Disco externo",
+                    "Disco externo",
+                    "Externes Laufwerk",
+                    "Disco esterno",
+                )
+                .to_string()
+            });
+            let msg = crate::i18n::pick6(
+                "Fichier hors ligne ({drive} débranché sur le PC)",
+                "File offline ({drive} disconnected on PC)",
+                "Archivo sin conexión ({drive} desconectado en el PC)",
+                "Arquivo offline ({drive} desconectado no PC)",
+                "Datei offline ({drive} am PC getrennt)",
+                "File offline ({drive} scollegato dal PC)",
             )
-                .into_response();
+            .replace("{drive}", &drive);
+            return (StatusCode::SERVICE_UNAVAILABLE, msg).into_response();
         }
     };
-    let Ok(meta) = file.metadata().await else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            crate::i18n::pick6(
-                "Erreur métadonnées fichier",
-                "File metadata error",
-                "Error de metadatos del archivo",
-                "Erro nos metadados do arquivo",
-                "Fehler bei den Dateimetadaten",
-                "Errore metadati del file",
-            ),
-        )
-            .into_response();
-    };
-    let file_size = meta.len();
+    let mut file = File::from_std(std_file);
     let content_type = mime_for_video_ext(&item.extension);
-    let client_guard = peer_ip.map(|ip| state.register_stream_client(ip));
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         let Some((start, end)) = parse_byte_range(range_val, file_size) else {
@@ -1032,16 +1222,28 @@ fn async_reader_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
             if buf.capacity() < STREAM_CHUNK_SIZE {
                 buf.reserve(STREAM_CHUNK_SIZE);
             }
-            match r.read_buf(&mut buf).await {
-                Ok(0) => None,
-                Ok(_) => {
+            match tokio::time::timeout(
+                Duration::from_secs(STREAM_CHUNK_READ_TIMEOUT_SECS),
+                r.read_buf(&mut buf),
+            )
+            .await
+            {
+                Ok(Ok(0)) => None,
+                Ok(Ok(_)) => {
                     let chunk = buf.split().freeze();
                     Some((Ok(chunk), (reader_opt, buf, permit, client_guard)))
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     // Drop the reader so the stream terminates cleanly on the next poll
                     Some((Err(e), (None, buf, permit, client_guard)))
                 }
+                Err(_) => Some((
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "Stream read timeout",
+                    )),
+                    (None, buf, permit, client_guard),
+                )),
             }
         },
     )
@@ -1080,52 +1282,75 @@ async fn subtitle_handler(
     };
 
     let video_path = PathBuf::from(&item.file_path);
-    enum SubCheck {
+    enum SubReadResult {
         NotFound,
         Forbidden,
         TooLarge,
-        Ok(PathBuf),
+        Unavailable,
+        Ok(Vec<u8>),
     }
 
-    let check_res = tokio::task::spawn_blocking(move || {
+    // Single handle open + validation + bounded read via .take(MAX + 1) (`SEC-07`, zero TOCTOU)
+    let read_res = tokio::task::spawn_blocking(move || {
         let Some(sub) = find_sibling_subtitles(&video_path).into_iter().nth(sub_index) else {
-            return SubCheck::NotFound;
+            return SubReadResult::NotFound;
         };
         let p = PathBuf::from(sub.path);
         if validate_safe_local_path(&p).is_err() {
-            return SubCheck::Forbidden;
+            return SubReadResult::Forbidden;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
-            return SubCheck::NotFound;
+        let Ok(link_meta) = std::fs::symlink_metadata(&p) else {
+            return SubReadResult::NotFound;
         };
-        if is_dangerous_reparse_point(&p, &meta) || !meta.is_file() {
-            return SubCheck::Forbidden;
+        if is_dangerous_reparse_point(&p, &link_meta) || !link_meta.is_file() {
+            return SubReadResult::Forbidden;
+        }
+        let Ok(file) = std::fs::File::open(&p) else {
+            return SubReadResult::Unavailable;
+        };
+        if validate_open_file_handle(&file).is_err() {
+            return SubReadResult::Forbidden;
+        }
+        let Ok(meta) = file.metadata() else {
+            return SubReadResult::Unavailable;
+        };
+        if !meta.is_file() {
+            return SubReadResult::Forbidden;
         }
         if meta.len() > MAX_SUBTITLE_READ_BYTES {
-            return SubCheck::TooLarge;
+            return SubReadResult::TooLarge;
         }
-        SubCheck::Ok(p)
+        let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+        if file
+            .take(MAX_SUBTITLE_READ_BYTES.saturating_add(1))
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            return SubReadResult::Unavailable;
+        }
+        if (buf.len() as u64) > MAX_SUBTITLE_READ_BYTES {
+            return SubReadResult::TooLarge;
+        }
+        SubReadResult::Ok(buf)
     })
     .await
-    .unwrap_or(SubCheck::NotFound);
+    .unwrap_or(SubReadResult::Unavailable);
 
-    let sub_path = match check_res {
-        SubCheck::NotFound => return (StatusCode::NOT_FOUND, "Subtitle not found").into_response(),
-        SubCheck::Forbidden => return (StatusCode::FORBIDDEN, "Subtitle forbidden").into_response(),
-        SubCheck::TooLarge => {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "Subtitle too large").into_response()
+    match read_res {
+        SubReadResult::NotFound => (StatusCode::NOT_FOUND, "Subtitle not found").into_response(),
+        SubReadResult::Forbidden => (StatusCode::FORBIDDEN, "Subtitle forbidden").into_response(),
+        SubReadResult::TooLarge => {
+            (StatusCode::PAYLOAD_TOO_LARGE, "Subtitle too large").into_response()
         }
-        SubCheck::Ok(p) => p,
-    };
-
-    match tokio::fs::read(&sub_path).await {
-        Ok(bytes) => (
+        SubReadResult::Unavailable => {
+            (StatusCode::SERVICE_UNAVAILABLE, "Subtitle unavailable").into_response()
+        }
+        SubReadResult::Ok(bytes) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
             bytes,
         )
             .into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "Subtitle unavailable").into_response(),
     }
 }
 
@@ -1141,8 +1366,9 @@ async fn save_progress_handler(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
-    Json(req): Json<SaveProgressRequest>,
+    body: Body,
 ) -> Response {
+    // Verify session & item ID BEFORE reading body bytes (`SEC-01`)
     if let Err(resp) = require_session(&state, &headers) {
         return resp;
     }
@@ -1152,6 +1378,14 @@ async fn save_progress_handler(
     if !is_valid_item_id(&id) {
         return (StatusCode::BAD_REQUEST, "Invalid identifier").into_response();
     }
+    let raw_bytes = match to_bytes(body, 16 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::BAD_REQUEST, "Invalid request body").into_response(),
+    };
+    let req: SaveProgressRequest = match serde_json::from_slice(&raw_bytes) {
+        Ok(r) => r,
+        Err(_) => return (StatusCode::BAD_REQUEST, "Invalid JSON payload").into_response(),
+    };
     if req.position_ms > MAX_PROGRESS_MS
         || req.duration_ms > MAX_PROGRESS_MS
         || (req.duration_ms > 0 && req.position_ms > req.duration_ms.saturating_add(60_000))
@@ -1183,6 +1417,7 @@ async fn save_progress_handler(
             prog.insert(id.clone(), record.clone());
         }
     }
+    state.invalidate_library_cache();
 
     // Queue lightweight delta UI update (never triggers a full disk scan or DOM rebuild!)
     if let Ok(mut pending) = state.progress_pending_ui.lock() {
@@ -1226,6 +1461,7 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
     let mut buf = [0u8; 256];
     let mut window_start = Instant::now();
     let mut responses_in_window: u32 = 0;
+    let mut per_ip_window: HashMap<IpAddr, u32> = HashMap::new();
     let mut consecutive_errors: u32 = 0;
 
     loop {
@@ -1258,10 +1494,20 @@ pub async fn run_udp_discovery_responder(state: Arc<AppState>) {
         if now.duration_since(window_start) >= Duration::from_secs(1) {
             window_start = now;
             responses_in_window = 0;
+            per_ip_window.clear();
         }
         if responses_in_window >= 20 {
             continue;
         }
+        // Per-IP UDP rate limit (`SEC-09`)
+        if !per_ip_window.contains_key(&peer.ip()) && per_ip_window.len() >= 256 {
+            continue;
+        }
+        let ip_cnt = per_ip_window.entry(peer.ip()).or_insert(0);
+        if *ip_cnt >= MAX_UDP_PER_IP_PER_SEC {
+            continue;
+        }
+        *ip_cnt += 1;
         responses_in_window += 1;
 
         let safe_name: String = state

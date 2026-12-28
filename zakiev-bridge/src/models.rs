@@ -190,7 +190,7 @@ impl ServerConfig {
         (changed, fresh)
     }
 
-    pub fn set_hmac_secret(&mut self, secret: &[u8; 32]) -> Result<(), String> {
+    pub fn encrypt_hmac_secret(secret: &[u8; 32]) -> Result<String, String> {
         let mut b64 = B64.encode(secret);
         let enc = dpapi_protect_base64(&b64);
         unsafe {
@@ -198,7 +198,12 @@ impl ServerConfig {
                 std::ptr::write_volatile(b, 0);
             }
         }
-        self.hmac_secret_dpapi = enc?;
+        enc
+    }
+
+    #[allow(dead_code)]
+    pub fn set_hmac_secret(&mut self, secret: &[u8; 32]) -> Result<(), String> {
+        self.hmac_secret_dpapi = Self::encrypt_hmac_secret(secret)?;
         Ok(())
     }
 

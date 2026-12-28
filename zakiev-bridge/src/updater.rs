@@ -1,9 +1,13 @@
 use crate::models::{UpdateCheckResult, BRIDGE_PATCH_REV, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO};
-use crate::security::{is_reparse_point_or_symlink, parse_sha256_sums, sha256_hex_file};
+use crate::security::{
+    is_reparse_point_or_symlink, parse_sha256_sums, sha256_hex_file, validate_ancestors_safe,
+};
 use futures_util::StreamExt;
+use rand::Rng;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -90,13 +94,68 @@ pub fn is_allowed_github_url(raw: &str) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "api.github.com"
-            | "github.com"
-            | "objects.githubusercontent.com"
-            | "release-assets.githubusercontent.com"
-    )
+    let host_low = host.to_ascii_lowercase();
+    let repo_low = OFFICIAL_GITHUB_REPO.to_ascii_lowercase();
+    let path_low = url.path().to_ascii_lowercase();
+    if path_low.split('/').any(|seg| seg == "..") {
+        return false;
+    }
+    match host_low.as_str() {
+        "api.github.com" => path_low.starts_with(&format!("/repos/{repo_low}/")),
+        "github.com" => path_low.starts_with(&format!("/{repo_low}/")),
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
+        _ => false,
+    }
+}
+
+/// Strictly validates a GitHub Release asset download URL against the exact official repo prefix (`SEC-03`).
+pub fn is_allowed_official_release_download_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if let Some(p) = url.port() {
+        if p != 443 {
+            return false;
+        }
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case("github.com") {
+        return false;
+    }
+    let path_low = url.path().to_ascii_lowercase();
+    if path_low.split('/').any(|seg| seg == "..") {
+        return false;
+    }
+    let expected_prefix = format!("/{}/releases/download/", OFFICIAL_GITHUB_REPO.to_ascii_lowercase());
+    path_low.starts_with(&expected_prefix) && path_low.len() > expected_prefix.len()
+}
+
+pub fn is_allowed_official_release_page_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if let Some(p) = url.port() {
+        if p != 443 {
+            return false;
+        }
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case("github.com") {
+        return false;
+    }
+    let path_low = url.path().to_ascii_lowercase();
+    let expected_prefix = format!("/{}/releases", OFFICIAL_GITHUB_REPO.to_ascii_lowercase());
+    path_low == expected_prefix || path_low.starts_with(&format!("{expected_prefix}/"))
 }
 
 fn build_github_client(timeout_secs: u64) -> Result<Client, String> {
@@ -328,7 +387,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
     let release_url = json
         .get("html_url")
         .and_then(|v| v.as_str())
-        .filter(|u| is_allowed_github_url(u))
+        .filter(|u| is_allowed_official_release_page_url(u))
         .map(|s| s.to_string());
 
     let mut release_notes = json
@@ -350,7 +409,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim();
-            if !is_allowed_github_url(dl) {
+            if !is_allowed_official_release_download_url(dl) {
                 continue;
             }
             let low = name.to_ascii_lowercase();
@@ -369,13 +428,26 @@ pub async fn check_github_update() -> UpdateCheckResult {
     let mut is_micro_patch = false;
     let mut latest_patch_rev: Option<u32> = None;
 
-    // Same visible version (e.g. v2.3.1 == 2.3.1): check for a zero-version-bump micro-patch
+    // Same visible version (e.g. v2.4.0 == 2.4.0): check for a zero-version-bump micro-patch
+    // Always verify SHA-256 against SHA256SUMS.txt + running exe to guarantee anti-loop (`SEC-10`).
     if !has_update
         && parse_semver(&tag).is_some()
         && parse_semver(&tag) == parse_semver(BRIDGE_VERSION)
         && download_url.is_some()
         && checksums_url.is_some()
     {
+        let fetch_sums_sha = || async {
+            let sums_u = checksums_url.as_deref()?;
+            let a_name = asset_name.as_deref()?;
+            let s_resp = client.get(sums_u).send().await.ok()?;
+            if !s_resp.status().is_success() {
+                return None;
+            }
+            let s_bytes = read_bounded_response(s_resp, MAX_CHECKSUMS_BYTES).await.ok()?;
+            let sums = parse_sha256_sums(&String::from_utf8_lossy(&s_bytes));
+            lookup_asset_sha256(&sums, a_name)
+        };
+
         if let Some(manifest_url) = patch_manifest_url.as_deref() {
             if let Ok(m_resp) = client.get(manifest_url).send().await {
                 if m_resp.status().is_success() {
@@ -387,34 +459,39 @@ pub async fn check_github_update() -> UpdateCheckResult {
                                 .and_then(|v| v.as_u64())
                                 .and_then(|n| u32::try_from(n).ok())
                                 .unwrap_or(0);
-                            let remote_sha = m_json
-                                .get("sha256")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.trim().to_string());
-                            let current_sha = tokio::task::spawn_blocking(|| {
-                                std::env::current_exe().ok().and_then(|p| sha256_hex_file(&p).ok())
-                            })
-                            .await
-                            .ok()
-                            .flatten();
-
                             if parse_semver(m_ver) == parse_semver(BRIDGE_VERSION)
-                                && should_apply_micro_patch(
+                                && remote_patch > BRIDGE_PATCH_REV
+                            {
+                                let manifest_sha = m_json
+                                    .get("sha256")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| s.len() == 64);
+                                let sums_sha = fetch_sums_sha().await;
+                                let effective_remote_sha = sums_sha.or(manifest_sha);
+                                let current_sha = tokio::task::spawn_blocking(|| {
+                                    std::env::current_exe().ok().and_then(|p| sha256_hex_file(&p).ok())
+                                })
+                                .await
+                                .ok()
+                                .flatten();
+
+                                if should_apply_micro_patch(
                                     remote_patch,
                                     BRIDGE_PATCH_REV,
-                                    remote_sha.as_deref(),
+                                    effective_remote_sha.as_deref(),
                                     current_sha.as_deref(),
-                                )
-                            {
-                                has_update = true;
-                                is_micro_patch = true;
-                                latest_patch_rev = Some(remote_patch);
-                                if let Some(notes) = m_json
-                                    .get("notes")
-                                    .and_then(|v| v.as_str())
-                                    .filter(|s| !s.trim().is_empty())
-                                {
-                                    release_notes = Some(notes.trim().to_string());
+                                ) {
+                                    has_update = true;
+                                    is_micro_patch = true;
+                                    latest_patch_rev = Some(remote_patch);
+                                    if let Some(notes) = m_json
+                                        .get("notes")
+                                        .and_then(|v| v.as_str())
+                                        .filter(|s| !s.trim().is_empty())
+                                    {
+                                        release_notes = Some(notes.trim().to_string());
+                                    }
                                 }
                             }
                         }
@@ -423,10 +500,24 @@ pub async fn check_github_update() -> UpdateCheckResult {
             }
         } else {
             let suffix_patch = parse_patch_suffix(&tag);
-            if should_apply_micro_patch(suffix_patch, BRIDGE_PATCH_REV, None, None) {
-                has_update = true;
-                is_micro_patch = true;
-                latest_patch_rev = Some(suffix_patch);
+            if suffix_patch > BRIDGE_PATCH_REV {
+                let sums_sha = fetch_sums_sha().await;
+                let current_sha = tokio::task::spawn_blocking(|| {
+                    std::env::current_exe().ok().and_then(|p| sha256_hex_file(&p).ok())
+                })
+                .await
+                .ok()
+                .flatten();
+                if should_apply_micro_patch(
+                    suffix_patch,
+                    BRIDGE_PATCH_REV,
+                    sums_sha.as_deref(),
+                    current_sha.as_deref(),
+                ) {
+                    has_update = true;
+                    is_micro_patch = true;
+                    latest_patch_rev = Some(suffix_patch);
+                }
             }
         }
     }
@@ -472,7 +563,7 @@ where
     let dl_url = info
         .download_url
         .as_deref()
-        .filter(|u| is_allowed_github_url(u))
+        .filter(|u| is_allowed_official_release_download_url(u))
         .ok_or_else(|| {
             crate::i18n::pick6(
                 "Lien de téléchargement Windows introuvable ou invalide.",
@@ -501,7 +592,7 @@ where
     let sums_url = info
         .checksums_url
         .as_deref()
-        .filter(|u| is_allowed_github_url(u))
+        .filter(|u| is_allowed_official_release_download_url(u))
         .ok_or_else(|| {
             crate::i18n::pick6(
                 "Fichier SHA256SUMS.txt absent de la release : mise à jour refusée.",
@@ -525,7 +616,7 @@ where
         )
         .to_string()
     })?;
-    if is_reparse_point_or_symlink(&current_exe) {
+    if is_reparse_point_or_symlink(&current_exe) || validate_ancestors_safe(&current_exe, None).is_err() {
         return Err(crate::i18n::pick6(
             "Refus de mise à jour sur un lien symbolique.",
             "Refusing to update a symbolic link.",
@@ -662,23 +753,38 @@ where
         .to_string());
     }
 
-    let new_path: PathBuf = exe_dir.join(format!("{exe_name}.{}.new", std::process::id()));
+    let rand_suffix: u64 = rand::rngs::OsRng.gen();
+    let new_path: PathBuf =
+        exe_dir.join(format!("{exe_name}.{}.{rand_suffix:016x}.new", std::process::id()));
     let old_path: PathBuf = exe_dir.join(format!("{exe_name}.old"));
 
-    let mut out_file = tokio::fs::File::create(&new_path).await.map_err(|_| {
-        crate::i18n::pick6(
-            "Impossible d'écrire dans le dossier de Zakiev Bridge (vérifie les permissions).",
-            "Unable to write to Zakiev Bridge folder (check permissions).",
-            "No se puede escribir en la carpeta de Zakiev Bridge (verifica permisos).",
-            "Não foi possível gravar na pasta do Zakiev Bridge (verifique permissões).",
-            "Schreiben in den Zakiev Bridge-Ordner nicht möglich (Berechtigungen prüfen).",
-            "Impossibile scrivere nella cartella di Zakiev Bridge (controlla i permessi).",
-        )
-        .to_string()
-    })?;
+    // Exclusive create_new without write sharing (`SEC-07`) + streaming SHA-256 digest
+    let std_out = {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 0x0000_0001;
+            opts.share_mode(FILE_SHARE_READ);
+        }
+        opts.open(&new_path).map_err(|_| {
+            crate::i18n::pick6(
+                "Impossible d'écrire dans le dossier de Zakiev Bridge (vérifie les permissions).",
+                "Unable to write to Zakiev Bridge folder (check permissions).",
+                "No se puede escribir en la carpeta de Zakiev Bridge (verifica permisos).",
+                "Não foi possível gravar na pasta do Zakiev Bridge (verifique permissões).",
+                "Schreiben in den Zakiev Bridge-Ordner nicht möglich (Berechtigungen prüfen).",
+                "Impossibile scrivere nella cartella di Zakiev Bridge (controlla i permessi).",
+            )
+            .to_string()
+        })?
+    };
+    let mut out_file = tokio::fs::File::from_std(std_out);
 
     let mut downloaded: u64 = 0;
     let mut last_pct: u8 = 10;
+    let mut hasher = Sha256::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
         let chunk = match chunk_res {
@@ -724,6 +830,7 @@ where
             )
             .to_string());
         }
+        hasher.update(&chunk);
         if total_len > 0 {
             let pct = (10 + ((downloaded * 80) / total_len)).min(90) as u8;
             if pct >= last_pct + 2 {
@@ -743,7 +850,7 @@ where
         }
     }
     let _ = out_file.flush().await;
-    drop(out_file);
+    let _ = out_file.sync_all().await;
 
     on_progress(
         92,
@@ -756,25 +863,13 @@ where
             "Verifica crittografica SHA-256...",
         ),
     );
-    let hash_path = new_path.clone();
-    let actual_hash = tokio::task::spawn_blocking(move || sha256_hex_file(&hash_path))
-        .await
-        .map_err(|_| {
-            crate::i18n::pick6(
-                "Erreur tâche de vérification SHA-256.",
-                "SHA-256 verification task error.",
-                "Error en la tarea de verificación SHA-256.",
-                "Erro na tarefa de verificação SHA-256.",
-                "Fehler bei der SHA-256-Prüfung.",
-                "Errore nella verifica SHA-256.",
-            )
-            .to_string()
-        })?
-        .map_err(|e| {
-            let _ = fs::remove_file(&new_path);
-            e
-        })?;
-    if !actual_hash.eq_ignore_ascii_case(&expected_hash) {
+    let stream_hash: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !stream_hash.eq_ignore_ascii_case(&expected_hash) {
+        drop(out_file);
         let _ = fs::remove_file(&new_path);
         return Err(crate::i18n::pick6(
             "Vérification SHA-256 échouée : binaire rejeté par sécurité.",
@@ -785,6 +880,12 @@ where
             "Verifica SHA-256 fallita: binario rifiutato per sicurezza.",
         )
         .to_string());
+    }
+    // Keep handle locked (no write share) until hash passes, then close immediately before atomic swap
+    drop(out_file);
+    if is_reparse_point_or_symlink(&new_path) {
+        let _ = fs::remove_file(&new_path);
+        return Err("Update temp file became a symlink.".to_string());
     }
 
     on_progress(
@@ -954,6 +1055,18 @@ mod tests {
     fn github_url_allowlist() {
         assert!(is_allowed_github_url(
             "https://github.com/exandersfr/zakiev-player/releases/download/v1.4.0/Zakiev.Bridge.exe"
+        ));
+        assert!(is_allowed_official_release_download_url(
+            "https://github.com/exandersfr/zakiev-player/releases/download/v2.4.0/Zakiev.Bridge.exe"
+        ));
+        assert!(!is_allowed_official_release_download_url(
+            "https://github.com/attacker/evil-repo/releases/download/v2.4.0/Zakiev.Bridge.exe"
+        ));
+        assert!(!is_allowed_official_release_download_url(
+            "https://github.com/exandersfr/zakiev-player/releases/download/../evil.exe"
+        ));
+        assert!(!is_allowed_github_url(
+            "https://github.com/attacker/other-repo/releases/download/v1.0.0/x.exe"
         ));
         assert!(is_allowed_github_url(
             "https://objects.githubusercontent.com/github-production-release-asset/123"

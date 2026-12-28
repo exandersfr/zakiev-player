@@ -154,6 +154,7 @@ impl TokenManager {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn rotate_secret(&self) -> [u8; 32] {
         let fresh = generate_random_secret_32();
         self.set_secret(fresh);
@@ -355,6 +356,7 @@ impl AuthRateLimiter {
         false
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_locked(&self, ip: IpAddr) -> bool {
         let mut st = match self.inner.lock() {
             Ok(g) => g,

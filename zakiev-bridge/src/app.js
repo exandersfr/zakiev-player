@@ -1390,7 +1390,7 @@
 
   const state = {
     serverName: "Zakiev Bridge",
-    version: "2.4.0",
+    version: "2.5.0",
     patchRev: 0,
     port: 8765,
     lanOnline: true,

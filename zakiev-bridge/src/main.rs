@@ -278,15 +278,17 @@ mod win_instance {
     };
     use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
     use windows_sys::Win32::System::LibraryLoader::{
-        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        GetModuleHandleW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
     use windows_sys::Win32::System::Threading::{
         CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, FindWindowW, GetWindowPlacement, PeekMessageW, PostMessageW,
-        RegisterWindowMessageW, SetWindowPlacement, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
-        SW_HIDE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        DispatchMessageW, FindWindowW, GetSystemMetrics, GetWindowPlacement, LoadImageW,
+        PeekMessageW, PostMessageW, RegisterWindowMessageW, SendMessageW, SetWindowPlacement,
+        ShowWindow, TranslateMessage, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED,
+        MSG, PM_REMOVE, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_RESTORE,
+        SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_SETICON,
         WPF_RESTORETOMAXIMIZED,
     };
 
@@ -486,6 +488,53 @@ mod win_instance {
         }
     }
 
+    /// Applies the embedded Win32 `.ico` resource (ID 1) to a top-level window's
+    /// title bar (`ICON_SMALL`) and taskbar / Alt+Tab switcher (`ICON_BIG`).
+    pub fn apply_window_icon(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hinstance = GetModuleHandleW(ptr::null());
+            let sm_w = GetSystemMetrics(SM_CXSMICON).max(16);
+            let sm_h = GetSystemMetrics(SM_CYSMICON).max(16);
+            let small_icon = LoadImageW(
+                hinstance,
+                1 as *const u16,
+                IMAGE_ICON,
+                sm_w,
+                sm_h,
+                LR_DEFAULTCOLOR | LR_SHARED,
+            );
+            if !small_icon.is_null() {
+                let _ = SendMessageW(
+                    hwnd as HWND,
+                    WM_SETICON,
+                    ICON_SMALL as usize,
+                    small_icon as isize,
+                );
+            }
+            let big_w = GetSystemMetrics(SM_CXICON).max(32);
+            let big_h = GetSystemMetrics(SM_CYICON).max(32);
+            let big_icon = LoadImageW(
+                hinstance,
+                1 as *const u16,
+                IMAGE_ICON,
+                big_w,
+                big_h,
+                LR_DEFAULTCOLOR | LR_SHARED,
+            );
+            if !big_icon.is_null() {
+                let _ = SendMessageW(
+                    hwnd as HWND,
+                    WM_SETICON,
+                    ICON_BIG as usize,
+                    big_icon as isize,
+                );
+            }
+        }
+    }
+
     pub fn pump_pending_messages() {
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
@@ -522,6 +571,7 @@ mod win_instance {
         _show: bool,
     ) {
     }
+    pub fn apply_window_icon(_hwnd: isize) {}
     pub fn is_hwnd_maximized(_hwnd: isize) -> bool {
         false
     }
@@ -2968,11 +3018,11 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                     serde_json::json!({
                         "type": "toast",
                         "message": i18n::pick6(
-                            "Dossier retiré de la surveillance automatique.",
-                            "Folder removed from automatic watching.",
+                            "Dossier retiré de la détection automatique.",
+                            "Folder removed from automatic detection.",
                             "Carpeta eliminada de la detección automática.",
                             "Pasta removida da detecção automática.",
-                            "Ordner aus der automatischen Überwachung entfernt.",
+                            "Ordner aus der automatischen Erkennung entfernt.",
                             "Cartella rimossa dal rilevamento automatico."
                         )
                     }),
@@ -4908,6 +4958,8 @@ fn main() {
     let main_hwnd: isize = window.hwnd();
     #[cfg(not(target_os = "windows"))]
     let main_hwnd: isize = 0;
+
+    win_instance::apply_window_icon(main_hwnd);
 
     let mut initial_placement_applied = false;
     if !start_minimized {

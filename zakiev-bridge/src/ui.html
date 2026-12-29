@@ -1921,7 +1921,7 @@
           <option value="pt" data-i18n="audioLangPt">Portugais (PT)</option>
           <option value="de" data-i18n="audioLangDe">Allemand (DE)</option>
           <option value="it" data-i18n="audioLangIt">Italien (IT)</option>
-          <option value="ja" data-i18n="audioLangJa">Japonais (VOST / JA)</option>
+          <option value="ja" data-i18n="audioLangJa">Japonais (JA)</option>
           <option value="default" data-i18n="audioLangDefault">Défaut du fichier</option>
         </select>
         <div class="field-hint" data-i18n="cfgAudioLangHint">Sélectionne automatiquement la piste préférée sur les vidéos multi-audio, sans écraser tes choix manuels.</div>
@@ -1938,7 +1938,7 @@
           <option value="pt" data-i18n="audioLangPt">Portugais (PT)</option>
           <option value="de" data-i18n="audioLangDe">Allemand (DE)</option>
           <option value="it" data-i18n="audioLangIt">Italien (IT)</option>
-          <option value="ja" data-i18n="audioLangJa">Japonais (VO / JA)</option>
+          <option value="ja" data-i18n="audioLangJa">Japonais (JA)</option>
         </select>
         <div class="field-hint" data-i18n="cfgSubLangHint">Choisit automatiquement la piste sous-titres correspondante à l'ouverture, sans écraser tes choix manuels.</div>
       </div>
@@ -1952,7 +1952,7 @@
       <label class="switch-row" for="cfgAutoScanFolders">
         <div class="switch-row-text">
           <div class="switch-row-title" data-i18n="cfgAutoScanLabel">Détection auto des nouveaux fichiers (toutes les 5 min)</div>
-          <div class="switch-row-hint" data-i18n="cfgAutoScanHint">Ajoute automatiquement les nouveaux films et épisodes de tes dossiers surveillés en arrière-plan.</div>
+          <div class="switch-row-hint" data-i18n="cfgAutoScanHint">Ajoute automatiquement les nouveaux films et épisodes de tes dossiers de bibliothèque en arrière-plan.</div>
         </div>
         <input class="switch-input" id="cfgAutoScanFolders" type="checkbox" checked />
       </label>
@@ -1966,14 +1966,14 @@
       <label class="switch-row" for="cfgLaunchAtStartup">
         <div class="switch-row-text">
           <div class="switch-row-title" data-i18n="cfgLaunchAtStartupLabel">Lancer avec Windows</div>
-          <div class="switch-row-hint" data-i18n="cfgLaunchAtStartupHint">Démarre silencieusement dans la barre des tâches à l'ouverture de session.</div>
+          <div class="switch-row-hint" data-i18n="cfgLaunchAtStartupHint">Démarre réduit dans la barre des tâches à l'ouverture de session.</div>
         </div>
         <input class="switch-input" id="cfgLaunchAtStartup" type="checkbox" />
       </label>
       <div class="field">
-        <label data-i18n="cfgWatchedFoldersLabel">Dossiers surveillés</label>
+        <label data-i18n="cfgWatchedFoldersLabel">Dossiers de la bibliothèque</label>
         <div class="watched-folders-list" id="cfgWatchedFolders"></div>
-        <div class="field-hint" data-i18n="cfgWatchedFoldersHint">Retirer un dossier arrête sa surveillance automatique sans supprimer les fichiers de ton disque.</div>
+        <div class="field-hint" data-i18n="cfgWatchedFoldersHint">Retirer un dossier arrête la détection automatique des nouveaux fichiers sans rien supprimer de ton disque.</div>
       </div>
       <div class="field">
         <label for="cfgTmdb" data-i18n="cfgTmdbLabel">Clé API TMDB personnelle (optionnelle)</label>
@@ -1984,7 +1984,7 @@
         </div>
       </div>
       <div class="field">
-        <label data-i18n="cfgUpdatesLabel">Mises à jour GitHub (source officielle verrouillée)</label>
+        <label data-i18n="cfgUpdatesLabel">Mises à jour GitHub (source officielle vérifiée)</label>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span class="lan-chip" id="cfgOfficialRepo">exandersfr/zakiev-player</span>
           <button class="btn btn-sm" id="btnCheckUpdateModal" data-i18n="btnCheckUpdate">Vérifier maintenant</button>

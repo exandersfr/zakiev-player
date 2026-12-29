@@ -336,4 +336,35 @@
     <string name="cd_sort_library">Ordina libreria</string>
     <string name="action_mark_watched">Segna come visto</string>
     <string name="action_reset_progress">Azzera avanzamento</string>
+
+    <!-- Screen lock, Help & Gestures, Feedback -->
+    <string name="player_lock_screen">Blocca</string>
+    <string name="player_unlock_screen">Sblocca</string>
+    <string name="settings_help_gestures">Guida e gesti del lettore</string>
+    <string name="feedback_send_email">Invia feedback (e-mail)</string>
+    <string name="feedback_report_github">Segnala un problema (GitHub)</string>
+    <string name="help_dialog_title">Guida e gesti del lettore</string>
+    <string name="help_section_gestures">Gesti del lettore</string>
+    <string name="help_gesture_tap_title">Tocco singolo</string>
+    <string name="help_gesture_tap_desc">Mostra o nasconde i controlli di riproduzione.</string>
+    <string name="help_gesture_double_tap_title">Doppio tocco (sinistra / destra / centro)</string>
+    <string name="help_gesture_double_tap_desc">Indietro o avanti di 10 s (cumulabile), oppure Riproduci/Pausa al centro.</string>
+    <string name="help_gesture_seek_title">Scorri in orizzontale</string>
+    <string name="help_gesture_seek_desc">Spostati con precisione lungo la barra di riproduzione.</string>
+    <string name="help_gesture_bright_vol_title">Scorri in verticale (sinistra / destra)</string>
+    <string name="help_gesture_bright_vol_desc">Regola la luminosità a sinistra oppure il volume a destra.</string>
+    <string name="help_gesture_long_press_title">Pressione prolungata</string>
+    <string name="help_gesture_long_press_desc">Riproduzione temporanea a velocità 2× finché tieni premuto.</string>
+    <string name="help_gesture_pinch_title">Pizzica con 2 dita</string>
+    <string name="help_gesture_pinch_desc">Alterna il riempimento sui 4 bordi o usa lo zoom manuale (configurabile nelle Impostazioni).</string>
+    <string name="help_gesture_lock_title">Pulsante Blocca</string>
+    <string name="help_gesture_lock_desc">Disattiva tocchi e gesti accidentali durante la riproduzione. Tocca lo schermo per mostrare Sblocca.</string>
+    <string name="help_section_bridge">Connessione PC (Zakiev Bridge)</string>
+    <string name="help_bridge_tip_network_title">PC non rilevato automaticamente?</string>
+    <string name="help_bridge_tip_network_desc">Verifica che entrambi i dispositivi siano sullo stesso Wi-Fi e che Windows Firewall consenta Zakiev Bridge (porte 8765 / 8766), oppure inserisci l\'IP manualmente.</string>
+    <string name="help_bridge_tip_pin_title">PIN e sessione persistente</string>
+    <string name="help_bridge_tip_pin_desc">Dopo la prima connessione, il dispositivo rimane collegato senza dover reinserire il PIN.</string>
+    <string name="help_bridge_tip_sync_title">Sincronizzazione automatica</string>
+    <string name="help_bridge_tip_sync_desc">La posizione di ripresa e gli episodi visti si sincronizzano automaticamente tra PC e telefono.</string>
+    <string name="help_section_feedback">Supporto e feedback</string>
 </resources>

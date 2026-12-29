@@ -25,20 +25,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UsbOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiFind
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -818,6 +828,7 @@ fun AppSettingsDialog(
         autoPlayNextEpisode: Boolean,
     ) -> Unit,
     onClearTmdbCache: () -> Unit,
+    onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -1191,6 +1202,22 @@ fun AppSettingsDialog(
                     Spacer(Modifier.height(10.dp))
 
                     OutlinedButton(
+                        onClick = onOpenHelp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                            contentDescription = null,
+                            tint = ZakievColors.Accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_help_gestures), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    OutlinedButton(
                         onClick = onOpenAbout,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1278,7 +1305,9 @@ fun AppSettingsDialog(
 @Composable
 fun AboutAndLicensesDialog(
     officialGithubRepo: String,
+    onOpenHelp: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onSendFeedbackEmail: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -1351,6 +1380,51 @@ fun AboutAndLicensesDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onOpenHelp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                        contentDescription = null,
+                        tint = ZakievColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_help_gestures), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onSendFeedbackEmail,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Email,
+                        contentDescription = null,
+                        tint = ZakievColors.BridgeGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.feedback_send_email), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { onOpenUrl("https://github.com/$officialGithubRepo/issues") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = ZakievColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.feedback_report_github), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = ZakievColors.Divider)
                 Spacer(Modifier.height(10.dp))
 
@@ -1390,6 +1464,205 @@ fun AboutAndLicensesDialog(
             }
         },
     )
+}
+
+@Composable
+fun HelpAndGesturesDialog(
+    officialGithubRepo: String,
+    onOpenUrl: (String) -> Unit,
+    onSendFeedbackEmail: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ZakievColors.Surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                    contentDescription = null,
+                    tint = ZakievColors.Accent,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.help_dialog_title),
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = stringResource(R.string.help_section_gestures),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(8.dp))
+
+                HelpInfoRow(
+                    icon = Icons.Rounded.TouchApp,
+                    title = stringResource(R.string.help_gesture_tap_title),
+                    description = stringResource(R.string.help_gesture_tap_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.FastForward,
+                    title = stringResource(R.string.help_gesture_double_tap_title),
+                    description = stringResource(R.string.help_gesture_double_tap_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.SwapHoriz,
+                    title = stringResource(R.string.help_gesture_seek_title),
+                    description = stringResource(R.string.help_gesture_seek_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.Brightness6,
+                    title = stringResource(R.string.help_gesture_bright_vol_title),
+                    description = stringResource(R.string.help_gesture_bright_vol_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.Speed,
+                    title = stringResource(R.string.help_gesture_long_press_title),
+                    description = stringResource(R.string.help_gesture_long_press_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.ZoomIn,
+                    title = stringResource(R.string.help_gesture_pinch_title),
+                    description = stringResource(R.string.help_gesture_pinch_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.Lock,
+                    title = stringResource(R.string.help_gesture_lock_title),
+                    description = stringResource(R.string.help_gesture_lock_desc),
+                )
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.help_section_bridge),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(8.dp))
+
+                HelpInfoRow(
+                    icon = Icons.Rounded.WifiFind,
+                    iconTint = ZakievColors.BridgeGreen,
+                    title = stringResource(R.string.help_bridge_tip_network_title),
+                    description = stringResource(R.string.help_bridge_tip_network_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.Computer,
+                    iconTint = ZakievColors.BridgeGreen,
+                    title = stringResource(R.string.help_bridge_tip_pin_title),
+                    description = stringResource(R.string.help_bridge_tip_pin_desc),
+                )
+                HelpInfoRow(
+                    icon = Icons.Rounded.CheckCircle,
+                    iconTint = ZakievColors.BridgeGreen,
+                    title = stringResource(R.string.help_bridge_tip_sync_title),
+                    description = stringResource(R.string.help_bridge_tip_sync_desc),
+                )
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = ZakievColors.Divider)
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.help_section_feedback),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onSendFeedbackEmail,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Email,
+                        contentDescription = null,
+                        tint = ZakievColors.BridgeGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.feedback_send_email), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { onOpenUrl("https://github.com/$officialGithubRepo/issues") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = ZakievColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.feedback_report_github), color = ZakievColors.TextPrimary, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close), color = ZakievColors.Accent)
+            }
+        },
+    )
+}
+
+@Composable
+private fun HelpInfoRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    iconTint: Color = ZakievColors.Accent,
+) {
+    Surface(
+        color = ZakievColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .border(1.dp, ZakievColors.Divider.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    color = ZakievColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.5.sp,
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

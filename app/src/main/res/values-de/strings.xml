@@ -336,4 +336,35 @@
     <string name="cd_sort_library">Bibliothek sortieren</string>
     <string name="action_mark_watched">Als gesehen markieren</string>
     <string name="action_reset_progress">Fortschritt zurücksetzen</string>
+
+    <!-- Screen lock, Help & Gestures, Feedback -->
+    <string name="player_lock_screen">Sperren</string>
+    <string name="player_unlock_screen">Entsperren</string>
+    <string name="settings_help_gestures">Hilfe &amp; Player-Gesten</string>
+    <string name="feedback_send_email">Feedback senden (E-Mail)</string>
+    <string name="feedback_report_github">Fehler melden (GitHub)</string>
+    <string name="help_dialog_title">Hilfe &amp; Player-Gesten</string>
+    <string name="help_section_gestures">Player-Gesten</string>
+    <string name="help_gesture_tap_title">Einfaches Tippen</string>
+    <string name="help_gesture_tap_desc">Steuerelemente ein- oder ausblenden.</string>
+    <string name="help_gesture_double_tap_title">Doppeltippen (links / rechts / Mitte)</string>
+    <string name="help_gesture_double_tap_desc">10 s zurück/vor (addierbar) oder Wiedergabe/Pause in der Mitte.</string>
+    <string name="help_gesture_seek_title">Horizontal wischen</string>
+    <string name="help_gesture_seek_desc">Präzise auf der Zeitleiste spulen.</string>
+    <string name="help_gesture_bright_vol_title">Vertikal wischen (links / rechts)</string>
+    <string name="help_gesture_bright_vol_desc">Links die Helligkeit anpassen, rechts die Lautstärke.</string>
+    <string name="help_gesture_long_press_title">Gedrückt halten</string>
+    <string name="help_gesture_long_press_desc">Vorübergehend in 2×-Geschwindigkeit abspielen, solange du hältst.</string>
+    <string name="help_gesture_pinch_title">Mit 2 Fingern zoomen</string>
+    <string name="help_gesture_pinch_desc">Zwischen Vollbild (4 Ränder) wechseln oder manuell zoomen (in den Einstellungen änderbar).</string>
+    <string name="help_gesture_lock_title">Sperren-Schaltfläche</string>
+    <string name="help_gesture_lock_desc">Blockiert versehentliche Eingaben während der Wiedergabe. Einmal tippen zeigt Entsperren.</string>
+    <string name="help_section_bridge">PC-Verbindung (Zakiev Bridge)</string>
+    <string name="help_bridge_tip_network_title">PC nicht automatisch gefunden?</string>
+    <string name="help_bridge_tip_network_desc">Prüfe, ob beide Geräte im selben WLAN sind und die Windows-Firewall Zakiev Bridge erlaubt (Ports 8765 / 8766), oder gib die IP-Adresse manuell ein.</string>
+    <string name="help_bridge_tip_pin_title">PIN &amp; dauerhafte Sitzung</string>
+    <string name="help_bridge_tip_pin_desc">Nach der ersten Kopplung bleibt dein Gerät sicher verbunden, ohne die PIN erneut einzugeben.</string>
+    <string name="help_bridge_tip_sync_title">Automatische Synchronisierung</string>
+    <string name="help_bridge_tip_sync_desc">Wiedergabeposition und gesehene Folgen werden automatisch zwischen PC und Smartphone synchronisiert.</string>
+    <string name="help_section_feedback">Support &amp; Feedback</string>
 </resources>

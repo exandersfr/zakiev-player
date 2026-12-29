@@ -216,6 +216,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onClearTmdbCache = { viewModel.clearTmdbCache() },
                     onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
+                    onSendFeedbackEmail = { sendFeedbackEmail() },
                     onResumeActivePlayer = {
                         startActivity(
                             Intent(this, PlayerActivity::class.java).apply {
@@ -258,6 +259,22 @@ class MainActivity : ComponentActivity() {
         if (!NetBounds.isAllowedExternalHttpsUrl(url)) return
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    private fun sendFeedbackEmail() {
+        val subject = "Zakiev Player v${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
+        val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, arrayOf("contact@exanders.com"))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+        }
+        val launched = runCatching {
+            startActivity(emailIntent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            openExternalHttpsUrl("https://github.com/${viewModel.getOfficialGithubRepo()}/issues")
         }
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bedtime
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -198,6 +201,10 @@ fun PlayerScreen(
     val displayTitle = currentMetadata?.playerDisplayTitle ?: state.title
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var isScreenLocked by remember { mutableStateOf(false) }
+    var showUnlockControl by remember { mutableStateOf(false) }
+    var unlockHideTrigger by remember { mutableIntStateOf(0) }
+    val latestScreenLocked by rememberUpdatedState(isScreenLocked)
     var isScrubbingBar by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf<PlayerSheetType?>(null) }
     var sidePanel by remember { mutableStateOf(PlayerSidePanelType.NONE) }
@@ -221,14 +228,39 @@ fun PlayerScreen(
     var lastFastSeekAt by remember { mutableLongStateOf(0L) }
     var videoLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
 
+    // Pressing system Back while screen is touch-locked flashes the Unlock pill instead of exiting
+    BackHandler(enabled = isScreenLocked) {
+        showUnlockControl = true
+        unlockHideTrigger += 1
+    }
+
     // Pressing system Back while a side panel is open closes the panel instead of exiting the video
-    BackHandler(enabled = sidePanel != PlayerSidePanelType.NONE) {
+    BackHandler(enabled = !isScreenLocked && sidePanel != PlayerSidePanelType.NONE) {
         sidePanel = PlayerSidePanelType.NONE
     }
 
     // On Android TV, pressing Back while controls overlay is visible hides the overlay first
-    BackHandler(enabled = isTv && controlsVisible && activeSheet == null && sidePanel == PlayerSidePanelType.NONE) {
+    BackHandler(enabled = !isScreenLocked && isTv && controlsVisible && activeSheet == null && sidePanel == PlayerSidePanelType.NONE) {
         controlsVisible = false
+    }
+
+    // Auto-unlock screen when entering PiP, on playback error, or when a standalone video finishes
+    LaunchedEffect(isInPipMode, state.errorMessage, state.isEnded, state.canAutoPlayNext) {
+        if (isScreenLocked && (isInPipMode || state.errorMessage != null || (state.isEnded && !state.canAutoPlayNext))) {
+            isScreenLocked = false
+            showUnlockControl = false
+            if (!isInPipMode && state.errorMessage == null && state.isEnded) {
+                controlsVisible = true
+            }
+        }
+    }
+
+    // Auto-hide the Unlock pill after 2.5 seconds so locked playback stays completely unobstructed
+    LaunchedEffect(isScreenLocked, showUnlockControl, unlockHideTrigger) {
+        if (isScreenLocked && showUnlockControl) {
+            delay(2500L)
+            showUnlockControl = false
+        }
     }
 
     // Auto-hide controls after 3.5 seconds while playing
@@ -300,7 +332,7 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onRegisterRemoteKeyHandler { keyCode ->
-            if (isInPipMode) return@onRegisterRemoteKeyHandler false
+            if (isInPipMode || latestScreenLocked) return@onRegisterRemoteKeyHandler false
             val hasModal = activeSheet != null ||
                 sidePanel != PlayerSidePanelType.NONE ||
                 latestState.errorMessage != null ||
@@ -405,6 +437,7 @@ fun PlayerScreen(
     }
 
     val gesturesEnabled = !isInPipMode &&
+        !isScreenLocked &&
         activeSheet == null &&
         sidePanel == PlayerSidePanelType.NONE &&
         state.errorMessage == null
@@ -640,9 +673,9 @@ fun PlayerScreen(
             )
         }
 
-        // 8. Authentic plein écran Controls Overlay (hidden while a modal sheet is open so TV D-Pad stays inside the drawer)
+        // 8. Authentic plein écran Controls Overlay (hidden while a modal sheet or touch lock is active)
         AnimatedVisibility(
-            visible = controlsVisible && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE && state.errorMessage == null,
+            visible = controlsVisible && !isScreenLocked && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE && state.errorMessage == null,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -706,11 +739,78 @@ fun PlayerScreen(
                     onToggleOrientation()
                     pokeAutoHide()
                 },
+                onLockScreen = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    isScreenLocked = true
+                    controlsVisible = false
+                    activeSheet = null
+                    sidePanel = PlayerSidePanelType.NONE
+                    showUnlockControl = true
+                    unlockHideTrigger += 1
+                },
                 onOpenMoreEpisodes = {
                     controlsVisible = false
                     sidePanel = PlayerSidePanelType.EPISODES
                 },
             )
+        }
+
+        // 8b. Screen lock touch shield & floating unlock pill (phone/tablet only)
+        if (isScreenLocked && !isInPipMode && state.errorMessage == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        showUnlockControl = !showUnlockControl
+                        if (showUnlockControl) unlockHideTrigger += 1
+                    },
+            )
+            AnimatedVisibility(
+                visible = showUnlockControl,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .safeDrawingPadding()
+                    .padding(start = 18.dp),
+            ) {
+                Surface(
+                    color = Color(0xE0141419),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isScreenLocked = false
+                            showUnlockControl = false
+                            controlsVisible = true
+                            pokeAutoHide()
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LockOpen,
+                            contentDescription = null,
+                            tint = Color(0xFFFF4D63),
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.player_unlock_screen),
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
 
         // 9. Right-side sliding panel ("Plus d'épisodes" & "Infos TMDB") — kept composed while !isInPipMode so slide-out animation plays
@@ -750,7 +850,7 @@ fun PlayerScreen(
 
         // 10. Auto-resume banner ("Reprise à 00:42:15  [Recommencer]")
         AnimatedVisibility(
-            visible = state.resumedFromMs != null && !isInPipMode && !state.isTempFastSpeed && activeSheet == null && sidePanel == PlayerSidePanelType.NONE,
+            visible = state.resumedFromMs != null && !isScreenLocked && !isInPipMode && !state.isTempFastSpeed && activeSheet == null && sidePanel == PlayerSidePanelType.NONE,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -793,7 +893,7 @@ fun PlayerScreen(
             progressFlow = progressFlow,
             controlsVisible = controlsVisible,
             isInPipMode = isInPipMode,
-            hasModalOpen = activeSheet != null || sidePanel != PlayerSidePanelType.NONE,
+            hasModalOpen = activeSheet != null || sidePanel != PlayerSidePanelType.NONE || isScreenLocked,
             upNextCancelled = upNextCancelled,
             onSkipIntro = onSkipIntro,
             onNextEpisode = onNextEpisode,
@@ -804,7 +904,7 @@ fun PlayerScreen(
         )
 
         // 11. Up-Next countdown card at episode end (series only + auto-play enabled)
-        val showUpNextCard = state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE
+        val showUpNextCard = state.isEnded && state.canAutoPlayNext && !upNextCancelled && !isScreenLocked && !isInPipMode && activeSheet == null && sidePanel == PlayerSidePanelType.NONE
         if (isTv && showUpNextCard) {
             LaunchedEffect(Unit) {
                 runCatching { upNextPlayFocusRequester.requestFocus() }
@@ -1038,6 +1138,7 @@ private fun PlayerControlsOverlay(
     onOpenSpeed: () -> Unit,
     onOpenScale: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onLockScreen: () -> Unit,
     onOpenMoreEpisodes: () -> Unit,
 ) {
     val previewItem = state.nextPlaylistItem ?: state.playlist.getOrNull(state.currentPlaylistIndex)
@@ -1097,6 +1198,18 @@ private fun PlayerControlsOverlay(
                     sleepTimerRemainingFlow = sleepTimerRemainingFlow,
                     onClick = onOpenSleepTimer,
                 )
+            }
+
+            // Crisp outline touch-lock icon next to CC (phone/tablet only)
+            if (!isTv) {
+                TvIconButton(onClick = onLockScreen) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = stringResource(R.string.player_lock_screen),
+                        tint = Color.White,
+                        modifier = Modifier.size(23.dp),
+                    )
+                }
             }
 
             // Crisp plein écran outline CC icon with active red underline

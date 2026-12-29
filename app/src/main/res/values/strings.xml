@@ -336,4 +336,35 @@
     <string name="cd_sort_library">Sort library</string>
     <string name="action_mark_watched">Mark as watched</string>
     <string name="action_reset_progress">Reset progress</string>
+
+    <!-- Screen lock, Help & Gestures, Feedback -->
+    <string name="player_lock_screen">Lock</string>
+    <string name="player_unlock_screen">Unlock</string>
+    <string name="settings_help_gestures">Help &amp; player gestures</string>
+    <string name="feedback_send_email">Send feedback (email)</string>
+    <string name="feedback_report_github">Report an issue (GitHub)</string>
+    <string name="help_dialog_title">Help &amp; player gestures</string>
+    <string name="help_section_gestures">Player gestures</string>
+    <string name="help_gesture_tap_title">Single tap</string>
+    <string name="help_gesture_tap_desc">Show or hide player controls.</string>
+    <string name="help_gesture_double_tap_title">Double tap (left / right / center)</string>
+    <string name="help_gesture_double_tap_desc">Seek -10s / +10s (stackable), or play/pause in the center.</string>
+    <string name="help_gesture_seek_title">Swipe horizontally</string>
+    <string name="help_gesture_seek_desc">Scrub smoothly across the timeline.</string>
+    <string name="help_gesture_bright_vol_title">Swipe vertically (left / right)</string>
+    <string name="help_gesture_bright_vol_desc">Adjust screen brightness on the left, or media volume on the right.</string>
+    <string name="help_gesture_long_press_title">Press and hold</string>
+    <string name="help_gesture_long_press_desc">Play temporarily at 2x speed until you lift your finger.</string>
+    <string name="help_gesture_pinch_title">Pinch with 2 fingers</string>
+    <string name="help_gesture_pinch_desc">Toggle 4-edge fill or adjust manual zoom (configurable in Settings).</string>
+    <string name="help_gesture_lock_title">Lock button</string>
+    <string name="help_gesture_lock_desc">Disable accidental taps and gestures during playback. Tap once to show Unlock.</string>
+    <string name="help_section_bridge">PC connection (Zakiev Bridge)</string>
+    <string name="help_bridge_tip_network_title">PC not detected automatically?</string>
+    <string name="help_bridge_tip_network_desc">Make sure both devices share the same Wi-Fi network and Windows Firewall allows Zakiev Bridge (ports 8765 / 8766), or enter the IP address manually.</string>
+    <string name="help_bridge_tip_pin_title">PIN &amp; persistent session</string>
+    <string name="help_bridge_tip_pin_desc">After the first pairing, your device stays connected securely without re-entering the PIN.</string>
+    <string name="help_bridge_tip_sync_title">Automatic progress sync</string>
+    <string name="help_bridge_tip_sync_desc">Resume position and watched episodes sync automatically between your PC and phone.</string>
+    <string name="help_section_feedback">Support &amp; feedback</string>
 </resources>

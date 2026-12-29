@@ -203,6 +203,7 @@ fun LibraryScreen(
     onDismissDurationOnboarding: () -> Unit,
     onClearTmdbCache: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    onSendFeedbackEmail: () -> Unit,
     onResumeActivePlayer: () -> Unit,
     onToggleMiniPlayPause: () -> Unit,
     onCloseMiniPlayer: () -> Unit,
@@ -210,6 +211,7 @@ fun LibraryScreen(
     val isTv = LocalIsTv.current
     var showSearch by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var inspectedVideo by remember { mutableStateOf<VideoItem?>(null) }
@@ -436,6 +438,10 @@ fun LibraryScreen(
                 onClearTmdbCache()
                 showSettingsDialog = false
             },
+            onOpenHelp = {
+                showSettingsDialog = false
+                showHelpDialog = true
+            },
             onOpenAbout = {
                 showSettingsDialog = false
                 showAboutDialog = true
@@ -458,10 +464,24 @@ fun LibraryScreen(
         )
     }
 
+    if (showHelpDialog) {
+        HelpAndGesturesDialog(
+            officialGithubRepo = officialGithubRepo,
+            onOpenUrl = onOpenExternalUrl,
+            onSendFeedbackEmail = onSendFeedbackEmail,
+            onDismiss = { showHelpDialog = false },
+        )
+    }
+
     if (showAboutDialog) {
         AboutAndLicensesDialog(
             officialGithubRepo = officialGithubRepo,
+            onOpenHelp = {
+                showAboutDialog = false
+                showHelpDialog = true
+            },
             onOpenUrl = onOpenExternalUrl,
+            onSendFeedbackEmail = onSendFeedbackEmail,
             onDismiss = { showAboutDialog = false },
         )
     }

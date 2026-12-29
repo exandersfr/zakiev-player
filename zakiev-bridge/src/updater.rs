@@ -544,6 +544,7 @@ pub async fn check_github_update() -> UpdateCheckResult {
 /// - Spawns the new binary directly with CREATE_NO_WINDOW (zero cmd.exe / zero PowerShell / zero .bat!)
 pub async fn download_and_apply_update<F>(
     info: &UpdateCheckResult,
+    start_minimized: bool,
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -948,6 +949,9 @@ where
     cmd.arg("--cleanup-old")
         .arg("--wait-pid")
         .arg(std::process::id().to_string());
+    if start_minimized {
+        cmd.arg("--minimized");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

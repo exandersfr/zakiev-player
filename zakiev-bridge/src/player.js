@@ -89,6 +89,26 @@
       autoPlayNextOff: "Désactivée",
       hudSkipIntro: "Générique passé",
       dismissTitle: "Masquer",
+      titleShortcuts: "Raccourcis clavier (?)",
+      subSizeSec: "Taille des sous-titres",
+      subSizeSmall: "Petit",
+      subSizeNormal: "Normal",
+      subSizeLarge: "Grand",
+      subSizeXLarge: "Très grand",
+      hudSubSize: "Sous-titres : {size}",
+      scPlayPause: "Lecture / Pause",
+      scSeek: "Reculer / Avancer (Shift = ±30 s)",
+      scHold2x: "Maintenir clic gauche",
+      scHold2xDesc: "Vitesse 2× temporaire",
+      scVolume: "Volume (ou molette)",
+      scFullscreen: "Plein écran (ou double-clic)",
+      scSubtitles: "Afficher / Masquer les sous-titres",
+      scMute: "Muet",
+      scChapters: "Ouvrir les chapitres",
+      scEpisodes: "Ouvrir la liste des épisodes",
+      scPrevNext: "Épisode précédent / suivant",
+      scInfo: "Infos TMDB",
+      scClose: "Fermer le panneau / Quitter",
     },
     en: {
       errorTitle: "Playback error",
@@ -165,6 +185,26 @@
       autoPlayNextOff: "Off",
       hudSkipIntro: "Intro skipped",
       dismissTitle: "Dismiss",
+      titleShortcuts: "Keyboard shortcuts (?)",
+      subSizeSec: "Subtitle size",
+      subSizeSmall: "Small",
+      subSizeNormal: "Normal",
+      subSizeLarge: "Large",
+      subSizeXLarge: "Extra large",
+      hudSubSize: "Subtitles: {size}",
+      scPlayPause: "Play / Pause",
+      scSeek: "Rewind / Forward (Shift = ±30s)",
+      scHold2x: "Hold left click",
+      scHold2xDesc: "Temporary 2× speed",
+      scVolume: "Volume (or scroll wheel)",
+      scFullscreen: "Fullscreen (or double-click)",
+      scSubtitles: "Toggle subtitles",
+      scMute: "Mute",
+      scChapters: "Open chapters",
+      scEpisodes: "Open episodes list",
+      scPrevNext: "Previous / Next episode",
+      scInfo: "TMDB Info",
+      scClose: "Close panel / Exit",
     },
     es: {
       errorTitle: "Error de reproducción",
@@ -241,6 +281,26 @@
       autoPlayNextOff: "Desactivada",
       hudSkipIntro: "Intro omitida",
       dismissTitle: "Ocultar",
+      titleShortcuts: "Atajos de teclado (?)",
+      subSizeSec: "Tamaño de subtítulos",
+      subSizeSmall: "Pequeño",
+      subSizeNormal: "Normal",
+      subSizeLarge: "Grande",
+      subSizeXLarge: "Muy grande",
+      hudSubSize: "Subtítulos: {size}",
+      scPlayPause: "Reproducir / Pausa",
+      scSeek: "Retroceder / Avanzar (Shift = ±30 s)",
+      scHold2x: "Mantener clic izquierdo",
+      scHold2xDesc: "Velocidad 2× temporal",
+      scVolume: "Volumen (o rueda)",
+      scFullscreen: "Pantalla completa (o doble clic)",
+      scSubtitles: "Mostrar / Ocultar subtítulos",
+      scMute: "Silenciar",
+      scChapters: "Abrir capítulos",
+      scEpisodes: "Abrir lista de episodios",
+      scPrevNext: "Episodio anterior / siguiente",
+      scInfo: "Info TMDB",
+      scClose: "Cerrar panel / Salir",
     },
     pt: {
       errorTitle: "Erro de reprodução",
@@ -317,6 +377,26 @@
       autoPlayNextOff: "Desativada",
       hudSkipIntro: "Abertura pulada",
       dismissTitle: "Ocultar",
+      titleShortcuts: "Atalhos de teclado (?)",
+      subSizeSec: "Tamanho das legendas",
+      subSizeSmall: "Pequeno",
+      subSizeNormal: "Normal",
+      subSizeLarge: "Grande",
+      subSizeXLarge: "Muito grande",
+      hudSubSize: "Legendas: {size}",
+      scPlayPause: "Reproduzir / Pausar",
+      scSeek: "Voltar / Avançar (Shift = ±30 s)",
+      scHold2x: "Segurar clique esquerdo",
+      scHold2xDesc: "Velocidade 2× temporária",
+      scVolume: "Volume (ou roda do mouse)",
+      scFullscreen: "Tela cheia (ou clique duplo)",
+      scSubtitles: "Mostrar / Ocultar legendas",
+      scMute: "Mudo",
+      scChapters: "Abrir capítulos",
+      scEpisodes: "Abrir lista de episódios",
+      scPrevNext: "Episódio anterior / próximo",
+      scInfo: "Info TMDB",
+      scClose: "Fechar painel / Sair",
     },
     de: {
       errorTitle: "Wiedergabefehler",
@@ -393,6 +473,26 @@
       autoPlayNextOff: "Aus",
       hudSkipIntro: "Intro übersprungen",
       dismissTitle: "Ausblenden",
+      titleShortcuts: "Tastenkürzel (?)",
+      subSizeSec: "Untertitelgröße",
+      subSizeSmall: "Klein",
+      subSizeNormal: "Normal",
+      subSizeLarge: "Groß",
+      subSizeXLarge: "Sehr groß",
+      hudSubSize: "Untertitel: {size}",
+      scPlayPause: "Wiedergabe / Pause",
+      scSeek: "Zurück / Vor (Shift = ±30 s)",
+      scHold2x: "Linksklick halten",
+      scHold2xDesc: "Temporäres 2×-Tempo",
+      scVolume: "Lautstärke (oder Mausrad)",
+      scFullscreen: "Vollbild (oder Doppelklick)",
+      scSubtitles: "Untertitel ein-/ausblenden",
+      scMute: "Stumm",
+      scChapters: "Kapitel öffnen",
+      scEpisodes: "Episodenliste öffnen",
+      scPrevNext: "Vorherige / Nächste Episode",
+      scInfo: "TMDB-Infos",
+      scClose: "Panel schließen / Beenden",
     },
     it: {
       errorTitle: "Errore di riproduzione",
@@ -469,6 +569,26 @@
       autoPlayNextOff: "Disattiva",
       hudSkipIntro: "Intro saltata",
       dismissTitle: "Nascondi",
+      titleShortcuts: "Scorciatoie da tastiera (?)",
+      subSizeSec: "Dimensione sottotitoli",
+      subSizeSmall: "Piccolo",
+      subSizeNormal: "Normale",
+      subSizeLarge: "Grande",
+      subSizeXLarge: "Molto grande",
+      hudSubSize: "Sottotitoli: {size}",
+      scPlayPause: "Riproduci / Pausa",
+      scSeek: "Indietro / Avanti (Shift = ±30 s)",
+      scHold2x: "Tieni premuto clic sinistro",
+      scHold2xDesc: "Velocità 2× temporanea",
+      scVolume: "Volume (o rotellina)",
+      scFullscreen: "Schermo intero (o doppio clic)",
+      scSubtitles: "Mostra / Nascondi sottotitoli",
+      scMute: "Muto",
+      scChapters: "Apri capitoli",
+      scEpisodes: "Apri lista episodi",
+      scPrevNext: "Episodio precedente / successivo",
+      scInfo: "Info TMDB",
+      scClose: "Chiudi pannello / Esci",
     },
   };
 
@@ -567,6 +687,7 @@
       aspectMode: "fit",
       subVisible: true,
       subDelaySecs: 0,
+      subScale: 1,
       markers: { intro: null, outro: null },
       chapters: [],
       audioTracks: [],
@@ -910,6 +1031,7 @@
     $("btnMoreEpisodes").classList.toggle("active", mode === "episodes");
     $("btnChapters").classList.toggle("active", mode === "chapters");
     $("btnInfo").classList.toggle("active", mode === "info");
+    $("btnShortcuts").classList.toggle("active", mode === "shortcuts");
     $("btnSettings").classList.toggle("active", mode === "settings");
     $("btnSubtitles").classList.toggle("active", mode === "subtitles" || Boolean(pState.mpv.subVisible && pState.mpv.activeSubId != null));
     renderDrawer(true);
@@ -924,6 +1046,7 @@
     $("btnMoreEpisodes").classList.remove("active");
     $("btnChapters").classList.remove("active");
     $("btnInfo").classList.remove("active");
+    $("btnShortcuts").classList.remove("active");
     $("btnSettings").classList.remove("active");
     $("btnSubtitles").classList.toggle("active", Boolean(pState.mpv.subVisible && pState.mpv.activeSubId != null));
     showControls(true);
@@ -938,7 +1061,7 @@
     }
     if (mode === "subtitles") {
       const subs = (s.subtitleTracks || []).map((t) => `${t.id}:${t.lang}:${t.title}:${t.external}`).join(",");
-      return `subtitles|${currentLang}|${s.subVisible}|${s.activeSubId}|${Math.round((s.subDelaySecs || 0) * 1000)}|${subs}`;
+      return `subtitles|${currentLang}|${s.subVisible}|${s.activeSubId}|${Math.round((s.subDelaySecs || 0) * 1000)}|${Number(s.subScale || 1).toFixed(2)}|${subs}`;
     }
     if (mode === "settings") {
       const auds = (s.audioTracks || []).map((t) => `${t.id}:${t.lang}:${t.title}`).join(",");
@@ -1063,6 +1186,32 @@
       return;
     }
 
+    if (mode === "shortcuts") {
+      $("drawerTitle").textContent = tr("shortcutsSec");
+      const rows = [
+        ["Space / K", tr("scPlayPause")],
+        ["← / →  (J / L)", tr("scSeek")],
+        [tr("scHold2x"), tr("scHold2xDesc")],
+        ["↑ / ↓", tr("scVolume")],
+        ["M", tr("scMute")],
+        ["F", tr("scFullscreen")],
+        ["C", tr("scSubtitles")],
+        ["H", tr("scChapters")],
+        ["E", tr("scEpisodes")],
+        ["P / N", tr("scPrevNext")],
+        ["I", tr("scInfo")],
+        ["? / F1", tr("shortcutsSec")],
+        ["Esc", tr("scClose")],
+      ];
+      body.innerHTML = `<div class="shortcut-list">${rows.map(([k, d]) => `
+        <div class="shortcut-row">
+          <span class="shortcut-kbd">${escapeHtml(k)}</span>
+          <span class="shortcut-desc">${escapeHtml(d)}</span>
+        </div>
+      `).join("")}</div>`;
+      return;
+    }
+
     if (mode === "subtitles") {
       $("drawerTitle").textContent = tr("subtitlesTitle");
       const s = pState.mpv;
@@ -1089,7 +1238,21 @@
 
       const delaySecs = Number(s.subDelaySecs || 0);
       const delayNonZero = Math.abs(delaySecs) > 0.005;
+      const curScale = Number(s.subScale || 1);
+      const scales = [
+        { val: 0.75, label: tr("subSizeSmall") },
+        { val: 1.0, label: tr("subSizeNormal") },
+        { val: 1.25, label: tr("subSizeLarge") },
+        { val: 1.5, label: tr("subSizeXLarge") },
+      ];
+      const scaleHtml = scales.map((opt) => {
+        const active = Math.abs(curScale - opt.val) < 0.06;
+        return `<button class="season-chip ${active ? "active" : ""}" data-set-sub-scale="${opt.val}">${escapeHtml(opt.label)}</button>`;
+      }).join("");
+
       body.innerHTML = `
+        <div class="sec-label">${escapeHtml(tr("subSizeSec"))}</div>
+        <div class="chip-grid">${scaleHtml}</div>
         <div class="sec-label">${escapeHtml(tr("subDelaySec"))}</div>
         <div class="sub-delay-box">
           <button class="sub-delay-btn" data-sub-delay="-0.5">-0.5s</button>
@@ -1382,6 +1545,7 @@
   $("btnSubtitles").addEventListener("click", () => openDrawer("subtitles"));
   $("btnChapters").addEventListener("click", () => openDrawer("chapters"));
   $("btnInfo").addEventListener("click", () => openDrawer("info"));
+  $("btnShortcuts").addEventListener("click", () => openDrawer("shortcuts"));
   $("btnSettings").addEventListener("click", () => openDrawer("settings"));
   $("btnSpeedChip").addEventListener("click", () => openDrawer("settings"));
   $("btnMoreEpisodes").addEventListener("click", () => openDrawer("episodes"));
@@ -1426,6 +1590,22 @@
     }
     if (btn.dataset.action === "pick-sub") {
       ipc("pick_external_subtitle");
+      return;
+    }
+    if (btn.dataset.setSubScale != null) {
+      const scale = Number(btn.dataset.setSubScale);
+      if (Number.isFinite(scale)) {
+        pState.mpv.subScale = scale;
+        ipc("set_sub_scale", { scale });
+        const sizeMap = {
+          0.75: tr("subSizeSmall"),
+          1: tr("subSizeNormal"),
+          1.25: tr("subSizeLarge"),
+          1.5: tr("subSizeXLarge"),
+        };
+        showHud(tr("hudSubSize", { size: sizeMap[scale] || `${Math.round(scale * 100)}%` }));
+        renderDrawer(true);
+      }
       return;
     }
     if (btn.dataset.subDelay != null) {
@@ -1568,6 +1748,12 @@
       openDrawer("info");
       return;
     }
+    if (key === "?" || key === "F1") {
+      e.preventDefault();
+      if (e.repeat) return;
+      openDrawer("shortcuts");
+      return;
+    }
     if (key === "n" || key === "N") {
       if (e.repeat) return;
       const { next } = findPlaylistNeighbors();
@@ -1599,6 +1785,12 @@
         pState.autoPlayNextEpisode = Boolean(msg.enabled);
         if (pState.drawerMode === "settings") renderDrawer(true);
         break;
+      case "sub_scale":
+        if (Number.isFinite(Number(msg.scale))) {
+          pState.mpv.subScale = Number(msg.scale);
+          if (pState.drawerMode === "subtitles") renderDrawer(true);
+        }
+        break;
       case "media":
         cancelNextCountdown();
         clearTimeout(pState.clickTimer);
@@ -1608,6 +1800,9 @@
         pState.uiError = null;
         pState.media = msg.media || null;
         pState.autoPlayNextEpisode = msg.media?.autoPlayNextEpisode !== false;
+        pState.mpv.subScale = Number.isFinite(Number(msg.media?.subtitleScale))
+          ? Number(msg.media.subtitleScale)
+          : 1;
         pState.introDismissed = false;
         pState.upNextDismissed = false;
         pState.selectedSeason = null;

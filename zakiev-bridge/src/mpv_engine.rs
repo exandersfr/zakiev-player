@@ -167,6 +167,7 @@ pub struct PlayerStateSnapshot {
     pub aspect_mode: String,
     pub sub_visible: bool,
     pub sub_delay_secs: f64,
+    pub sub_scale: f64,
     pub markers: PlaybackMarkers,
     pub chapters: Vec<PlayerChapter>,
     pub audio_tracks: Vec<PlayerTrack>,
@@ -191,6 +192,7 @@ impl Default for PlayerStateSnapshot {
             aspect_mode: "fit".to_string(),
             sub_visible: true,
             sub_delay_secs: 0.0,
+            sub_scale: 1.0,
             markers: PlaybackMarkers::default(),
             chapters: Vec::new(),
             audio_tracks: Vec::new(),
@@ -1061,10 +1063,12 @@ struct PendingLoadState {
     desired_item_id: String,
     desired_external_subtitles: Vec<String>,
     desired_preferred_audio_lang: String,
+    desired_preferred_subtitle_lang: String,
     active_entry_id: Option<i64>,
     active_seq: u64,
     loaded_item_id: Option<String>,
     audio_pref_applied: bool,
+    sub_pref_applied: bool,
     file_ready: bool,
 }
 
@@ -1074,6 +1078,7 @@ enum MpvCommand {
         start_secs: Option<f64>,
         alang_hint: String,
         slang_hint: String,
+        sub_scale: f64,
     },
     Cmd(Vec<String>),
     SetPropStr(String, String),
@@ -1240,10 +1245,12 @@ impl MpvPlayer {
                             start_secs,
                             alang_hint,
                             slang_hint,
+                            sub_scale,
                         } => {
                             let _ = set_mpv_prop_str(&api_cmd, handle_addr, "alang", &alang_hint);
                             let _ = set_mpv_prop_str(&api_cmd, handle_addr, "slang", &slang_hint);
                             let _ = set_mpv_prop_double(&api_cmd, handle_addr, "sub-delay", 0.0);
+                            let _ = set_mpv_prop_double(&api_cmd, handle_addr, "sub-scale", sub_scale);
                             // Apply resume offset natively via mpv's `start` option (`MPV-01`)
                             let start_opt = match start_secs {
                                 Some(s) if s > 1.0 => format!("+{s:.2}"),
@@ -1387,10 +1394,20 @@ impl MpvPlayer {
                                         std::mem::take(&mut p.desired_external_subtitles),
                                         p.desired_preferred_audio_lang.clone(),
                                         p.audio_pref_applied,
+                                        p.desired_preferred_subtitle_lang.clone(),
+                                        p.sub_pref_applied,
                                     ))
                                 }
                             };
-                            let Some((loaded_item_id, ext_subs, pref_lang, already_applied)) = load_info else {
+                            let Some((
+                                loaded_item_id,
+                                ext_subs,
+                                pref_lang,
+                                already_applied,
+                                pref_sub_lang,
+                                sub_already_applied,
+                            )) = load_info
+                            else {
                                 continue;
                             };
 
@@ -1422,6 +1439,47 @@ impl MpvPlayer {
                                             "aid",
                                             &chosen_id.to_string(),
                                         );
+                                        let refreshed = read_tracks(&api_bg, handle_addr);
+                                        audio = refreshed.0;
+                                        subs = refreshed.1;
+                                    }
+                                }
+                            }
+                            if !sub_already_applied && (!subs.is_empty() || pref_sub_lang == "off") {
+                                if let Ok(mut p) = pend_bg.lock() {
+                                    p.sub_pref_applied = true;
+                                }
+                                if let Some(chosen_sub) = select_preferred_subtitle_track(
+                                    &subs,
+                                    &pref_sub_lang,
+                                    crate::i18n::lang(),
+                                ) {
+                                    let active_sid = subs.iter().find(|t| t.selected).map(|t| t.id);
+                                    if active_sid != chosen_sub {
+                                        match chosen_sub {
+                                            Some(tid) => {
+                                                let _ = set_mpv_prop_flag(
+                                                    &api_bg,
+                                                    handle_addr,
+                                                    "sub-visibility",
+                                                    true,
+                                                );
+                                                let _ = set_mpv_prop_str(
+                                                    &api_bg,
+                                                    handle_addr,
+                                                    "sid",
+                                                    &tid.to_string(),
+                                                );
+                                            }
+                                            None => {
+                                                let _ = set_mpv_prop_str(
+                                                    &api_bg,
+                                                    handle_addr,
+                                                    "sid",
+                                                    "no",
+                                                );
+                                            }
+                                        }
                                         let refreshed = read_tracks(&api_bg, handle_addr);
                                         audio = refreshed.0;
                                         subs = refreshed.1;
@@ -1627,39 +1685,98 @@ impl MpvPlayer {
                                     OBS_TRACK_LIST | OBS_AID | OBS_SID => {
                                         let (mut audio, mut subs) =
                                             read_tracks(&api_bg, handle_addr);
-                                        if ev.reply_userdata == OBS_TRACK_LIST && audio.len() > 1 {
-                                            let pref_to_apply = {
-                                                let mut p = pend_bg
-                                                    .lock()
-                                                    .unwrap_or_else(|e| e.into_inner());
-                                                if !p.audio_pref_applied {
-                                                    p.audio_pref_applied = true;
-                                                    Some(p.desired_preferred_audio_lang.clone())
-                                                } else {
-                                                    None
+                                        if ev.reply_userdata == OBS_TRACK_LIST {
+                                            if audio.len() > 1 {
+                                                let pref_to_apply = {
+                                                    let mut p = pend_bg
+                                                        .lock()
+                                                        .unwrap_or_else(|e| e.into_inner());
+                                                    if !p.audio_pref_applied {
+                                                        p.audio_pref_applied = true;
+                                                        Some(p.desired_preferred_audio_lang.clone())
+                                                    } else {
+                                                        None
+                                                    }
+                                                };
+                                                if let Some(pref_lang) = pref_to_apply {
+                                                    let active_id =
+                                                        audio.iter().find(|t| t.selected).map(|t| t.id);
+                                                    if let Some(chosen_id) =
+                                                        select_preferred_audio_track(
+                                                            &audio,
+                                                            &pref_lang,
+                                                            crate::i18n::lang(),
+                                                        )
+                                                    {
+                                                        if active_id != Some(chosen_id) {
+                                                            let _ = set_mpv_prop_str(
+                                                                &api_bg,
+                                                                handle_addr,
+                                                                "aid",
+                                                                &chosen_id.to_string(),
+                                                            );
+                                                            let refreshed =
+                                                                read_tracks(&api_bg, handle_addr);
+                                                            audio = refreshed.0;
+                                                            subs = refreshed.1;
+                                                        }
+                                                    }
                                                 }
-                                            };
-                                            if let Some(pref_lang) = pref_to_apply {
-                                                let active_id =
-                                                    audio.iter().find(|t| t.selected).map(|t| t.id);
-                                                if let Some(chosen_id) =
-                                                    select_preferred_audio_track(
-                                                        &audio,
-                                                        &pref_lang,
-                                                        crate::i18n::lang(),
-                                                    )
-                                                {
-                                                    if active_id != Some(chosen_id) {
-                                                        let _ = set_mpv_prop_str(
-                                                            &api_bg,
-                                                            handle_addr,
-                                                            "aid",
-                                                            &chosen_id.to_string(),
-                                                        );
-                                                        let refreshed =
-                                                            read_tracks(&api_bg, handle_addr);
-                                                        audio = refreshed.0;
-                                                        subs = refreshed.1;
+                                            }
+                                            if !subs.is_empty() {
+                                                let sub_pref_to_apply = {
+                                                    let mut p = pend_bg
+                                                        .lock()
+                                                        .unwrap_or_else(|e| e.into_inner());
+                                                    if !p.sub_pref_applied {
+                                                        p.sub_pref_applied = true;
+                                                        Some(p.desired_preferred_subtitle_lang.clone())
+                                                    } else {
+                                                        None
+                                                    }
+                                                };
+                                                if let Some(pref_sub) = sub_pref_to_apply {
+                                                    if let Some(chosen_sub) =
+                                                        select_preferred_subtitle_track(
+                                                            &subs,
+                                                            &pref_sub,
+                                                            crate::i18n::lang(),
+                                                        )
+                                                    {
+                                                        let active_sid = subs
+                                                            .iter()
+                                                            .find(|t| t.selected)
+                                                            .map(|t| t.id);
+                                                        if active_sid != chosen_sub {
+                                                            match chosen_sub {
+                                                                Some(tid) => {
+                                                                    let _ = set_mpv_prop_flag(
+                                                                        &api_bg,
+                                                                        handle_addr,
+                                                                        "sub-visibility",
+                                                                        true,
+                                                                    );
+                                                                    let _ = set_mpv_prop_str(
+                                                                        &api_bg,
+                                                                        handle_addr,
+                                                                        "sid",
+                                                                        &tid.to_string(),
+                                                                    );
+                                                                }
+                                                                None => {
+                                                                    let _ = set_mpv_prop_str(
+                                                                        &api_bg,
+                                                                        handle_addr,
+                                                                        "sid",
+                                                                        "no",
+                                                                    );
+                                                                }
+                                                            }
+                                                            let refreshed =
+                                                                read_tracks(&api_bg, handle_addr);
+                                                            audio = refreshed.0;
+                                                            subs = refreshed.1;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1811,8 +1928,12 @@ impl MpvPlayer {
         start_secs: Option<f64>,
         external_subtitles: Vec<String>,
         preferred_audio_lang: &str,
+        preferred_subtitle_lang: &str,
+        subtitle_scale: f64,
     ) -> Result<(), String> {
         let normalized_pref = crate::models::normalize_preferred_audio_lang(preferred_audio_lang);
+        let normalized_sub_pref = crate::models::normalize_preferred_subtitle_lang(preferred_subtitle_lang);
+        let clamped_sub_scale = crate::models::clamp_subtitle_scale(subtitle_scale);
         let next_seq = self.load_seq_counter.fetch_add(1, Ordering::AcqRel) + 1;
         {
             let mut p = self.pending_load.lock().unwrap_or_else(|e| e.into_inner());
@@ -1820,7 +1941,9 @@ impl MpvPlayer {
             p.desired_item_id = item_id.to_string();
             p.desired_external_subtitles = external_subtitles;
             p.desired_preferred_audio_lang = normalized_pref.to_string();
+            p.desired_preferred_subtitle_lang = normalized_sub_pref.to_string();
             p.audio_pref_applied = false;
+            p.sub_pref_applied = false;
             p.file_ready = false;
         }
         let alang_hint = match normalized_pref {
@@ -1834,6 +1957,17 @@ impl MpvPlayer {
             "default" => "",
             _ => crate::i18n::alang_default(),
         };
+        let slang_hint = match normalized_sub_pref {
+            "fr" => "fr,fre,fra",
+            "en" => "en,eng",
+            "es" => "es,spa",
+            "pt" => "pt,por",
+            "de" => "de,deu,ger",
+            "it" => "it,ita",
+            "ja" => "ja,jpn",
+            "off" => "",
+            _ => crate::i18n::slang_default(),
+        };
         {
             if let Ok(mut st) = self.snapshot.lock() {
                 st.active = true;
@@ -1843,6 +1977,7 @@ impl MpvPlayer {
                 st.position_secs = start_secs.unwrap_or(0.0).max(0.0);
                 st.duration_secs = 0.0;
                 st.sub_delay_secs = 0.0;
+                st.sub_scale = clamped_sub_scale;
                 st.markers = PlaybackMarkers::default();
                 st.chapters.clear();
                 st.audio_tracks.clear();
@@ -1853,7 +1988,8 @@ impl MpvPlayer {
             video_path: video_path.to_string(),
             start_secs: start_secs.filter(|s| *s > 1.0),
             alang_hint: alang_hint.to_string(),
-            slang_hint: crate::i18n::slang_default().to_string(),
+            slang_hint: slang_hint.to_string(),
+            sub_scale: clamped_sub_scale,
         })
     }
 
@@ -1937,7 +2073,19 @@ impl MpvPlayer {
     }
 
     pub fn set_subtitle_track(&self, id: Option<i64>) -> Result<(), String> {
+        if let Ok(mut p) = self.pending_load.lock() {
+            p.sub_pref_applied = true;
+        }
         self.enqueue(MpvCommand::SetSubtitleTrack(id))
+    }
+
+    pub fn set_sub_scale(&self, scale: f64) -> Result<f64, String> {
+        let clamped = crate::models::clamp_subtitle_scale(scale);
+        self.enqueue(MpvCommand::SetPropDouble("sub-scale".to_string(), clamped))?;
+        if let Ok(mut st) = self.snapshot.lock() {
+            st.sub_scale = clamped;
+        }
+        Ok(clamped)
     }
 
     pub fn toggle_subtitles(&self) -> Result<(), String> {
@@ -1948,6 +2096,9 @@ impl MpvPlayer {
     }
 
     pub fn add_external_subtitle(&self, path: &str) -> Result<(), String> {
+        if let Ok(mut p) = self.pending_load.lock() {
+            p.sub_pref_applied = true;
+        }
         self.enqueue(MpvCommand::Cmd(vec![
             "sub-add".to_string(),
             path.to_string(),
@@ -2609,6 +2760,133 @@ pub fn select_preferred_audio_track(
     }
 }
 
+/// Deterministic subtitle track selector supporting `"default"`, `"off"`, `"forced"`, and explicit languages.
+/// - Returns `None` when the file's original default subtitle selection should be preserved.
+/// - Returns `Some(None)` to disable subtitles (`sid=no`).
+/// - Returns `Some(Some(id))` to select a specific subtitle track.
+pub fn select_preferred_subtitle_track(
+    tracks: &[PlayerTrack],
+    preference: &str,
+    active_lang: crate::i18n::Lang,
+) -> Option<Option<i64>> {
+    let pref = crate::models::normalize_preferred_subtitle_lang(preference);
+    if pref == "default" {
+        return None;
+    }
+    if pref == "off" {
+        return Some(None);
+    }
+    if tracks.is_empty() {
+        return if pref == "forced" { Some(None) } else { None };
+    }
+
+    let matches_lang = |track: &PlayerTrack, code: &str| -> bool {
+        let lang_norm = fold_ascii_lower(track.lang.trim());
+        let title_norm = fold_ascii_lower(track.title.trim());
+        let tokens: Vec<&str> = title_norm
+            .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+            .filter(|s| !s.is_empty())
+            .collect();
+        let lang_codes: &[&str] = match code {
+            "fr" => &["fr", "fre", "fra", "fr-fr", "fr_fr", "fr-ca", "fr_ca", "fr-be", "fr-ch"],
+            "en" => &["en", "eng", "en-us", "en_us", "en-gb", "en_gb"],
+            "es" => &["es", "spa", "es-es", "es-la", "es-mx", "es-419"],
+            "pt" => &["pt", "por", "pt-br", "pt_br", "pt-pt", "pt_pt"],
+            "de" => &["de", "deu", "ger", "de-de", "de-at", "de-ch"],
+            "it" => &["it", "ita", "it-it", "it-ch"],
+            "ja" => &["ja", "jpn", "jp", "ja-jp"],
+            _ => &[],
+        };
+        let text_tokens: &[&str] = match code {
+            "fr" => &["fr", "fre", "fra", "french", "francais", "francaise", "vf", "vff", "vfq"],
+            "en" => &["eng", "english", "anglais", "anglaise"],
+            "es" => &["spa", "spanish", "espanol", "espagnol", "castellano", "latino"],
+            "pt" => &["por", "portuguese", "portugues", "portugais", "brasileiro", "brazilian"],
+            "de" => &["deu", "ger", "german", "deutsch", "allemand", "tedesco"],
+            "it" => &["ita", "italian", "italiano", "italien", "italienisch"],
+            "ja" => &["jpn", "japanese", "japonais", "japones", "japanisch", "giapponese"],
+            _ => &[],
+        };
+        lang_codes.contains(&lang_norm.as_str())
+            || text_tokens.iter().any(|t| tokens.contains(t))
+    };
+
+    let is_forced = |track: &PlayerTrack| -> bool {
+        let norm = fold_ascii_lower(track.title.trim());
+        norm.contains("forced")
+            || norm.contains("force")
+            || norm.contains("forzado")
+            || norm.contains("forzati")
+            || norm.contains("forcado")
+            || norm.contains("erzwungen")
+            || norm.contains("signs")
+            || norm.contains("songs")
+    };
+
+    let is_sdh_or_commentary = |track: &PlayerTrack| -> bool {
+        let norm = fold_ascii_lower(track.title.trim());
+        norm.contains("sdh")
+            || norm.contains("cc")
+            || norm.contains("hearing impaired")
+            || norm.contains("malentendant")
+            || norm.contains("sourd")
+            || norm.contains("commentary")
+            || norm.contains("commentaire")
+    };
+
+    if pref == "forced" {
+        let ui_code = match active_lang {
+            crate::i18n::Lang::Fr => "fr",
+            crate::i18n::Lang::Es => "es",
+            crate::i18n::Lang::Pt => "pt",
+            crate::i18n::Lang::De => "de",
+            crate::i18n::Lang::It => "it",
+            crate::i18n::Lang::En => "en",
+        };
+        let mut best: Option<(i32, i64)> = None;
+        for t in tracks {
+            if !is_forced(t) {
+                continue;
+            }
+            let mut score = 50;
+            if matches_lang(t, ui_code) {
+                score += 100;
+            }
+            if t.default_track {
+                score += 5;
+            }
+            if best.map(|(bs, _)| score > bs).unwrap_or(true) {
+                best = Some((score, t.id));
+            }
+        }
+        return Some(best.map(|(_, id)| id));
+    }
+
+    let mut best: Option<(i32, i64)> = None;
+    for t in tracks {
+        if !matches_lang(t, pref) {
+            continue;
+        }
+        let mut score = 100;
+        if is_forced(t) {
+            score -= 45;
+        }
+        if is_sdh_or_commentary(t) {
+            score -= 25;
+        }
+        if t.external {
+            score += 10;
+        }
+        if t.default_track {
+            score += 3;
+        }
+        if best.map(|(bs, _)| score > bs).unwrap_or(true) {
+            best = Some((score, t.id));
+        }
+    }
+    best.map(|(_, id)| Some(id))
+}
+
 pub fn parse_mpv_track_list_json(raw_json: &str) -> (Vec<PlayerTrack>, Vec<PlayerTrack>) {
     let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(raw_json) else {
         return (Vec::new(), Vec::new());
@@ -2810,6 +3088,38 @@ mod tests {
         ];
         assert_eq!(select_preferred_audio_track(&en_canada, "en", crate::i18n::Lang::En), Some(1));
         assert_eq!(select_preferred_audio_track(&en_canada, "fr_vff", crate::i18n::Lang::Fr), Some(3));
+    }
+
+    #[test]
+    fn selects_preferred_subtitle_track_accurately() {
+        let mk = |id: i64, lang: &str, title: &str, default_track: bool, external: bool| PlayerTrack {
+            id,
+            track_type: "sub".to_string(),
+            title: title.to_string(),
+            lang: lang.to_string(),
+            codec: "subrip".to_string(),
+            selected: false,
+            default_track,
+            external,
+        };
+        let tracks = vec![
+            mk(1, "fre", "Français (Forced)", true, false),
+            mk(2, "fre", "Français (Complet)", false, false),
+            mk(3, "fre", "Français (SDH)", false, false),
+            mk(4, "eng", "English", false, false),
+            mk(5, "eng", "English (Forced)", false, false),
+        ];
+        assert_eq!(select_preferred_subtitle_track(&tracks, "default", crate::i18n::Lang::Fr), None);
+        assert_eq!(select_preferred_subtitle_track(&tracks, "off", crate::i18n::Lang::Fr), Some(None));
+        assert_eq!(select_preferred_subtitle_track(&tracks, "forced", crate::i18n::Lang::Fr), Some(Some(1)));
+        assert_eq!(select_preferred_subtitle_track(&tracks, "forced", crate::i18n::Lang::En), Some(Some(5)));
+        assert_eq!(select_preferred_subtitle_track(&tracks, "fr", crate::i18n::Lang::Fr), Some(Some(2)));
+        assert_eq!(select_preferred_subtitle_track(&tracks, "en", crate::i18n::Lang::Fr), Some(Some(4)));
+        assert_eq!(select_preferred_subtitle_track(&tracks, "de", crate::i18n::Lang::Fr), None);
+        assert_eq!(crate::models::clamp_subtitle_scale(1.25), 1.25);
+        assert_eq!(crate::models::clamp_subtitle_scale(0.1), 0.5);
+        assert_eq!(crate::models::clamp_subtitle_scale(9.0), 2.0);
+        assert_eq!(crate::models::clamp_subtitle_scale(f64::NAN), 1.0);
     }
 
     #[test]

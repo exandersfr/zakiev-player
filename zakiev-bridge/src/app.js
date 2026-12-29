@@ -27,6 +27,24 @@
       updatePatchAvailableDyn: "Correctif disponible pour v{current} (patch #{patch})",
       updateSubtitle: "Mise à jour officielle vérifiée (SHA-256) • Redémarrage automatique.",
       btnInstallUpdate: "Installer maintenant",
+      btnInstallAnyway: "Installer quand même",
+      updateConnectedWarnOne: "⚠ 1 appareil connecté. Installer maintenant interrompra sa connexion.",
+      updateConnectedWarnMany: "⚠ {count} appareils connectés. Installer maintenant interrompra leurs connexions.",
+      cfgUpdateAutoInstalling: "Mise à jour détectée — téléchargement et installation automatiques...",
+      cfgSubLangLabel: "Langue des sous-titres préférée (lecteur PC)",
+      cfgSubLangHint: "Choisit automatiquement la piste sous-titres correspondante à l'ouverture, sans écraser tes choix manuels.",
+      subLangOff: "Désactivés",
+      subLangForced: "Forcés uniquement",
+      subLangFr: "Français (FR)",
+      cfgAutoScanLabel: "Détection auto des nouveaux fichiers (toutes les 5 min)",
+      cfgAutoScanHint: "Ajoute automatiquement les nouveaux films et épisodes de tes dossiers surveillés en arrière-plan.",
+      cfgWatchedFoldersLabel: "Dossiers surveillés",
+      cfgWatchedFoldersHint: "Retirer un dossier arrête sa surveillance automatique sans supprimer les fichiers de ton disque.",
+      cfgWatchedFoldersEmpty: "Aucun dossier surveillé pour l'instant (ajoute-en via + Dossier).",
+      btnRemoveFolderTitle: "Retirer de la surveillance",
+      continueWatchingTitle: "Reprendre la lecture",
+      continueRemaining: "{time} restantes",
+      btnOpenFolder: "Ouvrir le dossier",
       btnReleasePage: "Voir sur GitHub",
       preparing: "Préparation...",
       lanStatusActive: "Serveur LAN actif — prêt pour Zakiev Player",
@@ -250,6 +268,24 @@
       updatePatchAvailableDyn: "Hotfix available for v{current} (patch #{patch})",
       updateSubtitle: "Verified official update (SHA-256) • Automatic restart.",
       btnInstallUpdate: "Install now",
+      btnInstallAnyway: "Install anyway",
+      updateConnectedWarnOne: "⚠ 1 device connected. Installing now will interrupt its connection.",
+      updateConnectedWarnMany: "⚠ {count} devices connected. Installing now will interrupt their connections.",
+      cfgUpdateAutoInstalling: "Update found — downloading and installing automatically...",
+      cfgSubLangLabel: "Preferred subtitle language (PC player)",
+      cfgSubLangHint: "Automatically selects the matching subtitle track on open without overriding manual picks.",
+      subLangOff: "Off",
+      subLangForced: "Forced only",
+      subLangFr: "French (FR)",
+      cfgAutoScanLabel: "Auto-detect new files (every 5 min)",
+      cfgAutoScanHint: "Automatically adds new movies and episodes from your watched folders in the background.",
+      cfgWatchedFoldersLabel: "Watched folders",
+      cfgWatchedFoldersHint: "Removing a folder stops automatic watching without deleting any files from your disk.",
+      cfgWatchedFoldersEmpty: "No watched folders yet (add one via + Folder).",
+      btnRemoveFolderTitle: "Remove from watching",
+      continueWatchingTitle: "Continue watching",
+      continueRemaining: "{time} left",
+      btnOpenFolder: "Open folder",
       btnReleasePage: "View on GitHub",
       preparing: "Preparing...",
       lanStatusActive: "LAN server active — ready for Zakiev Player",
@@ -473,6 +509,24 @@
       updatePatchAvailableDyn: "Corrección disponible para v{current} (parche #{patch})",
       updateSubtitle: "Actualización oficial verificada (SHA-256) • Reinicio automático.",
       btnInstallUpdate: "Instalar ahora",
+      btnInstallAnyway: "Instalar de todos modos",
+      updateConnectedWarnOne: "⚠ 1 dispositivo conectado. Instalar ahora interrumpirá su conexión.",
+      updateConnectedWarnMany: "⚠ {count} dispositivos conectados. Instalar ahora interrumpirá sus conexiones.",
+      cfgUpdateAutoInstalling: "Actualización detectada — descargando e instalando automáticamente...",
+      cfgSubLangLabel: "Idioma de subtítulos preferido (reproductor PC)",
+      cfgSubLangHint: "Selecciona automáticamente la pista de subtítulos correspondiente al abrir, sin sobrescribir tu elección.",
+      subLangOff: "Desactivados",
+      subLangForced: "Solo forzados",
+      subLangFr: "Francés (FR)",
+      cfgAutoScanLabel: "Detección automática de nuevos archivos (cada 5 min)",
+      cfgAutoScanHint: "Añade automáticamente las nuevas películas y episodios de tus carpetas supervisadas en segundo plano.",
+      cfgWatchedFoldersLabel: "Carpetas supervisadas",
+      cfgWatchedFoldersHint: "Quitar una carpeta detiene su supervisión automática sin borrar ningún archivo del disco.",
+      cfgWatchedFoldersEmpty: "Aún no hay carpetas supervisadas (añade una con + Carpeta).",
+      btnRemoveFolderTitle: "Quitar de la supervisión",
+      continueWatchingTitle: "Seguir viendo",
+      continueRemaining: "{time} restantes",
+      btnOpenFolder: "Abrir carpeta",
       btnReleasePage: "Ver en GitHub",
       preparing: "Preparando...",
       lanStatusActive: "Servidor LAN activo — listo para Zakiev Player",
@@ -696,6 +750,24 @@
       updatePatchAvailableDyn: "Correção disponível para v{current} (patch #{patch})",
       updateSubtitle: "Atualização oficial verificada (SHA-256) • Reinício automático.",
       btnInstallUpdate: "Instalar agora",
+      btnInstallAnyway: "Instalar mesmo assim",
+      updateConnectedWarnOne: "⚠ 1 dispositivo conectado. Instalar agora interromperá a conexão.",
+      updateConnectedWarnMany: "⚠ {count} dispositivos conectados. Instalar agora interromperá as conexões.",
+      cfgUpdateAutoInstalling: "Atualização detectada — baixando e instalando automaticamente...",
+      cfgSubLangLabel: "Idioma de legendas preferido (player PC)",
+      cfgSubLangHint: "Seleciona automaticamente a faixa de legenda correspondente ao abrir, sem sobrescrever escolhas manuais.",
+      subLangOff: "Desativadas",
+      subLangForced: "Somente forçadas",
+      subLangFr: "Francês (FR)",
+      cfgAutoScanLabel: "Detecção automática de novos arquivos (a cada 5 min)",
+      cfgAutoScanHint: "Adiciona automaticamente novos filmes e episódios das suas pastas monitoradas em segundo plano.",
+      cfgWatchedFoldersLabel: "Pastas monitoradas",
+      cfgWatchedFoldersHint: "Remover uma pasta interrompe o monitoramento automático sem apagar nenhum arquivo do disco.",
+      cfgWatchedFoldersEmpty: "Nenhuma pasta monitorada ainda (adicione via + Pasta).",
+      btnRemoveFolderTitle: "Remover do monitoramento",
+      continueWatchingTitle: "Continuar assistindo",
+      continueRemaining: "{time} restantes",
+      btnOpenFolder: "Abrir pasta",
       btnReleasePage: "Ver no GitHub",
       preparing: "Preparando...",
       lanStatusActive: "Servidor LAN ativo — pronto para o Zakiev Player",
@@ -919,6 +991,24 @@
       updatePatchAvailableDyn: "Hotfix für v{current} verfügbar (Patch #{patch})",
       updateSubtitle: "Verifiziertes offizielles Update (SHA-256) • Automatischer Neustart.",
       btnInstallUpdate: "Jetzt installieren",
+      btnInstallAnyway: "Trotzdem installieren",
+      updateConnectedWarnOne: "⚠ 1 Gerät verbunden. Eine Installation unterbricht die Verbindung.",
+      updateConnectedWarnMany: "⚠ {count} Geräte verbunden. Eine Installation unterbricht ihre Verbindungen.",
+      cfgUpdateAutoInstalling: "Update gefunden — wird automatisch heruntergeladen und installiert...",
+      cfgSubLangLabel: "Bevorzugte Untertitelsprache (PC-Player)",
+      cfgSubLangHint: "Wählt beim Öffnen automatisch die passende Untertitelspur, ohne manuelle Auswahl zu überschreiben.",
+      subLangOff: "Aus",
+      subLangForced: "Nur erzwungene",
+      subLangFr: "Französisch (FR)",
+      cfgAutoScanLabel: "Neue Dateien automatisch erkennen (alle 5 Min.)",
+      cfgAutoScanHint: "Fügt neue Filme und Episoden aus deinen überwachten Ordnern automatisch im Hintergrund hinzu.",
+      cfgWatchedFoldersLabel: "Überwachte Ordner",
+      cfgWatchedFoldersHint: "Das Entfernen eines Ordners stoppt die automatische Überwachung, ohne Dateien von der Festplatte zu löschen.",
+      cfgWatchedFoldersEmpty: "Noch keine überwachten Ordner (über + Ordner hinzufügen).",
+      btnRemoveFolderTitle: "Aus Überwachung entfernen",
+      continueWatchingTitle: "Weiterschauen",
+      continueRemaining: "{time} verbleibend",
+      btnOpenFolder: "Ordner öffnen",
       btnReleasePage: "Auf GitHub ansehen",
       preparing: "Vorbereitung...",
       lanStatusActive: "LAN-Server aktiv — bereit für Zakiev Player",
@@ -1142,6 +1232,24 @@
       updatePatchAvailableDyn: "Correzione disponibile per v{current} (patch #{patch})",
       updateSubtitle: "Aggiornamento ufficiale verificato (SHA-256) • Riavvio automatico.",
       btnInstallUpdate: "Installa ora",
+      btnInstallAnyway: "Installa comunque",
+      updateConnectedWarnOne: "⚠ 1 dispositivo connesso. Installare ora interromperà la connessione.",
+      updateConnectedWarnMany: "⚠ {count} dispositivi connessi. Installare ora interromperà le connessioni.",
+      cfgUpdateAutoInstalling: "Aggiornamento trovato — download e installazione automatici...",
+      cfgSubLangLabel: "Lingua sottotitoli preferita (lettore PC)",
+      cfgSubLangHint: "Seleziona automaticamente la traccia sottotitoli corrispondente all'apertura, senza sovrascrivere le scelte manuali.",
+      subLangOff: "Disattivati",
+      subLangForced: "Solo forzati",
+      subLangFr: "Francese (FR)",
+      cfgAutoScanLabel: "Rilevamento automatico nuovi file (ogni 5 min)",
+      cfgAutoScanHint: "Aggiunge automaticamente i nuovi film ed episodi dalle cartelle monitorate in background.",
+      cfgWatchedFoldersLabel: "Cartelle monitorate",
+      cfgWatchedFoldersHint: "Rimuovere una cartella interrompe il monitoraggio automatico senza eliminare file dal disco.",
+      cfgWatchedFoldersEmpty: "Nessuna cartella monitorata al momento (aggiungine una con + Cartella).",
+      btnRemoveFolderTitle: "Rimuovi dal monitoraggio",
+      continueWatchingTitle: "Continua a guardare",
+      continueRemaining: "{time} rimanenti",
+      btnOpenFolder: "Apri cartella",
       btnReleasePage: "Vedi su GitHub",
       preparing: "Preparazione...",
       lanStatusActive: "Server LAN attivo — pronto per Zakiev Player",
@@ -1404,7 +1512,10 @@
     hasCustomTmdb: false,
     uiLanguage: "auto",
     preferredAudioLang: "auto",
+    preferredSubtitleLang: "default",
     autoPlayNextEpisode: true,
+    autoScanFolders: true,
+    watchedFolders: [],
     minimizeToTray: true,
     launchAtStartup: false,
     officialRepo: "exandersfr/zakiev-player",
@@ -1429,6 +1540,8 @@
     // { mode: "detail", itemId: string, backSeriesKey?: string, backSeasonNumber?: number }
     nav: { mode: "root" },
     updateInfo: null,
+    updateAutoInstalling: false,
+    updateConnectedWarn: 0,
     engineStatus: null,
     pendingPlayItemId: null,
     tmdbTargetId: null,
@@ -1844,8 +1957,14 @@
     const banner = document.getElementById("updateBanner");
     const info = state.updateInfo;
     const statusEl = document.getElementById("cfgUpdateStatus");
+    const subtitleEl = document.getElementById("updateSubtitle");
+    const installBtn = document.getElementById("btnInstallUpdate");
+    const warnBox = document.getElementById("cfgUpdateWarnBox");
+    const warnText = document.getElementById("cfgUpdateWarnText");
+    const modalInstallBtn = document.getElementById("btnInstallUpdateModal");
     if (!info) {
       banner.classList.remove("visible");
+      if (warnBox) warnBox.classList.remove("visible");
       return;
     }
     if (info.hasUpdate) {
@@ -1861,16 +1980,125 @@
           });
       document.getElementById("updateTitle").textContent = titleText;
       const canSilent = Boolean(info.downloadUrl && info.checksumsUrl);
-      document.getElementById("btnInstallUpdate").style.display = canSilent ? "inline-flex" : "none";
-      statusEl.textContent = info.isMicroPatch && info.latestPatchRev
-        ? titleText
-        : t("cfgUpdateNewAvailable", { latest: info.latestVersion });
+      installBtn.style.display = canSilent ? "inline-flex" : "none";
+      const connectedWarn = Number(state.updateConnectedWarn || 0);
+      const showWarn = canSilent && !state.updateAutoInstalling && connectedWarn > 0;
+      if (showWarn) {
+        const msg = connectedWarn === 1
+          ? t("updateConnectedWarnOne")
+          : t("updateConnectedWarnMany", { count: connectedWarn });
+        subtitleEl.textContent = msg;
+        subtitleEl.style.color = "#fde68a";
+        subtitleEl.style.fontWeight = "600";
+        installBtn.textContent = t("btnInstallAnyway");
+        if (warnBox && warnText) {
+          warnText.textContent = msg;
+          warnBox.classList.add("visible");
+        }
+        if (modalInstallBtn) modalInstallBtn.disabled = false;
+      } else {
+        subtitleEl.textContent = t("updateSubtitle");
+        subtitleEl.style.color = "#d6dce8";
+        subtitleEl.style.fontWeight = "";
+        installBtn.textContent = t("btnInstallUpdate");
+        if (warnBox) warnBox.classList.remove("visible");
+      }
+      if (state.updateAutoInstalling) {
+        installBtn.disabled = true;
+        document.getElementById("updateProgressWrap").classList.add("visible");
+        statusEl.textContent = t("cfgUpdateAutoInstalling");
+      } else {
+        statusEl.textContent = info.isMicroPatch && info.latestPatchRev
+          ? titleText
+          : t("cfgUpdateNewAvailable", { latest: info.latestVersion });
+      }
     } else {
       banner.classList.remove("visible");
+      if (warnBox) warnBox.classList.remove("visible");
       statusEl.textContent = info.error
         ? info.error
         : t("cfgUpdateUpToDate", { current: info.currentVersion });
     }
+  }
+
+  function renderWatchedFoldersList() {
+    const el = document.getElementById("cfgWatchedFolders");
+    if (!el) return;
+    const list = Array.isArray(state.watchedFolders) ? state.watchedFolders : [];
+    if (list.length === 0) {
+      el.innerHTML = `<div class="field-hint" style="margin-top:0;">${escapeHtml(t("cfgWatchedFoldersEmpty"))}</div>`;
+      return;
+    }
+    el.innerHTML = list.map((folder) => `
+      <div class="watched-folder-row">
+        <span class="watched-folder-path" title="${escapeHtml(folder)}">${escapeHtml(folder)}</span>
+        <button type="button" class="watched-folder-remove" data-remove-folder="${escapeHtml(folder)}" title="${escapeHtml(t("btnRemoveFolderTitle"))}">&times;</button>
+      </div>
+    `).join("");
+  }
+
+  function renderContinueWatchingRow() {
+    if (state.search.trim() || state.filter !== "all") return "";
+    const scoped = getScopedItems();
+    const inProgress = scoped
+      .filter((item) => {
+        if (!item.isAvailable) return false;
+        const p = item.progress;
+        if (!p || !p.positionMs || p.positionMs <= 5000) return false;
+        if (p.durationMs > 0 && p.positionMs / p.durationMs >= 0.95) return false;
+        return true;
+      })
+      .sort((a, b) => (b.progress?.updatedAt || 0) - (a.progress?.updatedAt || 0))
+      .slice(0, 12);
+
+    if (inProgress.length === 0) return "";
+    const showPcBadges = getVisiblePeers().length > 0 && state.selectedPc === "all";
+
+    const cards = inProgress.map((item) => {
+      const m = item.tmdb;
+      const baseTitle = m?.title || item.parsedSeriesTitle || item.title;
+      const sn = m?.seasonNumber ?? item.parsedSeason;
+      const en = m?.episodeNumber ?? item.parsedEpisode;
+      const code = sn != null && en != null
+        ? `S${String(sn).padStart(2, "0")}E${String(en).padStart(2, "0")}`
+        : "";
+      const thumbUrl = isSafeTmdbImg(m?.stillUrl)
+        ? m.stillUrl
+        : (isSafeTmdbImg(m?.backdropUrl) ? m.backdropUrl : toGridPosterUrl(m?.posterUrl));
+      const thumb = thumbUrl
+        ? `<img src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" />`
+        : escapeHtml(code || item.extension || "VID");
+      const p = item.progress;
+      const remMs = p.durationMs > p.positionMs ? p.durationMs - p.positionMs : 0;
+      const subParts = [];
+      if (code) subParts.push(code);
+      if (remMs > 0) subParts.push(t("continueRemaining", { time: formatClockMs(remMs) }));
+      else subParts.push(formatClockMs(p.positionMs));
+      if (showPcBadges) subParts.push(item.sourcePeerId ? item.sourcePeerName : t("pcThisPc"));
+      return `
+        <article class="continue-card" data-continue-play="${escapeHtml(item.id)}" title="${escapeHtml(baseTitle)}">
+          <div class="continue-thumb">
+            ${thumb}
+            <div class="poster-scrim"></div>
+            <div class="continue-play-pill">▶</div>
+          </div>
+          <div data-progress-slot="${escapeHtml(item.id)}">${renderWatchProgressBar(item.progress)}</div>
+          <div class="continue-body">
+            <div class="continue-card-title">${escapeHtml(baseTitle)}</div>
+            <div class="continue-card-sub">${escapeHtml(subParts.join(" • "))}</div>
+          </div>
+        </article>
+      `;
+    }).join("");
+
+    return `
+      <section class="continue-section" id="continueWatchingSection">
+        <div class="continue-header">
+          <div class="continue-title">${escapeHtml(t("continueWatchingTitle"))}</div>
+        </div>
+        <div class="continue-row">${cards}</div>
+      </section>
+    `;
   }
 
   function renderRootMosaic(entries) {
@@ -2327,7 +2555,8 @@
       : `<div class="detail-path">${escapeHtml(item.filePath)}</div>`;
     const localDetailBtns = isRemote
       ? ""
-      : `<button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
+      : `${item.isAvailable ? `<button class="btn btn-sm" data-action="open-folder" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnOpenFolder"))}</button>` : ""}
+         <button class="btn btn-sm" data-action="tmdb" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnFixTmdb"))}</button>
          <button class="btn btn-danger btn-sm" data-action="remove" data-id="${escapeHtml(item.id)}">${escapeHtml(t("btnRemoveCatalog"))}</button>`;
 
     return `
@@ -2432,6 +2661,9 @@
     }
     if (needFullViewRefresh) {
       renderCatalog();
+    } else if (state.nav.mode === "root") {
+      const cwSlot = document.getElementById("continueWatchingSlot");
+      if (cwSlot) cwSlot.innerHTML = renderContinueWatchingRow();
     }
   }
 
@@ -2491,7 +2723,7 @@
           return;
         }
       }
-      rootEl.innerHTML = renderRootMosaic(entries);
+      rootEl.innerHTML = `<div id="continueWatchingSlot">${renderContinueWatchingRow()}</div>${renderRootMosaic(entries)}`;
     }
   }
 
@@ -2678,6 +2910,13 @@
       return;
     }
 
+    const continueCard = e.target.closest("[data-continue-play]");
+    if (continueCard) {
+      const id = continueCard.dataset.continuePlay;
+      if (id) postIpc("play_item", { id, startFromBeginning: false });
+      return;
+    }
+
     const actionBtn = e.target.closest("button[data-action]");
     if (actionBtn) {
       e.stopPropagation();
@@ -2688,6 +2927,9 @@
       } else if (action === "play-restart") {
         const id = actionBtn.dataset.id;
         if (id) postIpc("play_item", { id, startFromBeginning: true });
+      } else if (action === "open-folder") {
+        const id = actionBtn.dataset.id;
+        if (id) postIpc("open_item_folder", { id });
       } else if (action === "mark-watched") {
         const id = actionBtn.dataset.id;
         if (id) postIpc("mark_watched", { id });
@@ -2781,7 +3023,9 @@
     document.getElementById("cfgPin").value = "";
     document.getElementById("cfgUiLang").value = state.uiLanguage || "auto";
     document.getElementById("cfgAudioLang").value = state.preferredAudioLang || "auto";
+    document.getElementById("cfgSubLang").value = state.preferredSubtitleLang || "default";
     document.getElementById("cfgAutoPlayNext").checked = Boolean(state.autoPlayNextEpisode);
+    document.getElementById("cfgAutoScanFolders").checked = Boolean(state.autoScanFolders);
     document.getElementById("cfgMinimizeToTray").checked = Boolean(state.minimizeToTray);
     document.getElementById("cfgLaunchAtStartup").checked = Boolean(state.launchAtStartup);
     document.getElementById("cfgTmdb").value = "";
@@ -2790,7 +3034,15 @@
       : state.hasBuiltInTmdb
       ? t("cfgTmdbHintBuiltIn")
       : t("cfgTmdbHintEmpty");
+    renderWatchedFoldersList();
+    renderUpdateBanner();
     settingsModal.classList.add("open");
+  });
+  document.getElementById("cfgWatchedFolders").addEventListener("click", (e) => {
+    const rmBtn = e.target.closest("button[data-remove-folder]");
+    if (!rmBtn) return;
+    const folderPath = rmBtn.dataset.removeFolder;
+    if (folderPath) postIpc("remove_watched_folder", { path: folderPath });
   });
   document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.remove("open"));
   document.getElementById("btnSaveSettings").addEventListener("click", () => {
@@ -2799,7 +3051,9 @@
     const newTmdb = document.getElementById("cfgTmdb").value.trim();
     const uiLanguage = document.getElementById("cfgUiLang").value || "auto";
     const preferredAudioLang = document.getElementById("cfgAudioLang").value || "auto";
+    const preferredSubtitleLang = document.getElementById("cfgSubLang").value || "default";
     const autoPlayNextEpisode = document.getElementById("cfgAutoPlayNext").checked;
+    const autoScanFolders = document.getElementById("cfgAutoScanFolders").checked;
     const minimizeToTray = document.getElementById("cfgMinimizeToTray").checked;
     const launchAtStartup = document.getElementById("cfgLaunchAtStartup").checked;
     postIpc("save_settings", {
@@ -2808,22 +3062,35 @@
       newTmdb,
       uiLanguage,
       preferredAudioLang,
+      preferredSubtitleLang,
       autoPlayNextEpisode,
+      autoScanFolders,
       minimizeToTray,
       launchAtStartup,
     });
     settingsModal.classList.remove("open");
   });
 
+  function triggerManualUpdateInstall() {
+    state.updateAutoInstalling = true;
+    document.getElementById("btnInstallUpdate").disabled = true;
+    const modalInstallBtn = document.getElementById("btnInstallUpdateModal");
+    if (modalInstallBtn) modalInstallBtn.disabled = true;
+    const warnBox = document.getElementById("cfgUpdateWarnBox");
+    if (warnBox) warnBox.classList.remove("visible");
+    document.getElementById("updateProgressWrap").classList.add("visible");
+    settingsModal.classList.remove("open");
+    postIpc("install_update");
+  }
+
   document.getElementById("btnCheckUpdateModal").addEventListener("click", () => {
+    const warnBox = document.getElementById("cfgUpdateWarnBox");
+    if (warnBox) warnBox.classList.remove("visible");
     document.getElementById("cfgUpdateStatus").textContent = t("cfgUpdateChecking");
     postIpc("check_update");
   });
-  document.getElementById("btnInstallUpdate").addEventListener("click", () => {
-    document.getElementById("btnInstallUpdate").disabled = true;
-    document.getElementById("updateProgressWrap").classList.add("visible");
-    postIpc("install_update");
-  });
+  document.getElementById("btnInstallUpdate").addEventListener("click", triggerManualUpdateInstall);
+  document.getElementById("btnInstallUpdateModal").addEventListener("click", triggerManualUpdateInstall);
   document.getElementById("btnReleasePage").addEventListener("click", () => {
     const url = state.updateInfo?.releaseUrl || `https://github.com/${state.officialRepo}/releases`;
     postIpc("open_external_url", { url });
@@ -3305,7 +3572,10 @@
         state.hasCustomTmdb = Boolean(evt.hasCustomTmdb);
         state.uiLanguage = evt.uiLanguage || "auto";
         state.preferredAudioLang = evt.preferredAudioLang || "auto";
+        state.preferredSubtitleLang = evt.preferredSubtitleLang || "default";
         state.autoPlayNextEpisode = evt.autoPlayNextEpisode !== false;
+        state.autoScanFolders = evt.autoScanFolders !== false;
+        state.watchedFolders = Array.isArray(evt.watchedFolders) ? evt.watchedFolders : [];
         state.minimizeToTray = evt.minimizeToTray !== false;
         state.launchAtStartup = Boolean(evt.launchAtStartup);
         state.officialRepo = evt.officialRepo || state.officialRepo;
@@ -3322,6 +3592,7 @@
         rebuildCatalogCache();
         renderHeaderAndConnection();
         renderCatalog();
+        if (settingsModal.classList.contains("open")) renderWatchedFoldersList();
         if (peersModal.classList.contains("open")) renderPeersModal();
         break;
       case "peers_update":
@@ -3377,6 +3648,10 @@
       case "clients_update":
         if (typeof evt.connectedClients === "number") {
           state.connectedClients = evt.connectedClients;
+          if (state.updateInfo?.hasUpdate && !state.updateAutoInstalling) {
+            state.updateConnectedWarn = evt.connectedClients;
+            renderUpdateBanner();
+          }
         }
         if (evt.autoCollapse && state.compactHeaderMode === null) {
           state.headerCompact = true;
@@ -3405,16 +3680,32 @@
         break;
       case "update_info":
         state.updateInfo = evt.info || null;
+        state.updateAutoInstalling = Boolean(evt.autoInstalling);
+        state.updateConnectedWarn = typeof evt.connectedClients === "number"
+          ? evt.connectedClients
+          : state.connectedClients;
+        if (state.updateAutoInstalling && evt.manualCheck) {
+          settingsModal.classList.remove("open");
+        }
         renderUpdateBanner();
         break;
       case "update_progress":
+        state.updateAutoInstalling = true;
+        document.getElementById("updateBanner").classList.add("visible");
+        document.getElementById("btnInstallUpdate").disabled = true;
         document.getElementById("updateProgressWrap").classList.add("visible");
         document.getElementById("updateProgressLabel").textContent = `${evt.label || t("updatingFallback")} (${evt.percent || 0}%)`;
         document.getElementById("updateProgressFill").style.width = `${Math.min(100, Math.max(0, evt.percent || 0))}%`;
         break;
       case "update_error":
+        state.updateAutoInstalling = false;
         document.getElementById("btnInstallUpdate").disabled = false;
+        if (document.getElementById("btnInstallUpdateModal")) {
+          document.getElementById("btnInstallUpdateModal").disabled = false;
+        }
         document.getElementById("updateProgressWrap").classList.remove("visible");
+        document.getElementById("cfgUpdateStatus").textContent = evt.message || t("updateErrorFallback");
+        renderUpdateBanner();
         showToast(evt.message || t("updateErrorFallback"));
         break;
       case "engine_status":

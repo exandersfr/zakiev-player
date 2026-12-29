@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const BRIDGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Internal micro-patch revision for same-version hotfixes (0 = base release, 1+ = hotfix).
-pub const BRIDGE_PATCH_REV: u32 = 0;
+pub const BRIDGE_PATCH_REV: u32 = 1;
 /// Additive LAN protocol contract version (kept backwards-compatible across app/Bridge versions).
 pub const BRIDGE_API_VERSION: u32 = 1;
 pub const MIN_CLIENT_API_VERSION: u32 = 1;
@@ -57,12 +57,21 @@ pub struct ServerConfig {
     /// Preferred audio track language for the built-in PC player ("auto" | "fr_vff" | "fr_vfq" | "en" | "es" | "pt" | "de" | "it" | "ja" | "default")
     #[serde(default = "default_preferred_audio_lang")]
     pub preferred_audio_lang: String,
+    /// Preferred subtitle track language for the built-in PC player ("default" | "off" | "forced" | "fr" | "en" | "es" | "pt" | "de" | "it" | "ja")
+    #[serde(default = "default_preferred_subtitle_lang")]
+    pub preferred_subtitle_lang: String,
+    /// Subtitle font scale multiplier in built-in PC player (0.5..=2.0, default 1.0)
+    #[serde(default = "default_subtitle_scale")]
+    pub subtitle_scale: f64,
     /// Manual UI language override ("auto" | "fr" | "en" | "es" | "pt" | "de" | "it")
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
     /// Automatically chain to the next episode when watching series in PC player
     #[serde(default = "default_true")]
     pub auto_play_next_episode: bool,
+    /// Automatically detect newly added video files in watched folders every 5 minutes
+    #[serde(default = "default_true")]
+    pub auto_scan_folders: bool,
     /// Keep Zakiev Bridge running in the Windows System Tray when closing the window
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
@@ -118,6 +127,14 @@ pub fn default_preferred_audio_lang() -> String {
     "auto".to_string()
 }
 
+pub fn default_preferred_subtitle_lang() -> String {
+    "default".to_string()
+}
+
+pub fn default_subtitle_scale() -> f64 {
+    1.0
+}
+
 pub fn default_ui_language() -> String {
     "auto".to_string()
 }
@@ -141,6 +158,28 @@ pub fn normalize_preferred_audio_lang(raw: &str) -> &'static str {
     }
 }
 
+pub fn normalize_preferred_subtitle_lang(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => "off",
+        "forced" => "forced",
+        "fr" => "fr",
+        "en" => "en",
+        "es" => "es",
+        "pt" => "pt",
+        "de" => "de",
+        "it" => "it",
+        "ja" => "ja",
+        _ => "default",
+    }
+}
+
+pub fn clamp_subtitle_scale(scale: f64) -> f64 {
+    if !scale.is_finite() {
+        return 1.0;
+    }
+    ((scale.clamp(0.5, 2.0) * 100.0).round()) / 100.0
+}
+
 impl Default for ServerConfig {
     fn default() -> Self {
         let pin = generate_random_pin_6();
@@ -159,8 +198,11 @@ impl Default for ServerConfig {
             watched_folders: Vec::new(),
             excluded_paths: Vec::new(),
             preferred_audio_lang: default_preferred_audio_lang(),
+            preferred_subtitle_lang: default_preferred_subtitle_lang(),
+            subtitle_scale: default_subtitle_scale(),
             ui_language: default_ui_language(),
             auto_play_next_episode: true,
+            auto_scan_folders: true,
             minimize_to_tray: true,
             launch_at_startup: false,
             compact_header_mode: None,

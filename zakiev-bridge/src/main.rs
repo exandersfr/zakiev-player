@@ -11,9 +11,10 @@ mod updater;
 
 use crate::lan_server::{build_lan_router, run_udp_discovery_responder, AppState};
 use crate::models::{
-    data_dir, default_compiled_tmdb_key, extract_drive_label, find_sibling_subtitles,
-    is_video_extension, normalize_preferred_audio_lang, stable_id_for_path, LocalUiMediaItem,
-    MediaItem, ProgressRecord, RemotePeerConfig, ServerConfig, SubtitleDirIndex, UpdateCheckResult,
+    clamp_subtitle_scale, data_dir, default_compiled_tmdb_key, extract_drive_label,
+    find_sibling_subtitles, is_video_extension, normalize_preferred_audio_lang,
+    normalize_preferred_subtitle_lang, stable_id_for_path, LocalUiMediaItem, MediaItem,
+    ProgressRecord, RemotePeerConfig, ServerConfig, SubtitleDirIndex, UpdateCheckResult,
     BRIDGE_PATCH_REV, BRIDGE_VERSION, OFFICIAL_GITHUB_REPO,
 };
 use crate::mpv_engine::{
@@ -70,6 +71,8 @@ struct PlaybackOpenRequest {
     start_secs: Option<f64>,
     external_subtitles: Vec<String>,
     preferred_audio_lang: String,
+    preferred_subtitle_lang: String,
+    subtitle_scale: f64,
     media_payload_json: String,
 }
 
@@ -83,6 +86,8 @@ enum UiEvent {
     PlayerCmd(PlayerIpcCommand),
     SyncPlayerGeometry,
     TrayRestore,
+    TrayRescan,
+    TrayCheckUpdate,
     TrayQuit,
     ExitAfterUpdate,
 }
@@ -94,6 +99,8 @@ enum IpcCommand {
     PickFiles,
     PickFolder,
     Rescan,
+    RemoveWatchedFolder { path: String },
+    OpenItemFolder { id: String },
     RemoveItem { id: String },
     MarkWatched { id: String },
     ResetProgress { id: String },
@@ -109,10 +116,14 @@ enum IpcCommand {
         new_tmdb: String,
         #[serde(rename = "preferredAudioLang", default)]
         preferred_audio_lang: Option<String>,
+        #[serde(rename = "preferredSubtitleLang", default)]
+        preferred_subtitle_lang: Option<String>,
         #[serde(rename = "uiLanguage", default)]
         ui_language: Option<String>,
         #[serde(rename = "autoPlayNextEpisode", default)]
         auto_play_next_episode: Option<bool>,
+        #[serde(rename = "autoScanFolders", default)]
+        auto_scan_folders: Option<bool>,
         #[serde(rename = "minimizeToTray", default)]
         minimize_to_tray: Option<bool>,
         #[serde(rename = "launchAtStartup", default)]
@@ -206,6 +217,7 @@ enum PlayerIpcCommand {
         delta_secs: f64,
     },
     ResetSubDelay,
+    SetSubScale { scale: f64 },
     SkipIntro,
     JumpChapter { secs: f64 },
     SetAutoPlayNext { enabled: bool },
@@ -1090,6 +1102,8 @@ mod win_tray {
     const WM_TRAY_ICON: u32 = WM_APP + 101;
     const MENU_OPEN: usize = 1001;
     const MENU_QUIT: usize = 1002;
+    const MENU_RESCAN: usize = 1003;
+    const MENU_CHECK_UPDATE: usize = 1004;
 
     static TRAY_PROXY: OnceLock<EventLoopProxy<UiEvent>> = OnceLock::new();
     static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
@@ -1182,6 +1196,22 @@ mod win_tray {
                             "Zakiev Bridge öffnen",
                             "Apri Zakiev Bridge",
                         ));
+                        let rescan_txt = to_wide(crate::i18n::pick6(
+                            "Rescanner la bibliothèque",
+                            "Rescan library",
+                            "Reescanear biblioteca",
+                            "Reescanear biblioteca",
+                            "Bibliothek neu scannen",
+                            "Riscansiona libreria",
+                        ));
+                        let update_txt = to_wide(crate::i18n::pick6(
+                            "Vérifier les mises à jour",
+                            "Check for updates",
+                            "Buscar actualizaciones",
+                            "Verificar atualizações",
+                            "Nach Updates suchen",
+                            "Verifica aggiornamenti",
+                        ));
                         let quit_txt = to_wide(crate::i18n::pick6(
                             "Quitter Zakiev Bridge",
                             "Quit Zakiev Bridge",
@@ -1191,6 +1221,9 @@ mod win_tray {
                             "Esci da Zakiev Bridge",
                         ));
                         AppendMenuW(hmenu, MF_STRING, MENU_OPEN, open_txt.as_ptr());
+                        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
+                        AppendMenuW(hmenu, MF_STRING, MENU_RESCAN, rescan_txt.as_ptr());
+                        AppendMenuW(hmenu, MF_STRING, MENU_CHECK_UPDATE, update_txt.as_ptr());
                         AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
                         AppendMenuW(hmenu, MF_STRING, MENU_QUIT, quit_txt.as_ptr());
 
@@ -1209,6 +1242,10 @@ mod win_tray {
                         if let Some(px) = TRAY_PROXY.get() {
                             if cmd == MENU_OPEN as i32 {
                                 let _ = px.send_event(UiEvent::TrayRestore);
+                            } else if cmd == MENU_RESCAN as i32 {
+                                let _ = px.send_event(UiEvent::TrayRescan);
+                            } else if cmd == MENU_CHECK_UPDATE as i32 {
+                                let _ = px.send_event(UiEvent::TrayCheckUpdate);
                             } else if cmd == MENU_QUIT as i32 {
                                 let _ = px.send_event(UiEvent::TrayQuit);
                             }
@@ -1437,10 +1474,18 @@ async fn prepare_playback_request(
 ) -> Result<PlaybackOpenRequest, String> {
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
-    let (preferred_audio_lang, auto_play_next_episode, peer_configs) = {
+    let (
+        preferred_audio_lang,
+        preferred_subtitle_lang,
+        subtitle_scale,
+        auto_play_next_episode,
+        peer_configs,
+    ) = {
         let cfg = state.config.read().await;
         (
             cfg.preferred_audio_lang.clone(),
+            cfg.preferred_subtitle_lang.clone(),
+            clamp_subtitle_scale(cfg.subtitle_scale),
             cfg.auto_play_next_episode,
             cfg.remote_peers.clone(),
         )
@@ -1704,6 +1749,7 @@ async fn prepare_playback_request(
                     "subtitle": display_subtitle,
                     "isSeries": target_series.is_some(),
                     "autoPlayNextEpisode": auto_play_next_episode,
+                    "subtitleScale": subtitle_scale,
                     "tmdb": target_remote.tmdb,
                     "playlist": playlist_json,
                 }
@@ -1727,6 +1773,8 @@ async fn prepare_playback_request(
                 start_secs,
                 external_subtitles: ext_subs,
                 preferred_audio_lang,
+                preferred_subtitle_lang,
+                subtitle_scale,
                 media_payload_json: payload_json,
             })
         })
@@ -1938,6 +1986,7 @@ async fn prepare_playback_request(
                 "subtitle": display_subtitle,
                 "isSeries": target_series.is_some(),
                 "autoPlayNextEpisode": auto_play_next_episode,
+                "subtitleScale": subtitle_scale,
                 "tmdb": target.tmdb,
                 "playlist": playlist_json,
             }
@@ -1961,6 +2010,8 @@ async fn prepare_playback_request(
             start_secs,
             external_subtitles: ext_subs,
             preferred_audio_lang,
+            preferred_subtitle_lang,
+            subtitle_scale,
             media_payload_json: payload_json,
         })
     })
@@ -2084,8 +2135,12 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
     let (
         server_name,
         preferred_audio_lang,
+        preferred_subtitle_lang,
+        subtitle_scale,
         ui_language,
         auto_play_next_episode,
+        auto_scan_folders,
+        watched_folders,
         minimize_to_tray,
         launch_at_startup,
         compact_header_mode,
@@ -2094,8 +2149,12 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         (
             cfg.server_name.clone(),
             normalize_preferred_audio_lang(&cfg.preferred_audio_lang).to_string(),
+            normalize_preferred_subtitle_lang(&cfg.preferred_subtitle_lang).to_string(),
+            clamp_subtitle_scale(cfg.subtitle_scale),
             i18n::normalize_ui_language(&cfg.ui_language).to_string(),
             cfg.auto_play_next_episode,
+            cfg.auto_scan_folders,
+            cfg.watched_folders.clone(),
             cfg.minimize_to_tray,
             cfg.launch_at_startup,
             cfg.compact_header_mode,
@@ -2192,8 +2251,12 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
         "hasCustomTmdb": has_custom_tmdb,
         "preferredAudioLang": preferred_audio_lang,
+        "preferredSubtitleLang": preferred_subtitle_lang,
+        "subtitleScale": subtitle_scale,
         "uiLanguage": ui_language,
         "autoPlayNextEpisode": auto_play_next_episode,
+        "autoScanFolders": auto_scan_folders,
+        "watchedFolders": watched_folders,
         "minimizeToTray": minimize_to_tray,
         "launchAtStartup": launch_at_startup,
         "officialRepo": OFFICIAL_GITHUB_REPO,
@@ -2238,7 +2301,7 @@ fn collect_safe_videos_recursive(
         }
         if meta.is_dir() {
             collect_safe_videos_recursive(&p, depth + 1, ancestor_cache, skip_ids, excluded_paths, out);
-        } else if meta.is_file() {
+        } else if meta.is_file() && meta.len() > 0 {
             let path_str = p.to_string_lossy();
             let id = stable_id_for_path(&path_str);
             if skip_ids.contains(&id) || excluded_paths.contains(&normalize_excluded_path(&path_str)) {
@@ -2477,8 +2540,8 @@ async fn import_paths(
     }
 }
 
-async fn handle_ipc_command(
-    cmd: IpcCommand,
+#[derive(Clone)]
+struct IpcCtx {
     state: Arc<AppState>,
     proxy: EventLoopProxy<UiEvent>,
     latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>>,
@@ -2486,7 +2549,293 @@ async fn handle_ipc_command(
     minimize_to_tray_flag: Arc<AtomicBool>,
     live_placement: Arc<std::sync::Mutex<Option<SavedPlacement>>>,
     playback_generation: Arc<AtomicU64>,
+    main_window_visible: Arc<AtomicBool>,
+    player_active_flag: Arc<AtomicBool>,
+    scan_running: Arc<AtomicBool>,
+    startup_update_checked: Arc<AtomicBool>,
+    is_update_restart: bool,
+}
+
+fn should_auto_install_update(
+    info: &UpdateCheckResult,
+    connected_clients: usize,
+    player_active: bool,
+    is_update_restart: bool,
+    from_startup: bool,
+) -> bool {
+    if !info.has_update {
+        return false;
+    }
+    let can_silent = info
+        .download_url
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+        && info
+            .checksums_url
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+    if !can_silent {
+        return false;
+    }
+    if from_startup && is_update_restart {
+        return false;
+    }
+    connected_clients == 0 && !player_active
+}
+
+async fn install_update_now(
+    info: &UpdateCheckResult,
+    state: &Arc<AppState>,
+    proxy: &EventLoopProxy<UiEvent>,
+    live_placement: &Arc<std::sync::Mutex<Option<SavedPlacement>>>,
+    main_window_visible: &Arc<AtomicBool>,
 ) {
+    if state
+        .update_install_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    push_event(
+        proxy,
+        serde_json::json!({
+            "type": "update_progress",
+            "percent": 0,
+            "label": i18n::pick6(
+                "Préparation de la mise à jour...",
+                "Preparing update...",
+                "Preparando actualización...",
+                "Preparando atualização...",
+                "Update wird vorbereitet...",
+                "Preparazione aggiornamento...",
+            ),
+        }),
+    );
+    // Persist current window placement & flush pending state BEFORE spawning the new binary (`CRASH-B2`)
+    if let Some(p) = live_placement.lock().ok().and_then(|g| *g) {
+        {
+            let mut cfg = state.config.write().await;
+            cfg.window_x = Some(p.x);
+            cfg.window_y = Some(p.y);
+            cfg.window_width = Some(p.width);
+            cfg.window_height = Some(p.height);
+            cfg.window_maximized = p.maximized;
+        }
+        let _ = state.save_config().await;
+    }
+    if state.progress_dirty.swap(false, Ordering::AcqRel) {
+        let _ = state.save_progress(true).await;
+    }
+    // Ensure no concurrent config/catalog/progress writes are in flight before spawning updated exe
+    {
+        let _c1 = state.config_write_lock.lock().await;
+        let _c2 = state.catalog_write_lock.lock().await;
+        let _c3 = state.progress_write_lock.lock().await;
+    }
+    let start_minimized = !main_window_visible.load(Ordering::Acquire);
+    let px_progress = proxy.clone();
+    match download_and_apply_update(info, start_minimized, |pct, label| {
+        push_event(
+            &px_progress,
+            serde_json::json!({
+                "type": "update_progress",
+                "percent": pct,
+                "label": label,
+            }),
+        );
+    })
+    .await
+    {
+        Ok(()) => {
+            let _ = proxy.send_event(UiEvent::ExitAfterUpdate);
+        }
+        Err(msg) => {
+            state.update_install_running.store(false, Ordering::SeqCst);
+            push_event(
+                proxy,
+                serde_json::json!({ "type": "update_error", "message": msg }),
+            );
+        }
+    }
+}
+
+struct AtomicFlagGuard(Arc<AtomicBool>);
+impl Drop for AtomicFlagGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+async fn run_folder_rescan(
+    state: Arc<AppState>,
+    proxy: EventLoopProxy<UiEvent>,
+    scan_running: Arc<AtomicBool>,
+    show_toast: bool,
+    refresh_peers: bool,
+) {
+    if scan_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let _guard = AtomicFlagGuard(scan_running);
+
+    let folders: Vec<PathBuf> = state
+        .config
+        .read()
+        .await
+        .watched_folders
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let prev_stats = *state.cached_stats.read().await;
+
+    let already_pushed = if !folders.is_empty() {
+        import_paths(state.clone(), proxy.clone(), folders, true, true).await
+    } else {
+        false
+    };
+    if refresh_peers && !state.config.read().await.remote_peers.is_empty() {
+        refresh_all_peers_state(&state).await;
+    }
+
+    if show_toast {
+        if !already_pushed {
+            push_event(&proxy, build_ui_state_payload(&state).await);
+        } else if refresh_peers {
+            push_event(&proxy, build_peers_update_payload(&state).await);
+        }
+        push_event(
+            &proxy,
+            serde_json::json!({
+                "type": "toast",
+                "message": i18n::pick6(
+                    "Bibliothèque et disques externes actualisés.",
+                    "Library and external drives refreshed.",
+                    "Biblioteca y discos externos actualizados.",
+                    "Biblioteca e discos externos atualizados.",
+                    "Bibliothek und externe Laufwerke aktualisiert.",
+                    "Libreria e dischi esterni aggiornati."
+                )
+            }),
+        );
+    } else if !already_pushed {
+        // Silent 5-min auto-scan: only refresh UI / invalidate LAN cache if drive availability changed
+        let items = state.catalog.read().await.clone();
+        let ts_cache = state.ts_magic_cache.clone();
+        let next_stats = tokio::task::spawn_blocking(move || {
+            let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
+            let total = items.len();
+            let mut online = 0usize;
+            for item in &items {
+                if is_safe_video_file_cached(
+                    Path::new(&item.file_path),
+                    &item.extension,
+                    Some(&mut ancestor_cache),
+                    Some((&item.id, &ts_cache)),
+                ) {
+                    online += 1;
+                }
+            }
+            (total, online)
+        })
+        .await
+        .unwrap_or(prev_stats);
+        if next_stats != prev_stats {
+            state.invalidate_library_cache();
+            push_event(&proxy, build_ui_state_payload(&state).await);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn open_file_in_explorer(file_path: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let path = Path::new(file_path);
+    validate_safe_local_path(path).map_err(|_| {
+        i18n::pick6(
+            "Chemin de fichier refusé par sécurité.",
+            "File path rejected for security.",
+            "Ruta de archivo rechazada por seguridad.",
+            "Caminho do arquivo recusado por segurança.",
+            "Dateipfad aus Sicherheitsgründen abgelehnt.",
+            "Percorso file rifiutato per sicurezza.",
+        )
+        .to_string()
+    })?;
+    if !path.exists() || is_reparse_point_or_symlink(path) {
+        return Err(i18n::pick6(
+            "Fichier introuvable sur le disque (disque déconnecté ?).",
+            "File not found on disk (drive disconnected?).",
+            "Archivo no encontrado en el disco (¿unidad desconectada?).",
+            "Arquivo não encontrado no disco (unidade desconectada?).",
+            "Datei auf der Festplatte nicht gefunden (Laufwerk getrennt?).",
+            "File non trovato sul disco (unità disconnessa?).",
+        )
+        .to_string());
+    }
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = canonical.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if clean.is_empty()
+        || clean.starts_with(r"UNC\")
+        || clean.contains('"')
+        || clean.contains('\0')
+        || clean.contains('\r')
+        || clean.contains('\n')
+    {
+        return Err(i18n::pick6(
+            "Impossible d'ouvrir ce chemin dans l'Explorateur.",
+            "Unable to open this path in Explorer.",
+            "No se puede abrir esta ruta en el Explorador.",
+            "Não foi possível abrir este caminho no Explorador.",
+            "Dieser Pfad kann nicht im Explorer geöffnet werden.",
+            "Impossibile aprire questo percorso in Esplora file.",
+        )
+        .to_string());
+    }
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{clean}\""))
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| {
+            i18n::pick6(
+                "Impossible de lancer l'Explorateur Windows.",
+                "Failed to launch Windows Explorer.",
+                "No se pudo abrir el Explorador de Windows.",
+                "Falha ao abrir o Explorador do Windows.",
+                "Windows-Explorer konnte nicht gestartet werden.",
+                "Impossibile avviare Esplora file di Windows.",
+            )
+            .to_string()
+        })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_file_in_explorer(_file_path: &str) -> Result<(), String> {
+    Err("Unsupported platform".to_string())
+}
+
+async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
+    let IpcCtx {
+        state,
+        proxy,
+        latest_update,
+        engine_install_running,
+        minimize_to_tray_flag,
+        live_placement,
+        playback_generation,
+        main_window_visible,
+        player_active_flag,
+        scan_running,
+        startup_update_checked,
+        is_update_restart,
+    } = ctx;
     match cmd {
         IpcCommand::Init => {
             push_event(&proxy, build_ui_state_payload(&state).await);
@@ -2503,10 +2852,53 @@ async fn handle_ipc_command(
                     push_event(&px_peers, build_peers_update_payload(&st_peers).await);
                 });
             }
-            let info = check_github_update().await;
-            *latest_update.write().await = Some(info.clone());
-            if info.has_update {
-                push_event(&proxy, serde_json::json!({ "type": "update_info", "info": info }));
+            if !startup_update_checked.swap(true, Ordering::AcqRel) {
+                let info = check_github_update().await;
+                *latest_update.write().await = Some(info.clone());
+                if info.has_update {
+                    let connected = state.connected_client_count();
+                    let playing = player_active_flag.load(Ordering::Acquire);
+                    let auto_install = should_auto_install_update(
+                        &info,
+                        connected,
+                        playing,
+                        is_update_restart,
+                        true,
+                    );
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "update_info",
+                            "info": info,
+                            "connectedClients": connected,
+                            "autoInstalling": auto_install,
+                            "manualCheck": false,
+                        }),
+                    );
+                    if auto_install {
+                        install_update_now(
+                            &info,
+                            &state,
+                            &proxy,
+                            &live_placement,
+                            &main_window_visible,
+                        )
+                        .await;
+                    }
+                }
+            } else if let Some(cached) = latest_update.read().await.clone() {
+                if cached.has_update {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "update_info",
+                            "info": cached,
+                            "connectedClients": state.connected_client_count(),
+                            "autoInstalling": state.update_install_running.load(Ordering::Acquire),
+                            "manualCheck": false,
+                        }),
+                    );
+                }
             }
         }
         IpcCommand::PickFiles => {
@@ -2554,41 +2946,56 @@ async fn handle_ipc_command(
             }
         }
         IpcCommand::Rescan => {
-            let folders: Vec<PathBuf> = state
-                .config
+            run_folder_rescan(state, proxy, scan_running, true, true).await;
+        }
+        IpcCommand::RemoveWatchedFolder { path } => {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let removed = {
+                let mut cfg = state.config.write().await;
+                let before = cfg.watched_folders.len();
+                cfg.watched_folders
+                    .retain(|w| !w.eq_ignore_ascii_case(trimmed));
+                cfg.watched_folders.len() != before
+            };
+            if removed {
+                let _ = state.save_config().await;
+                push_event(&proxy, build_ui_state_payload(&state).await);
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Dossier retiré de la surveillance automatique.",
+                            "Folder removed from automatic watching.",
+                            "Carpeta eliminada de la detección automática.",
+                            "Pasta removida da detecção automática.",
+                            "Ordner aus der automatischen Überwachung entfernt.",
+                            "Cartella rimossa dal rilevamento automatico."
+                        )
+                    }),
+                );
+            }
+        }
+        IpcCommand::OpenItemFolder { id } => {
+            let file_path = state
+                .catalog
                 .read()
                 .await
-                .watched_folders
                 .iter()
-                .map(PathBuf::from)
-                .collect();
-            let already_pushed = if !folders.is_empty() {
-                import_paths(state.clone(), proxy.clone(), folders, true, true).await
-            } else {
-                false
+                .find(|i| i.id == id)
+                .map(|i| i.file_path.clone());
+            let Some(fp) = file_path else {
+                return;
             };
-            if !state.config.read().await.remote_peers.is_empty() {
-                refresh_all_peers_state(&state).await;
+            let res = tokio::task::spawn_blocking(move || open_file_in_explorer(&fp))
+                .await
+                .unwrap_or_else(|_| Err("Explorer error".to_string()));
+            if let Err(msg) = res {
+                push_event(&proxy, serde_json::json!({ "type": "toast", "message": msg }));
             }
-            if !already_pushed {
-                push_event(&proxy, build_ui_state_payload(&state).await);
-            } else {
-                push_event(&proxy, build_peers_update_payload(&state).await);
-            }
-            push_event(
-                &proxy,
-                serde_json::json!({
-                    "type": "toast",
-                    "message": i18n::pick6(
-                        "Bibliothèque et disques externes actualisés.",
-                        "Library and external drives refreshed.",
-                        "Biblioteca y discos externos actualizados.",
-                        "Biblioteca e discos externos atualizados.",
-                        "Bibliothek und externe Laufwerke aktualisiert.",
-                        "Libreria e dischi esterni aggiornati."
-                    )
-                }),
-            );
         }
         IpcCommand::RemoveItem { id } => {
             let removed_path = {
@@ -3046,8 +3453,10 @@ async fn handle_ipc_command(
             new_pin,
             new_tmdb,
             preferred_audio_lang,
+            preferred_subtitle_lang,
             ui_language,
             auto_play_next_episode,
+            auto_scan_folders,
             minimize_to_tray,
             launch_at_startup,
         } => {
@@ -3123,6 +3532,10 @@ async fn handle_ipc_command(
                             cfg.preferred_audio_lang =
                                 normalize_preferred_audio_lang(lang_raw).to_string();
                         }
+                        if let Some(ref sub_lang_raw) = preferred_subtitle_lang {
+                            cfg.preferred_subtitle_lang =
+                                normalize_preferred_subtitle_lang(sub_lang_raw).to_string();
+                        }
                         let mut lang_changed = false;
                         if let Some(ref ui_lang_raw) = ui_language {
                             let norm = i18n::normalize_ui_language(ui_lang_raw);
@@ -3134,6 +3547,9 @@ async fn handle_ipc_command(
                         }
                         if let Some(auto_next) = auto_play_next_episode {
                             cfg.auto_play_next_episode = auto_next;
+                        }
+                        if let Some(auto_scan) = auto_scan_folders {
+                            cfg.auto_scan_folders = auto_scan;
                         }
                         if let Some(min_tray) = minimize_to_tray {
                             cfg.minimize_to_tray = min_tray;
@@ -3542,66 +3958,50 @@ async fn handle_ipc_command(
         IpcCommand::CheckUpdate => {
             let info = check_github_update().await;
             *latest_update.write().await = Some(info.clone());
-            push_event(&proxy, serde_json::json!({ "type": "update_info", "info": info }));
+            let connected = state.connected_client_count();
+            let playing = player_active_flag.load(Ordering::Acquire);
+            let auto_install = should_auto_install_update(
+                &info,
+                connected,
+                playing,
+                is_update_restart,
+                false,
+            );
+            push_event(
+                &proxy,
+                serde_json::json!({
+                    "type": "update_info",
+                    "info": info,
+                    "connectedClients": connected,
+                    "autoInstalling": auto_install,
+                    "manualCheck": true,
+                }),
+            );
+            if auto_install {
+                install_update_now(
+                    &info,
+                    &state,
+                    &proxy,
+                    &live_placement,
+                    &main_window_visible,
+                )
+                .await;
+            }
         }
         IpcCommand::InstallUpdate => {
-            if state
-                .update_install_running
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
-                return;
-            }
-            // Persist current window placement & flush pending state BEFORE spawning the new binary (`CRASH-B2`)
-            if let Some(p) = live_placement.lock().ok().and_then(|g| *g) {
-                {
-                    let mut cfg = state.config.write().await;
-                    cfg.window_x = Some(p.x);
-                    cfg.window_y = Some(p.y);
-                    cfg.window_width = Some(p.width);
-                    cfg.window_height = Some(p.height);
-                    cfg.window_maximized = p.maximized;
-                }
-                let _ = state.save_config().await;
-            }
-            if state.progress_dirty.swap(false, Ordering::AcqRel) {
-                let _ = state.save_progress(true).await;
-            }
-            // Ensure no concurrent config/catalog/progress writes are in flight before spawning updated exe
-            {
-                let _c1 = state.config_write_lock.lock().await;
-                let _c2 = state.catalog_write_lock.lock().await;
-                let _c3 = state.progress_write_lock.lock().await;
-            }
             let info_opt = latest_update.read().await.clone();
             let info = match info_opt {
                 Some(i) => i,
                 None => check_github_update().await,
             };
-            let px_progress = proxy.clone();
-            match download_and_apply_update(&info, |pct, label| {
-                push_event(
-                    &px_progress,
-                    serde_json::json!({
-                        "type": "update_progress",
-                        "percent": pct,
-                        "label": label,
-                    }),
-                );
-            })
-            .await
-            {
-                Ok(()) => {
-                    let _ = proxy.send_event(UiEvent::ExitAfterUpdate);
-                }
-                Err(msg) => {
-                    state.update_install_running.store(false, Ordering::SeqCst);
-                    push_event(
-                        &proxy,
-                        serde_json::json!({ "type": "update_error", "message": msg }),
-                    );
-                }
-            }
+            install_update_now(
+                &info,
+                &state,
+                &proxy,
+                &live_placement,
+                &main_window_visible,
+            )
+            .await;
         }
         IpcCommand::OpenExternalUrl { url } => {
             let _ = open_external_https_url(&url);
@@ -4264,6 +4664,9 @@ fn main() {
     let minimize_to_tray_flag = Arc::new(AtomicBool::new(init_min_to_tray));
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let main_window_visible = Arc::new(AtomicBool::new(!start_minimized));
+    let player_active_flag = Arc::new(AtomicBool::new(false));
+    let scan_running = Arc::new(AtomicBool::new(false));
+    let startup_update_checked = Arc::new(AtomicBool::new(false));
 
     let latest_update: Arc<tokio::sync::RwLock<Option<UpdateCheckResult>>> =
         Arc::new(tokio::sync::RwLock::new(None));
@@ -4446,6 +4849,31 @@ fn main() {
         });
     }
 
+    // Periodic 5-minute incremental auto-scan of watched folders (skipped while local player is active)
+    {
+        let st_scan = state.clone();
+        let px_scan = proxy.clone();
+        let scan_flag = scan_running.clone();
+        let playing_scan = player_active_flag.clone();
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                if playing_scan.load(Ordering::Acquire) {
+                    continue;
+                }
+                let (enabled, has_folders) = {
+                    let cfg = st_scan.config.read().await;
+                    (cfg.auto_scan_folders, !cfg.watched_folders.is_empty())
+                };
+                if !enabled || !has_folders {
+                    continue;
+                }
+                run_folder_rescan(st_scan.clone(), px_scan.clone(), scan_flag.clone(), false, false)
+                    .await;
+            }
+        });
+    }
+
     // Auto-collapse top banner on first successful client pairing (when user hasn't pinned a mode)
     {
         let st_auto = state.clone();
@@ -4505,6 +4933,45 @@ fn main() {
         Arc::new(std::sync::Mutex::new(saved_placement));
     let live_placement_ipc = live_placement.clone();
 
+    // Periodic 6-hour background update check (auto-installs only when 0 LAN clients & no local playback)
+    {
+        let st_upd = state.clone();
+        let px_upd = proxy.clone();
+        let latest_upd = latest_update.clone();
+        let lp_upd = live_placement.clone();
+        let vis_upd = main_window_visible.clone();
+        let playing_upd = player_active_flag.clone();
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                if st_upd.update_install_running.load(Ordering::Acquire) {
+                    continue;
+                }
+                let info = check_github_update().await;
+                *latest_upd.write().await = Some(info.clone());
+                if info.has_update {
+                    let connected = st_upd.connected_client_count();
+                    let playing = playing_upd.load(Ordering::Acquire);
+                    let auto_install =
+                        should_auto_install_update(&info, connected, playing, false, false);
+                    push_event(
+                        &px_upd,
+                        serde_json::json!({
+                            "type": "update_info",
+                            "info": info,
+                            "connectedClients": connected,
+                            "autoInstalling": auto_install,
+                            "manualCheck": false,
+                        }),
+                    );
+                    if auto_install {
+                        install_update_now(&info, &st_upd, &px_upd, &lp_upd, &vis_upd).await;
+                    }
+                }
+            }
+        });
+    }
+
     let video_hwnd = win_video_host::create_video_host_hwnd(main_hwnd);
 
     #[cfg(target_os = "windows")]
@@ -4544,6 +5011,23 @@ fn main() {
     let playback_generation = Arc::new(AtomicU64::new(0));
     let playback_gen_ipc = playback_generation.clone();
     let sub_picker_open = Arc::new(AtomicBool::new(false));
+    let ipc_ctx_base = IpcCtx {
+        state: st_ipc,
+        proxy: px_ipc,
+        latest_update: upd_ipc,
+        engine_install_running: eng_ipc,
+        minimize_to_tray_flag: tray_flag_ipc,
+        live_placement: live_placement_ipc,
+        playback_generation: playback_gen_ipc,
+        main_window_visible: main_window_visible.clone(),
+        player_active_flag: player_active_flag.clone(),
+        scan_running: scan_running.clone(),
+        startup_update_checked: startup_update_checked.clone(),
+        is_update_restart,
+    };
+    let tray_latest_update = latest_update.clone();
+    let tray_scan_running = scan_running.clone();
+    let tray_player_active = player_active_flag.clone();
 
     let px_player_ipc = proxy.clone();
 
@@ -4593,15 +5077,9 @@ fn main() {
             }
             let body = msg.body();
             if let Ok(cmd) = serde_json::from_str::<IpcCommand>(body) {
-                let st = st_ipc.clone();
-                let px = px_ipc.clone();
-                let upd = upd_ipc.clone();
-                let eng = eng_ipc.clone();
-                let tray_f = tray_flag_ipc.clone();
-                let lp = live_placement_ipc.clone();
-                let pb_gen = playback_gen_ipc.clone();
+                let ctx = ipc_ctx_base.clone();
                 rt_ipc.spawn(async move {
-                    handle_ipc_command(cmd, st, px, upd, eng, tray_f, lp, pb_gen).await;
+                    handle_ipc_command(cmd, ctx).await;
                 });
             }
         })
@@ -4789,6 +5267,66 @@ fn main() {
                     let _ = overlay_webview.focus();
                 }
             }
+            Event::UserEvent(UiEvent::TrayRescan) => {
+                let st = st_player.clone();
+                let px = px_player.clone();
+                let sf = tray_scan_running.clone();
+                rt_player.spawn(async move {
+                    run_folder_rescan(st, px, sf, true, true).await;
+                });
+            }
+            Event::UserEvent(UiEvent::TrayCheckUpdate) => {
+                let st = st_player.clone();
+                let px = px_player.clone();
+                let lu = tray_latest_update.clone();
+                let lp = live_placement.clone();
+                let vis = main_window_visible.clone();
+                let playing_f = tray_player_active.clone();
+                rt_player.spawn(async move {
+                    let info = check_github_update().await;
+                    *lu.write().await = Some(info.clone());
+                    let connected = st.connected_client_count();
+                    let playing = playing_f.load(Ordering::Acquire);
+                    let auto_install = should_auto_install_update(
+                        &info,
+                        connected,
+                        playing,
+                        is_update_restart,
+                        false,
+                    );
+                    push_event(
+                        &px,
+                        serde_json::json!({
+                            "type": "update_info",
+                            "info": info,
+                            "connectedClients": connected,
+                            "autoInstalling": auto_install,
+                            "manualCheck": true,
+                        }),
+                    );
+                    if auto_install {
+                        install_update_now(&info, &st, &px, &lp, &vis).await;
+                    } else {
+                        if !info.has_update {
+                            let msg = info.error.clone().unwrap_or_else(|| {
+                                i18n::pick6(
+                                    "Zakiev Bridge est à jour (v{v}).",
+                                    "Zakiev Bridge is up to date (v{v}).",
+                                    "Zakiev Bridge está actualizado (v{v}).",
+                                    "Zakiev Bridge está atualizado (v{v}).",
+                                    "Zakiev Bridge ist aktuell (v{v}).",
+                                    "Zakiev Bridge è aggiornato (v{v}).",
+                                )
+                                .replace("{v}", &info.current_version)
+                            });
+                            push_event(&px, serde_json::json!({ "type": "toast", "message": msg }));
+                        }
+                        if !vis.load(Ordering::Acquire) {
+                            let _ = px.send_event(UiEvent::TrayRestore);
+                        }
+                    }
+                });
+            }
             Event::UserEvent(UiEvent::TrayQuit) => {
                 let captured = if !player_active && window.is_visible() && !window.is_minimized() {
                     win_instance::capture_window_placement(main_hwnd)
@@ -4919,6 +5457,7 @@ fn main() {
                 let _ = webview.set_visible(false);
                 let entering_player = !player_active;
                 player_active = true;
+                player_active_flag.store(true, Ordering::Release);
                 if entering_player {
                     window.set_decorations(false);
                     if window.fullscreen().is_none()
@@ -5016,6 +5555,7 @@ fn main() {
                         }
                         Err(err) => {
                             player_active = false;
+                            player_active_flag.store(false, Ordering::Release);
                             maximized_before_fullscreen = false;
                             placement_before_fullscreen = None;
                             #[cfg(target_os = "windows")]
@@ -5070,6 +5610,8 @@ fn main() {
                         req.start_secs,
                         req.external_subtitles,
                         &req.preferred_audio_lang,
+                        &req.preferred_subtitle_lang,
+                        req.subtitle_scale,
                     ) {
                         push_player_event(
                             &px_player,
@@ -5116,6 +5658,7 @@ fn main() {
                 }
 
                 player_active = false;
+                player_active_flag.store(false, Ordering::Release);
                 last_media_json = None;
                 push_player_event(&px_player, serde_json::json!({ "type": "reset" }));
 
@@ -5298,6 +5841,29 @@ fn main() {
                             serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
                         );
                     }
+                }
+                PlayerIpcCommand::SetSubScale { scale } => {
+                    let clamped = clamp_subtitle_scale(scale);
+                    if let Some(ref p) = mpv_player {
+                        let _ = p.set_sub_scale(clamped);
+                        push_player_event(
+                            &px_player,
+                            serde_json::json!({ "type": "state", "state": p.current_snapshot() }),
+                        );
+                    }
+                    let st_sc = st_player.clone();
+                    let px_sc = px_player.clone();
+                    rt_player.spawn(async move {
+                        {
+                            let mut cfg = st_sc.config.write().await;
+                            cfg.subtitle_scale = clamped;
+                        }
+                        let _ = st_sc.save_config().await;
+                        push_player_event(
+                            &px_sc,
+                            serde_json::json!({ "type": "sub_scale", "scale": clamped }),
+                        );
+                    });
                 }
                 PlayerIpcCommand::SkipIntro => {
                     if let Some(ref p) = mpv_player {
@@ -5899,5 +6465,41 @@ mod e2e_tests {
         assert!(is_allowed_player_webview_url("http://zakiev-player.localhost/player.js"));
         assert!(!is_allowed_player_webview_url("http://zakiev-player.localhost.evil.com/"));
         assert!(!is_allowed_player_webview_url("zakiev://localhost/"));
+    }
+
+    #[test]
+    fn auto_install_update_respects_clients_playback_and_restart_loop_guard() {
+        let valid_update = UpdateCheckResult {
+            has_update: true,
+            current_version: "2.5.0".to_string(),
+            latest_version: Some("2.5.0".to_string()),
+            latest_patch_rev: Some(1),
+            is_micro_patch: true,
+            release_url: Some("https://github.com/exandersfr/zakiev-player/releases/tag/v2.5.0".to_string()),
+            download_url: Some("https://github.com/exandersfr/zakiev-player/releases/download/v2.5.0/Zakiev.Bridge.exe".to_string()),
+            checksums_url: Some("https://github.com/exandersfr/zakiev-player/releases/download/v2.5.0/SHA256SUMS.txt".to_string()),
+            asset_name: Some("Zakiev.Bridge.exe".to_string()),
+            release_notes: None,
+            error: None,
+        };
+        // Startup with 0 clients & no playback -> auto-install!
+        assert!(should_auto_install_update(&valid_update, 0, false, false, true));
+        // Startup right after an update restart -> anti-loop guard blocks auto-install
+        assert!(!should_auto_install_update(&valid_update, 0, false, true, true));
+        // Manual check right after restart with 0 clients -> allowed
+        assert!(should_auto_install_update(&valid_update, 0, false, true, false));
+        // Connected LAN client -> must NOT auto-install (warning shown instead)
+        assert!(!should_auto_install_update(&valid_update, 1, false, false, false));
+        assert!(!should_auto_install_update(&valid_update, 2, false, false, true));
+        // Active local playback -> must NOT auto-install
+        assert!(!should_auto_install_update(&valid_update, 0, true, false, false));
+        // Missing checksums or download URL -> must NOT auto-install
+        let mut missing_sums = valid_update.clone();
+        missing_sums.checksums_url = None;
+        assert!(!should_auto_install_update(&missing_sums, 0, false, false, true));
+        // No update available -> false
+        let mut up_to_date = valid_update;
+        up_to_date.has_update = false;
+        assert!(!should_auto_install_update(&up_to_date, 0, false, false, true));
     }
 }

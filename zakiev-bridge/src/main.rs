@@ -30,7 +30,8 @@ use crate::peer_client::{
 use crate::security::{
     dpapi_protect_base64, generate_random_pin_6, generate_random_secret_32, hash_pin_argon2,
     is_dangerous_reparse_point, is_deleted_on_online_drive, is_reparse_point_or_symlink,
-    is_safe_video_file_cached, open_external_https_url, unix_now_secs, validate_safe_local_path,
+    is_safe_video_file_cached, open_external_https_url, probe_drive_root_cached, unix_now_secs,
+    validate_safe_local_path, DriveProbe,
 };
 use crate::tmdb::{
     expand_common_abbreviations, extract_ancestor_folders, fetch_movie_by_id,
@@ -102,6 +103,8 @@ enum IpcCommand {
     RemoveWatchedFolder { path: String },
     CheckItem { id: String },
     OpenItemFolder { id: String },
+    OpenSelfFolder,
+    DismissPortableTip,
     RemoveItem { id: String },
     MarkWatched { id: String },
     ResetProgress { id: String },
@@ -115,6 +118,8 @@ enum IpcCommand {
         new_pin: String,
         #[serde(rename = "newTmdb", default)]
         new_tmdb: String,
+        #[serde(rename = "tmdbEnabled", default)]
+        tmdb_enabled: Option<bool>,
         #[serde(rename = "preferredAudioLang", default)]
         preferred_audio_lang: Option<String>,
         #[serde(rename = "preferredSubtitleLang", default)]
@@ -849,10 +854,11 @@ mod win_video_host {
     use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, BLACK_BRUSH, HBRUSH};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IsWindowVisible,
-        RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
+        IsWindowVisible, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-        WS_CLIPSIBLINGS,
+        WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     unsafe extern "system" fn video_host_wnd_proc(
@@ -957,6 +963,29 @@ mod win_video_host {
         }
     }
 
+    pub fn mark_overlay_tool_window(overlay_hwnd: isize) {
+        if overlay_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = overlay_hwnd as HWND;
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let new_ex = (ex | (WS_EX_TOOLWINDOW as isize)) & !(WS_EX_APPWINDOW as isize);
+            if new_ex != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+                SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
     pub fn focus_overlay(overlay_hwnd: isize) {
         if overlay_hwnd != 0 {
             unsafe {
@@ -987,6 +1016,7 @@ mod win_video_host {
         _is_minimized: bool,
     ) {
     }
+    pub fn mark_overlay_tool_window(_overlay_hwnd: isize) {}
     pub fn focus_overlay(_overlay_hwnd: isize) {}
     pub fn destroy_hwnd(_hwnd: isize) {}
 }
@@ -1873,7 +1903,7 @@ async fn prepare_playback_request(
             Some(&mut ancestor_cache),
             Some((&target.id, &ts_cache)),
         ) {
-            if is_deleted_on_online_drive(target_path) {
+            if is_deleted_on_online_drive(target_path, target.volume_serial) {
                 return Err(LocalPrepareError::DeletedOnOnlineDrive);
             }
             let drive = target
@@ -2111,6 +2141,302 @@ async fn prepare_playback_request(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerNetSignal {
+    /// "wifi" | "ethernet" | "offline"
+    kind: &'static str,
+    signal_pct: Option<u32>,
+    link_mbps: Option<u32>,
+}
+
+/// Queries active Windows Wi-Fi signal quality (0..=100%) natively via System32 `wlanapi.dll`
+/// (zero subprocesses, zero network traffic, fails safely to `None` if unavailable or denied).
+#[cfg(target_os = "windows")]
+fn query_windows_wifi_signal_pct() -> Option<u32> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WinGuid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct WlanInterfaceInfo {
+        interface_guid: WinGuid,
+        description: [u16; 256],
+        is_state: u32,
+    }
+
+    #[repr(C)]
+    struct WlanInterfaceInfoList {
+        num_items: u32,
+        index: u32,
+        interface_info: [WlanInterfaceInfo; 1],
+    }
+
+    #[repr(C)]
+    struct Dot11Ssid {
+        ssid_len: u32,
+        ssid: [u8; 32],
+    }
+
+    #[repr(C)]
+    struct WlanAssociationAttributesPrefix {
+        dot11_ssid: Dot11Ssid,
+        dot11_bss_type: u32,
+        dot11_bssid: [u8; 6],
+        dot11_phy_type: u32,
+        dot11_phy_index: u32,
+        wlan_signal_quality: u32,
+        rx_rate: u32,
+        tx_rate: u32,
+    }
+
+    #[repr(C)]
+    struct WlanConnectionAttributesPrefix {
+        is_state: u32,
+        wlan_connection_mode: u32,
+        profile_name: [u16; 256],
+        assoc: WlanAssociationAttributesPrefix,
+    }
+
+    type FnWlanOpenHandle =
+        unsafe extern "system" fn(u32, *mut c_void, *mut u32, *mut *mut c_void) -> u32;
+    type FnWlanCloseHandle = unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32;
+    type FnWlanEnumInterfaces = unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *mut *mut WlanInterfaceInfoList,
+    ) -> u32;
+    type FnWlanQueryInterface = unsafe extern "system" fn(
+        *mut c_void,
+        *const WinGuid,
+        u32,
+        *mut c_void,
+        *mut u32,
+        *mut *mut c_void,
+        *mut u32,
+    ) -> u32;
+    type FnWlanFreeMemory = unsafe extern "system" fn(*mut c_void);
+
+    const WLAN_INTERFACE_STATE_CONNECTED: u32 = 1;
+    const WLAN_INTF_OPCODE_CURRENT_CONNECTION: u32 = 7;
+
+    let lib = unsafe { libloading::Library::new("wlanapi.dll") }.ok()?;
+    let open_fn: libloading::Symbol<FnWlanOpenHandle> =
+        unsafe { lib.get(b"WlanOpenHandle\0") }.ok()?;
+    let close_fn: libloading::Symbol<FnWlanCloseHandle> =
+        unsafe { lib.get(b"WlanCloseHandle\0") }.ok()?;
+    let enum_fn: libloading::Symbol<FnWlanEnumInterfaces> =
+        unsafe { lib.get(b"WlanEnumInterfaces\0") }.ok()?;
+    let query_fn: libloading::Symbol<FnWlanQueryInterface> =
+        unsafe { lib.get(b"WlanQueryInterface\0") }.ok()?;
+    let free_fn: libloading::Symbol<FnWlanFreeMemory> =
+        unsafe { lib.get(b"WlanFreeMemory\0") }.ok()?;
+
+    let mut negotiated_ver: u32 = 0;
+    let mut client_handle: *mut c_void = std::ptr::null_mut();
+    let rc = unsafe { open_fn(2, std::ptr::null_mut(), &mut negotiated_ver, &mut client_handle) };
+    if rc != 0 || client_handle.is_null() {
+        return None;
+    }
+
+    let mut best_pct: Option<u32> = None;
+    let mut list_ptr: *mut WlanInterfaceInfoList = std::ptr::null_mut();
+    let rc_enum = unsafe { enum_fn(client_handle, std::ptr::null_mut(), &mut list_ptr) };
+    if rc_enum == 0 && !list_ptr.is_null() {
+        let count = unsafe { (*list_ptr).num_items.min(32) as usize };
+        let base_ptr = unsafe { (*list_ptr).interface_info.as_ptr() };
+        for i in 0..count {
+            let info = unsafe { &*base_ptr.add(i) };
+            if info.is_state != WLAN_INTERFACE_STATE_CONNECTED {
+                continue;
+            }
+            let mut data_size: u32 = 0;
+            let mut data_ptr: *mut c_void = std::ptr::null_mut();
+            let mut opcode_val_type: u32 = 0;
+            let rc_q = unsafe {
+                query_fn(
+                    client_handle,
+                    &info.interface_guid,
+                    WLAN_INTF_OPCODE_CURRENT_CONNECTION,
+                    std::ptr::null_mut(),
+                    &mut data_size,
+                    &mut data_ptr,
+                    &mut opcode_val_type,
+                )
+            };
+            if rc_q == 0 && !data_ptr.is_null() {
+                if (data_size as usize) >= std::mem::size_of::<WlanConnectionAttributesPrefix>() {
+                    let attrs = unsafe { &*(data_ptr as *const WlanConnectionAttributesPrefix) };
+                    let pct = attrs.assoc.wlan_signal_quality.min(100);
+                    best_pct = Some(best_pct.map_or(pct, |cur| cur.max(pct)));
+                }
+                unsafe { free_fn(data_ptr) };
+            }
+        }
+        unsafe { free_fn(list_ptr as *mut c_void) };
+    }
+
+    unsafe { close_fn(client_handle, std::ptr::null_mut()) };
+    best_pct
+}
+
+/// Detects the primary active server network interface (Ethernet or Wi-Fi + signal % / link Mbps).
+#[cfg(target_os = "windows")]
+fn detect_server_net_signal() -> ServerNetSignal {
+    use std::net::Ipv4Addr;
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
+    const IF_TYPE_IEEE80211: u32 = 71;
+
+    let primary_ip: Option<Ipv4Addr> = UdpSocket::bind("0.0.0.0:0")
+        .ok()
+        .and_then(|s| s.connect("8.8.8.8:80").ok().and_then(|_| s.local_addr().ok()))
+        .and_then(|a| match a.ip() {
+            std::net::IpAddr::V4(v4) if !v4.is_loopback() => Some(v4),
+            _ => None,
+        });
+
+    let flags = GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER
+        | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u8> = vec![0u8; size as usize];
+
+    let mut matched_primary: Option<(u32, Option<u32>)> = None;
+    let mut fallback_eth: Option<Option<u32>> = None;
+    let mut fallback_wifi: Option<Option<u32>> = None;
+
+    for _ in 0..3 {
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+        if rc == ERROR_BUFFER_OVERFLOW {
+            buf.resize(size as usize, 0);
+            continue;
+        }
+        if rc != NO_ERROR {
+            break;
+        }
+        let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !cur.is_null() {
+            let adapter = unsafe { &*cur };
+            if adapter.OperStatus == 1
+                && (adapter.IfType == IF_TYPE_ETHERNET_CSMACD
+                    || adapter.IfType == IF_TYPE_IEEE80211)
+            {
+                let mut has_private = false;
+                let mut matches_primary = false;
+                let mut uni = adapter.FirstUnicastAddress;
+                while !uni.is_null() {
+                    let ua = unsafe { &*uni };
+                    if !ua.Address.lpSockaddr.is_null() {
+                        let sa = unsafe { &*(ua.Address.lpSockaddr as *const SOCKADDR_IN) };
+                        if sa.sin_family == AF_INET {
+                            let octets = unsafe { sa.sin_addr.S_un.S_un_b };
+                            let ip = Ipv4Addr::new(octets.s_b1, octets.s_b2, octets.s_b3, octets.s_b4);
+                            if primary_ip == Some(ip) {
+                                matches_primary = true;
+                            }
+                            if ip.is_private() {
+                                has_private = true;
+                            }
+                        }
+                    }
+                    uni = ua.Next;
+                }
+                if has_private || matches_primary {
+                    let speed_bps = adapter.TransmitLinkSpeed;
+                    let mbps = if speed_bps > 0 && speed_bps != u64::MAX {
+                        Some(((speed_bps / 1_000_000).min(u32::MAX as u64)) as u32)
+                    } else {
+                        None
+                    };
+                    if matches_primary {
+                        matched_primary = Some((adapter.IfType, mbps));
+                        break;
+                    }
+                    if adapter.IfType == IF_TYPE_ETHERNET_CSMACD && fallback_eth.is_none() {
+                        fallback_eth = Some(mbps);
+                    } else if adapter.IfType == IF_TYPE_IEEE80211 && fallback_wifi.is_none() {
+                        fallback_wifi = Some(mbps);
+                    }
+                }
+            }
+            cur = adapter.Next;
+        }
+        break;
+    }
+
+    match matched_primary {
+        Some((IF_TYPE_IEEE80211, mbps)) => ServerNetSignal {
+            kind: "wifi",
+            signal_pct: query_windows_wifi_signal_pct(),
+            link_mbps: mbps,
+        },
+        Some((IF_TYPE_ETHERNET_CSMACD, mbps)) => ServerNetSignal {
+            kind: "ethernet",
+            signal_pct: None,
+            link_mbps: mbps,
+        },
+        _ => {
+            if let Some(mbps) = fallback_eth {
+                ServerNetSignal {
+                    kind: "ethernet",
+                    signal_pct: None,
+                    link_mbps: mbps,
+                }
+            } else if let Some(mbps) = fallback_wifi {
+                ServerNetSignal {
+                    kind: "wifi",
+                    signal_pct: query_windows_wifi_signal_pct(),
+                    link_mbps: mbps,
+                }
+            } else if let Some(pct) = query_windows_wifi_signal_pct() {
+                ServerNetSignal {
+                    kind: "wifi",
+                    signal_pct: Some(pct),
+                    link_mbps: None,
+                }
+            } else {
+                ServerNetSignal {
+                    kind: "offline",
+                    signal_pct: None,
+                    link_mbps: None,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_server_net_signal() -> ServerNetSignal {
+    ServerNetSignal {
+        kind: "ethernet",
+        signal_pct: None,
+        link_mbps: None,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn enumerate_windows_lan_ipv4s() -> Vec<std::net::Ipv4Addr> {
     use std::net::Ipv4Addr;
@@ -2220,6 +2546,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         preferred_subtitle_lang,
         subtitle_scale,
         ui_language,
+        tmdb_enabled,
         auto_play_next_episode,
         auto_scan_folders,
         watched_folders,
@@ -2234,6 +2561,7 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
             normalize_preferred_subtitle_lang(&cfg.preferred_subtitle_lang).to_string(),
             clamp_subtitle_scale(cfg.subtitle_scale),
             i18n::normalize_ui_language(&cfg.ui_language).to_string(),
+            cfg.tmdb_enabled,
             cfg.auto_play_next_episode,
             cfg.auto_scan_folders,
             cfg.watched_folders.clone(),
@@ -2317,6 +2645,13 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         let peer_rt = state.peer_runtime.read().await;
         build_peers_ui_payload(&peer_cfgs, &peer_rt)
     };
+    let net_signal = tokio::task::spawn_blocking(detect_server_net_signal)
+        .await
+        .unwrap_or(ServerNetSignal {
+            kind: "offline",
+            signal_pct: None,
+            link_mbps: None,
+        });
 
     serde_json::json!({
         "type": "state",
@@ -2327,11 +2662,13 @@ async fn build_ui_state_payload(state: &AppState) -> serde_json::Value {
         "port": state.port,
         "lanOnline": state.lan_server_online.load(Ordering::Acquire),
         "lanUrls": detect_local_lan_ips(state.port),
+        "netSignal": net_signal,
         "connectedClients": state.connected_client_count(),
         "compactHeaderMode": compact_header_mode,
         "pin": display_pin,
         "hasBuiltInTmdb": !default_compiled_tmdb_key().is_empty(),
         "hasCustomTmdb": has_custom_tmdb,
+        "tmdbEnabled": tmdb_enabled,
         "preferredAudioLang": preferred_audio_lang,
         "preferredSubtitleLang": preferred_subtitle_lang,
         "subtitleScale": subtitle_scale,
@@ -2504,6 +2841,7 @@ async fn import_paths(
 
     let mut added_count = 0usize;
     let mut newly_added_ids: Vec<(String, String, String, Option<String>)> = Vec::new();
+    let mut drive_cache: HashMap<PathBuf, DriveProbe> = HashMap::new();
     {
         let mut catalog = state.catalog.write().await;
         let mut existing_ids: HashSet<String> = catalog.iter().map(|i| i.id.clone()).collect();
@@ -2529,6 +2867,7 @@ async fn import_paths(
             let (parent_opt, grandparent_opt) = extract_ancestor_folders(&p);
             let folder_name = parent_opt.unwrap_or_else(|| "PC".to_string());
             let drive_label = extract_drive_label(&path_str);
+            let volume_serial = probe_drive_root_cached(&p, Some(&mut drive_cache)).volume_serial;
 
             catalog.push(MediaItem {
                 id: id.clone(),
@@ -2541,6 +2880,7 @@ async fn import_paths(
                 extension: ext,
                 added_at: unix_now_secs(),
                 drive_label,
+                volume_serial,
                 tmdb: None,
             });
             newly_added_ids.push((id, file_name, folder_name, grandparent_opt));
@@ -2550,24 +2890,35 @@ async fn import_paths(
 
     if added_count > 0 {
         let _ = state.save_catalog().await;
-        push_event(
-            &proxy,
-            serde_json::json!({
-                "type": "toast",
-                "message": i18n::pick6(
-                    "{n} vidéo(s) liée(s) sans copie. Recherche TMDB en cours...",
-                    "{n} video(s) linked without copying. Fetching TMDB metadata...",
-                    "{n} vídeo(s) vinculado(s) sin copiar. Obteniendo datos de TMDB...",
-                    "{n} vídeo(s) vinculado(s) sem copiar. Buscando dados do TMDB...",
-                    "{n} Video(s) ohne Kopieren verknüpft. TMDB-Daten werden geladen...",
-                    "{n} video collegati senza copiare. Recupero metadati TMDB...",
-                )
-                .replace("{n}", &added_count.to_string())
-            }),
-        );
+        let tmdb_enabled = state.config.read().await.tmdb_enabled;
+        let api_key = if tmdb_enabled {
+            state.effective_tmdb_key().await
+        } else {
+            String::new()
+        };
+        let import_toast = if !api_key.is_empty() {
+            i18n::pick6(
+                "{n} vidéo(s) ajoutée(s). Recherche TMDB en cours...",
+                "{n} video(s) added. Fetching TMDB metadata...",
+                "{n} vídeo(s) añadido(s). Obteniendo datos de TMDB...",
+                "{n} vídeo(s) adicionado(s). Buscando dados do TMDB...",
+                "{n} Video(s) hinzugefügt. TMDB-Daten werden geladen...",
+                "{n} video aggiunti. Recupero metadati TMDB...",
+            )
+        } else {
+            i18n::pick6(
+                "{n} vidéo(s) ajoutée(s) à la bibliothèque.",
+                "{n} video(s) added to the library.",
+                "{n} vídeo(s) añadido(s) a la biblioteca.",
+                "{n} vídeo(s) adicionado(s) à biblioteca.",
+                "{n} Video(s) zur Bibliothek hinzugefügt.",
+                "{n} video aggiunti alla libreria.",
+            )
+        }
+        .replace("{n}", &added_count.to_string());
+        push_event(&proxy, serde_json::json!({ "type": "toast", "message": import_toast }));
         push_event(&proxy, build_ui_state_payload(&state).await);
 
-        let api_key = state.effective_tmdb_key().await;
         if !api_key.is_empty() {
             // Queue behind tmdb_work_lock instead of dropping concurrent imports (`BUG-B12`)
             let st_bg = state.clone();
@@ -2636,6 +2987,7 @@ struct IpcCtx {
     scan_running: Arc<AtomicBool>,
     startup_update_checked: Arc<AtomicBool>,
     is_update_restart: bool,
+    start_minimized: bool,
 }
 
 fn should_auto_install_update(
@@ -2908,6 +3260,87 @@ fn open_file_in_explorer(_file_path: &str) -> Result<(), String> {
     Err("Unsupported platform".to_string())
 }
 
+fn normalize_path_for_prefix_ci(p: &Path) -> String {
+    let raw = p.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn is_path_inside_dir_ci(file: &Path, dir: &Path) -> bool {
+    let f = normalize_path_for_prefix_ci(file);
+    let d = normalize_path_for_prefix_ci(dir);
+    if f.is_empty() || d.is_empty() {
+        return false;
+    }
+    f.starts_with(&d) && f.as_bytes().get(d.len()) == Some(&b'\\')
+}
+
+fn detect_portable_downloads_exe_path() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let canon_exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let downloads = directories::UserDirs::new()?.download_dir()?.to_path_buf();
+    let canon_downloads = std::fs::canonicalize(&downloads).unwrap_or(downloads);
+    if !is_path_inside_dir_ci(&canon_exe, &canon_downloads) {
+        return None;
+    }
+    let raw = canon_exe.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn open_self_exe_in_explorer() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::current_exe().map_err(|_| "exe path error".to_string())?;
+    let canonical = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let raw = canonical.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if clean.is_empty()
+        || clean.starts_with(r"UNC\")
+        || clean.contains('"')
+        || clean.contains('\0')
+        || clean.contains('\r')
+        || clean.contains('\n')
+    {
+        return Err(i18n::pick6(
+            "Impossible d'ouvrir ce chemin dans l'Explorateur.",
+            "Unable to open this path in Explorer.",
+            "No se puede abrir esta ruta en el Explorador.",
+            "Não foi possível abrir este caminho no Explorador.",
+            "Dieser Pfad kann nicht im Explorer geöffnet werden.",
+            "Impossibile aprire questo percorso in Esplora file.",
+        )
+        .to_string());
+    }
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{clean}\""))
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| {
+            i18n::pick6(
+                "Impossible de lancer l'Explorateur Windows.",
+                "Failed to launch Windows Explorer.",
+                "No se pudo abrir el Explorador de Windows.",
+                "Falha ao abrir o Explorador do Windows.",
+                "Windows-Explorer konnte nicht gestartet werden.",
+                "Impossibile avviare Esplora file di Windows.",
+            )
+            .to_string()
+        })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_self_exe_in_explorer() -> Result<(), String> {
+    Err("Unsupported platform".to_string())
+}
+
 async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
     let IpcCtx {
         state,
@@ -2922,6 +3355,7 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
         scan_running,
         startup_update_checked,
         is_update_restart,
+        start_minimized,
     } = ctx;
     match cmd {
         IpcCommand::Init => {
@@ -2931,6 +3365,21 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                 &proxy,
                 serde_json::json!({ "type": "engine_status", "status": get_engine_status() }),
             );
+            // One-time portable Downloads tip modal (never shown on --minimized or auto-update restart)
+            if !is_update_restart
+                && !start_minimized
+                && !state.config.read().await.portable_tip_dismissed
+            {
+                if let Some(exe_path) = detect_portable_downloads_exe_path() {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "portable_tip",
+                            "exePath": exe_path,
+                        }),
+                    );
+                }
+            }
             // Non-blocking parallel refresh of configured remote PC peers on startup
             if !state.config.read().await.remote_peers.is_empty() {
                 let st_peers = state.clone();
@@ -3122,6 +3571,21 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                     push_event(&proxy, serde_json::json!({ "type": "toast", "message": msg }));
                 }
             }
+        }
+        IpcCommand::OpenSelfFolder => {
+            let res = tokio::task::spawn_blocking(open_self_exe_in_explorer)
+                .await
+                .unwrap_or_else(|_| Err("Explorer error".to_string()));
+            if let Err(msg) = res {
+                push_event(&proxy, serde_json::json!({ "type": "toast", "message": msg }));
+            }
+        }
+        IpcCommand::DismissPortableTip => {
+            {
+                let mut cfg = state.config.write().await;
+                cfg.portable_tip_dismissed = true;
+            }
+            let _ = state.save_config().await;
         }
         IpcCommand::RemoveItem { id } => {
             let removed_path = {
@@ -3578,6 +4042,7 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
             server_name,
             new_pin,
             new_tmdb,
+            tmdb_enabled,
             preferred_audio_lang,
             preferred_subtitle_lang,
             ui_language,
@@ -3653,6 +4118,9 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                         }
                         if let Some((_, ref dpapi)) = tmdb_update {
                             cfg.tmdb_api_key_dpapi = dpapi.clone();
+                        }
+                        if let Some(enabled) = tmdb_enabled {
+                            cfg.tmdb_enabled = enabled;
                         }
                         if let Some(ref lang_raw) = preferred_audio_lang {
                             cfg.preferred_audio_lang =
@@ -3943,6 +4411,23 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
             );
         }
         IpcCommand::RefreshMissingTmdb | IpcCommand::RefreshAllTmdb => {
+            if !state.config.read().await.tmdb_enabled {
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Les affiches TMDB sont désactivées dans les Paramètres.",
+                            "TMDB posters are disabled in Settings.",
+                            "Los pósteres de TMDB están desactivados en Ajustes.",
+                            "Os pôsteres do TMDB estão desativados em Configurações.",
+                            "TMDB-Poster sind in den Einstellungen deaktiviert.",
+                            "Le locandine TMDB sono disattivate nelle Impostazioni."
+                        )
+                    }),
+                );
+                return;
+            }
             let force_all = matches!(cmd, IpcCommand::RefreshAllTmdb);
             if state
                 .tmdb_refresh_running
@@ -4988,6 +5473,35 @@ fn main() {
         });
     }
 
+    // Lightweight Wi-Fi / Ethernet signal watcher (0 network calls, paused when hidden in tray or playing)
+    {
+        let px_sig = proxy.clone();
+        let vis_sig = main_window_visible.clone();
+        let playing_sig = player_active_flag.clone();
+        rt.spawn(async move {
+            let mut last_signal: Option<ServerNetSignal> = None;
+            loop {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                if !vis_sig.load(Ordering::Acquire) || playing_sig.load(Ordering::Acquire) {
+                    continue;
+                }
+                let Ok(sig) = tokio::task::spawn_blocking(detect_server_net_signal).await else {
+                    continue;
+                };
+                if last_signal.as_ref() != Some(&sig) {
+                    last_signal = Some(sig.clone());
+                    push_event(
+                        &px_sig,
+                        serde_json::json!({
+                            "type": "net_signal",
+                            "signal": sig,
+                        }),
+                    );
+                }
+            }
+        });
+    }
+
     // One-shot startup prune (also covers --minimized tray boot before WebView Init runs)
     {
         let st_boot = state.clone();
@@ -5127,7 +5641,7 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     let overlay_window = WindowBuilder::new()
-        .with_title("Zakiev Player")
+        .with_title("")
         .with_decorations(false)
         .with_transparent(true)
         .with_visible(false)
@@ -5138,7 +5652,7 @@ fn main() {
         .expect("Failed to create Zakiev Player overlay window");
     #[cfg(not(target_os = "windows"))]
     let overlay_window = WindowBuilder::new()
-        .with_title("Zakiev Player")
+        .with_title("")
         .with_decorations(false)
         .with_transparent(true)
         .with_visible(false)
@@ -5149,6 +5663,9 @@ fn main() {
     let overlay_hwnd: isize = overlay_window.hwnd();
     #[cfg(not(target_os = "windows"))]
     let overlay_hwnd: isize = 0;
+
+    // Exclude the transparent HUD overlay from Discord/OBS screen-share window pickers & Alt+Tab (`r5`)
+    win_video_host::mark_overlay_tool_window(overlay_hwnd);
 
     let main_window_id = window.id();
 
@@ -5175,6 +5692,7 @@ fn main() {
         scan_running: scan_running.clone(),
         startup_update_checked: startup_update_checked.clone(),
         is_update_restart,
+        start_minimized,
     };
     let tray_latest_update = latest_update.clone();
     let tray_scan_running = scan_running.clone();
@@ -6225,6 +6743,7 @@ mod e2e_tests {
                 extension: "MP4".to_string(),
                 added_at: unix_now_secs(),
                 drive_label: Some("Disque E:".to_string()),
+                volume_serial: crate::security::get_volume_serial_for_path(&vid_path),
                 tmdb: None,
             });
         }
@@ -6364,6 +6883,7 @@ mod e2e_tests {
                     extension: "MP4".to_string(),
                     added_at: unix_now_secs(),
                     drive_label: Some(format!("Disque {}:", letter as char)),
+                    volume_serial: Some(0xABCD_EF01),
                     tmdb: None,
                 });
                 let off_token = state.tokens.issue_stream_token(&off_id);
@@ -6530,6 +7050,7 @@ mod e2e_tests {
                 extension: "MP4".to_string(),
                 added_at: unix_now_secs(),
                 drive_label: Some("Disque C:".to_string()),
+                volume_serial: crate::security::get_volume_serial_for_path(&local_film_path),
                 tmdb: None,
             });
         }
@@ -6699,5 +7220,26 @@ mod e2e_tests {
         let mut up_to_date = valid_update;
         up_to_date.has_update = false;
         assert!(!should_auto_install_update(&up_to_date, 0, false, false, true));
+    }
+
+    #[test]
+    fn portable_downloads_dir_detection_is_strict_and_case_insensitive() {
+        let dl = Path::new(r"C:\Users\Alex\Downloads");
+        assert!(is_path_inside_dir_ci(
+            Path::new(r"C:\Users\Alex\Downloads\Zakiev.Bridge.exe"),
+            dl
+        ));
+        assert!(is_path_inside_dir_ci(
+            Path::new(r"\\?\c:\users\alex\downloads\sub\Zakiev.Bridge.exe"),
+            dl
+        ));
+        assert!(!is_path_inside_dir_ci(
+            Path::new(r"C:\Users\Alex\DownloadsBackup\Zakiev.Bridge.exe"),
+            dl
+        ));
+        assert!(!is_path_inside_dir_ci(
+            Path::new(r"C:\Users\Alex\Desktop\Zakiev.Bridge.exe"),
+            dl
+        ));
     }
 }

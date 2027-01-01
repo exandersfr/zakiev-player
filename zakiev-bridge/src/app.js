@@ -152,7 +152,7 @@
       aboutTmdbTitle: "Attribution TMDB",
       aboutTmdbBody: "Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.",
       aboutLicensesTitle: "Licences open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />• libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />• libmpv (moteur vidéo PC téléchargé à la demande) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Activer le lecteur vidéo intégré",
       engineDefaultTarget: "tes films et séries",
       engineDescHtml: "Pour lire <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tes films et séries</strong> (MKV 4K HDR, multi-audio, sous-titres internes) directement dans Zakiev Bridge, le moteur open-source <strong>libmpv (LGPL)</strong> doit être téléchargé une seule fois (~28,4 Mo).",
@@ -218,9 +218,9 @@
       peerOfflineDesc: "Impossible de joindre {url} sur le réseau local. Vérifie que Zakiev Bridge est ouvert sur ce PC.",
       btnRetryConnection: "↻ Réessayer la connexion",
       btnReconnectPeer: "Reconnecter (PIN)",
-      peerStreamTechHint: "Sur {name} • streaming LAN direct via libmpv (zéro copie)",
+      peerStreamTechHint: "Sur {name} • streaming LAN direct via libmpv",
       peersModalTitle: "Autres PC Zakiev Bridge",
-      peersModalSub: "Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe sans copie).",
+      peersModalSub: "Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe LAN).",
       peersEmptyList: "Aucun autre PC enregistré. Connecte un Zakiev Bridge détecté ci-dessous ou ajoute une adresse IP.",
       peerStatusOnline: "En ligne",
       peerStatusOffline: "Hors ligne",
@@ -254,6 +254,20 @@
       peerEditPinPlaceholder: "Nouveau PIN (optionnel)",
       peerConnecting: "Connexion...",
       btnDone: "Terminer",
+      cfgTmdbEnabledLabel: "Activer les affiches et infos TMDB",
+      cfgTmdbEnabledHint: "Récupère automatiquement les affiches, résumés et titres d'épisodes depuis TMDB.",
+      portableTipBadge: "Lancé depuis Téléchargements",
+      portableTipTitle: "Bon à savoir : aucune installation nécessaire",
+      portableTipBodyHtml: "Le fichier que vous venez de télécharger <strong>est directement l'application Zakiev Bridge</strong> (et non un installeur) : c'est lui que vous lancerez à chaque utilisation.",
+      portableTipPathLabel: "Emplacement actuel",
+      portableTipHintHtml: "<strong>Astuce :</strong> pour une utilisation plus simple (et si vous videz parfois vos Téléchargements), vous pouvez le déplacer où vous voulez, par exemple sur votre <strong>Bureau</strong> ou dans <strong>Documents</strong>.",
+      portableTipOnce: "Affiché une seule fois",
+      portableTipOpenFolder: "Ouvrir son dossier",
+      portableTipDismiss: "C'est noté",
+      netSignalWifiTitle: "Signal Wi-Fi du serveur : {detail}",
+      netSignalEthTitle: "Connexion câble Ethernet ({detail})",
+      netSignalEthShort: "Câble",
+      netSignalOfflineTitle: "Aucun réseau local détecté",
     },
     en: {
       brandSub: "Windows PC bridge for Zakiev Player",
@@ -393,7 +407,7 @@
       aboutTmdbTitle: "TMDB Attribution",
       aboutTmdbBody: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
       aboutLicensesTitle: "Open-source licenses",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT License<br />• libmpv (on-demand PC video engine) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT License<br />• libmpv (on-demand PC video engine) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Enable built-in video player",
       engineDefaultTarget: "your movies and series",
       engineDescHtml: "To play <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">your movies and series</strong> (4K HDR MKV, multi-audio, embedded subtitles) directly in Zakiev Bridge, the open-source <strong>libmpv (LGPL)</strong> engine must be downloaded once (~28.4 MB).",
@@ -459,9 +473,9 @@
       peerOfflineDesc: "Unable to reach {url} on the local network. Make sure Zakiev Bridge is running on this PC.",
       btnRetryConnection: "↻ Retry connection",
       btnReconnectPeer: "Reconnect (PIN)",
-      peerStreamTechHint: "On {name} • direct LAN streaming via libmpv (zero copy)",
+      peerStreamTechHint: "On {name} • direct LAN streaming via libmpv",
       peersModalTitle: "Other Zakiev Bridge PCs",
-      peersModalSub: "Merge libraries from your other Windows PCs on the local network (direct streaming, zero copy).",
+      peersModalSub: "Merge libraries from your other Windows PCs on the local network (direct LAN streaming).",
       peersEmptyList: "No other PC configured. Connect a detected Zakiev Bridge below or add an IP address.",
       peerStatusOnline: "Online",
       peerStatusOffline: "Offline",
@@ -495,6 +509,20 @@
       peerEditPinPlaceholder: "New PIN (optional)",
       peerConnecting: "Connecting...",
       btnDone: "Done",
+      cfgTmdbEnabledLabel: "Enable TMDB posters & info",
+      cfgTmdbEnabledHint: "Automatically fetch posters, summaries, and episode titles from TMDB.",
+      portableTipBadge: "Running from Downloads",
+      portableTipTitle: "Good to know: no installation needed",
+      portableTipBodyHtml: "The file you just downloaded <strong>is the Zakiev Bridge app itself</strong> (not an installer): this is the file you will open whenever you want to use it.",
+      portableTipPathLabel: "Current location",
+      portableTipHintHtml: "<strong>Tip:</strong> for simpler everyday use (and if you occasionally clear your Downloads folder), you can move it anywhere you like, such as your <strong>Desktop</strong> or <strong>Documents</strong>.",
+      portableTipOnce: "Shown once",
+      portableTipOpenFolder: "Open its folder",
+      portableTipDismiss: "Got it",
+      netSignalWifiTitle: "Server Wi-Fi signal: {detail}",
+      netSignalEthTitle: "Wired Ethernet connection ({detail})",
+      netSignalEthShort: "Wired",
+      netSignalOfflineTitle: "No local network detected",
     },
     es: {
       brandSub: "Pasarela PC Windows para Zakiev Player",
@@ -634,7 +662,7 @@
       aboutTmdbTitle: "Atribución TMDB",
       aboutTmdbBody: "Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB.",
       aboutLicensesTitle: "Licencias de código abierto",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licencia MIT<br />• libmpv (motor de vídeo PC bajo demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licencia MIT<br />• libmpv (motor de vídeo PC bajo demanda) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Activar el reproductor de vídeo integrado",
       engineDefaultTarget: "tus películas y series",
       engineDescHtml: "Para reproducir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">tus películas y series</strong> (MKV 4K HDR, multiaudio, subtítulos internos) directamente en Zakiev Bridge, el motor open-source <strong>libmpv (LGPL)</strong> debe descargarse una sola vez (~28,4 MB).",
@@ -700,9 +728,9 @@
       peerOfflineDesc: "No se puede conectar con {url} en la red local. Verifica que Zakiev Bridge esté abierto en ese PC.",
       btnRetryConnection: "↻ Reintentar conexión",
       btnReconnectPeer: "Reconectar (PIN)",
-      peerStreamTechHint: "En {name} • transmisión LAN directa vía libmpv (sin copias)",
+      peerStreamTechHint: "En {name} • transmisión LAN directa vía libmpv",
       peersModalTitle: "Otros PC con Zakiev Bridge",
-      peersModalSub: "Fusiona las bibliotecas de tus otros PC Windows en la red local (reproducción directa sin copias).",
+      peersModalSub: "Fusiona las bibliotecas de tus otros PC Windows en la red local (reproducción LAN directa).",
       peersEmptyList: "Ningún otro PC registrado. Conecta un Zakiev Bridge detectado abajo o añade una dirección IP.",
       peerStatusOnline: "En línea",
       peerStatusOffline: "Sin conexión",
@@ -736,6 +764,20 @@
       peerEditPinPlaceholder: "Nuevo PIN (opcional)",
       peerConnecting: "Conectando...",
       btnDone: "Listo",
+      cfgTmdbEnabledLabel: "Activar pósteres e info de TMDB",
+      cfgTmdbEnabledHint: "Obtiene automáticamente pósteres, sinopsis y títulos de episodios desde TMDB.",
+      portableTipBadge: "Ejecutado desde Descargas",
+      portableTipTitle: "Bueno saberlo: no requiere instalación",
+      portableTipBodyHtml: "El archivo que acabas de descargar <strong>es directamente la aplicación Zakiev Bridge</strong> (no un instalador): es el archivo que abrirás cada vez que quieras usarla.",
+      portableTipPathLabel: "Ubicación actual",
+      portableTipHintHtml: "<strong>Consejo:</strong> para un uso más sencillo (y si a veces vacías tus Descargas), puedes moverlo donde prefieras, por ejemplo al <strong>Escritorio</strong> o a <strong>Documentos</strong>.",
+      portableTipOnce: "Se muestra una sola vez",
+      portableTipOpenFolder: "Abrir su carpeta",
+      portableTipDismiss: "Entendido",
+      netSignalWifiTitle: "Señal Wi-Fi del servidor: {detail}",
+      netSignalEthTitle: "Conexión por cable Ethernet ({detail})",
+      netSignalEthShort: "Cable",
+      netSignalOfflineTitle: "No se detectó red local",
     },
     pt: {
       brandSub: "Ponte PC Windows para o Zakiev Player",
@@ -875,7 +917,7 @@
       aboutTmdbTitle: "Atribuição TMDB",
       aboutTmdbBody: "Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.",
       aboutLicensesTitle: "Licenças open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licença MIT<br />• libmpv (motor de vídeo PC sob demanda) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licença MIT<br />• libmpv (motor de vídeo PC sob demanda) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Ativar player de vídeo integrado",
       engineDefaultTarget: "seus filmes e séries",
       engineDescHtml: "Para reproduzir <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">seus filmes e séries</strong> (MKV 4K HDR, multiáudio, legendas embutidas) diretamente no Zakiev Bridge, o motor open-source <strong>libmpv (LGPL)</strong> precisa ser baixado uma única vez (~28,4 MB).",
@@ -941,9 +983,9 @@
       peerOfflineDesc: "Não foi possível conectar a {url} na rede local. Verifique se o Zakiev Bridge está aberto neste PC.",
       btnRetryConnection: "↻ Tentar reconectar",
       btnReconnectPeer: "Reconectar (PIN)",
-      peerStreamTechHint: "Em {name} • streaming LAN direto via libmpv (zero cópia)",
+      peerStreamTechHint: "Em {name} • streaming LAN direto via libmpv",
       peersModalTitle: "Outros PCs Zakiev Bridge",
-      peersModalSub: "Mescle as bibliotecas dos seus outros PCs Windows na rede local (reprodução direta sem cópia).",
+      peersModalSub: "Mescle as bibliotecas dos seus outros PCs Windows na rede local (reprodução LAN direta).",
       peersEmptyList: "Nenhum outro PC salvo. Conecte um Zakiev Bridge detectado abaixo ou adicione um endereço IP.",
       peerStatusOnline: "Online",
       peerStatusOffline: "Offline",
@@ -969,7 +1011,7 @@
       peerBtnValidate: "Confirmar",
       peerGuardNoteHtml: "<strong>Segurança antiloop:</strong> os vídeos de outros PCs ficam estritamente locais a esta janela (nunca retransmitidos no seu servidor LAN). Sessões criptografadas via Windows DPAPI.",
       peerBtnAddManual: "+ Adicionar PC manualmente",
-      peerManualUrlPlaceholder: "Ex. 192.168.1.42:8765",
+      peerManualUrlPlaceholder: "Ex.: 192.168.1.42:8765",
       peerManualPinPlaceholder: "Código PIN",
       peerManualNamePlaceholder: "Nome (opcional)",
       peerBtnAdd: "Adicionar",
@@ -977,6 +1019,20 @@
       peerEditPinPlaceholder: "Novo PIN (opcional)",
       peerConnecting: "Conectando...",
       btnDone: "Concluir",
+      cfgTmdbEnabledLabel: "Ativar pôsteres e dados do TMDB",
+      cfgTmdbEnabledHint: "Busca automaticamente pôsteres, sinopses e títulos de episódios no TMDB.",
+      portableTipBadge: "Executado de Downloads",
+      portableTipTitle: "Bom saber: nenhuma instalação necessária",
+      portableTipBodyHtml: "O arquivo que você acabou de baixar <strong>é diretamente o aplicativo Zakiev Bridge</strong> (e não um instalador): é ele que você abrirá sempre que quiser usar o programa.",
+      portableTipPathLabel: "Local atual",
+      portableTipHintHtml: "<strong>Dica:</strong> para um uso mais simples (e se você costuma limpar sua pasta Downloads), pode movê-lo para onde quiser, por exemplo para a <strong>Área de Trabalho</strong> ou <strong>Documentos</strong>.",
+      portableTipOnce: "Exibido uma única vez",
+      portableTipOpenFolder: "Abrir sua pasta",
+      portableTipDismiss: "Entendi",
+      netSignalWifiTitle: "Sinal Wi-Fi do servidor: {detail}",
+      netSignalEthTitle: "Conexão via cabo Ethernet ({detail})",
+      netSignalEthShort: "Cabo",
+      netSignalOfflineTitle: "Nenhuma rede local detectada",
     },
     de: {
       brandSub: "Windows-PC-Bridge für Zakiev Player",
@@ -1116,7 +1172,7 @@
       aboutTmdbTitle: "TMDB-Hinweis",
       aboutTmdbBody: "Dieses Produkt verwendet die TMDB-API, wird jedoch weder von TMDB unterstützt noch zertifiziert.",
       aboutLicensesTitle: "Open-Source-Lizenzen",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT-Lizenz<br />• libmpv (PC-Video-Engine bei Bedarf) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — MIT-Lizenz<br />• libmpv (PC-Video-Engine bei Bedarf) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Integrierten Videoplayer aktivieren",
       engineDefaultTarget: "deine Filme und Serien",
       engineDescHtml: "Um <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">deine Filme und Serien</strong> (4K HDR MKV, mehrere Audiospuren, interne Untertitel) direkt in Zakiev Bridge abzuspielen, muss die Open-Source-Engine <strong>libmpv (LGPL)</strong> einmalig heruntergeladen werden (~28,4 MB).",
@@ -1182,9 +1238,9 @@
       peerOfflineDesc: "{url} ist im lokalen Netzwerk nicht erreichbar. Prüfe, ob Zakiev Bridge auf diesem PC läuft.",
       btnRetryConnection: "↻ Verbindung erneut prüfen",
       btnReconnectPeer: "Neu verbinden (PIN)",
-      peerStreamTechHint: "Auf {name} • direktes LAN-Streaming via libmpv (ohne Kopieren)",
+      peerStreamTechHint: "Auf {name} • direktes LAN-Streaming via libmpv",
       peersModalTitle: "Andere Zakiev Bridge-PCs",
-      peersModalSub: "Vereine Bibliotheken deiner anderen Windows-PCs im Heimnetz (direkte Wiedergabe ohne Kopieren).",
+      peersModalSub: "Vereine Bibliotheken deiner anderen Windows-PCs im Heimnetz (direkte LAN-Wiedergabe).",
       peersEmptyList: "Kein anderer PC gespeichert. Verbinde einen erkannten Zakiev Bridge unten oder füge eine IP-Adresse hinzu.",
       peerStatusOnline: "Online",
       peerStatusOffline: "Offline",
@@ -1218,6 +1274,20 @@
       peerEditPinPlaceholder: "Neue PIN (optional)",
       peerConnecting: "Verbinde...",
       btnDone: "Fertig",
+      cfgTmdbEnabledLabel: "TMDB-Poster & Infos aktivieren",
+      cfgTmdbEnabledHint: "Lädt automatisch Poster, Beschreibungen und Episodentitel von TMDB.",
+      portableTipBadge: "Aus Downloads gestartet",
+      portableTipTitle: "Gut zu wissen: keine Installation nötig",
+      portableTipBodyHtml: "Die gerade heruntergeladene Datei <strong>ist direkt die Zakiev-Bridge-App</strong> (kein Installer): Öffne einfach diese Datei, wenn du das Programm nutzen möchtest.",
+      portableTipPathLabel: "Aktueller Speicherort",
+      portableTipHintHtml: "<strong>Tipp:</strong> Für eine einfachere Nutzung (und falls du deinen Downloads-Ordner gelegentlich leerst) kannst du sie an einen beliebigen Ort verschieben, z. B. auf den <strong>Desktop</strong> oder in <strong>Dokumente</strong>.",
+      portableTipOnce: "Wird nur einmal angezeigt",
+      portableTipOpenFolder: "Ordner öffnen",
+      portableTipDismiss: "Verstanden",
+      netSignalWifiTitle: "WLAN-Signal des Servers: {detail}",
+      netSignalEthTitle: "Kabelgebundene Ethernet-Verbindung ({detail})",
+      netSignalEthShort: "Kabel",
+      netSignalOfflineTitle: "Kein lokales Netzwerk erkannt",
     },
     it: {
       brandSub: "Bridge PC Windows per Zakiev Player",
@@ -1357,7 +1427,7 @@
       aboutTmdbTitle: "Attribuzione TMDB",
       aboutTmdbBody: "Questo prodotto utilizza l'API TMDB ma non è approvato né certificato da TMDB.",
       aboutLicensesTitle: "Licenze open-source",
-      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licenza MIT<br />• libmpv (motore video PC on-demand) — LGPL v2.1+ (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
+      aboutLicensesHtml: "• Zakiev Bridge &amp; Zakiev Player — Licenza MIT<br />• libmpv (motore video PC on-demand) — GNU LGPL v3 (<button class=\"link-btn muted\" data-open-url=\"https://mpv.io/\">mpv.io</button>)<br />• Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />• Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />• Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />• Argon2, HMAC, SHA-2, Subtle, libloading, sevenz-rust2, Windows-Sys — MIT / Apache-2.0 / ISC",
       engineTitle: "Attiva il lettore video integrato",
       engineDefaultTarget: "i tuoi film e serie",
       engineDescHtml: "Per riprodurre <strong id=\"engineTargetTitle\" style=\"color:var(--text);\">i tuoi film e serie</strong> (MKV 4K HDR, multi-audio, sottotitoli interni) direttamente in Zakiev Bridge, il motore open-source <strong>libmpv (LGPL)</strong> va scaricato una sola volta (~28,4 MB).",
@@ -1423,9 +1493,9 @@
       peerOfflineDesc: "Impossibile raggiungere {url} sulla rete locale. Verifica che Zakiev Bridge sia aperto su questo PC.",
       btnRetryConnection: "↻ Riprova connessione",
       btnReconnectPeer: "Riconnetti (PIN)",
-      peerStreamTechHint: "Su {name} • streaming LAN diretto via libmpv (zero copie)",
+      peerStreamTechHint: "Su {name} • streaming LAN diretto via libmpv",
       peersModalTitle: "Altri PC Zakiev Bridge",
-      peersModalSub: "Unisci le librerie degli altri tuoi PC Windows sulla rete locale (streaming diretto senza copie).",
+      peersModalSub: "Unisci le librerie degli altri tuoi PC Windows sulla rete locale (streaming LAN diretto).",
       peersEmptyList: "Nessun altro PC salvato. Connetti un Zakiev Bridge rilevato qui sotto o aggiungi un indirizzo IP.",
       peerStatusOnline: "Online",
       peerStatusOffline: "Offline",
@@ -1459,6 +1529,20 @@
       peerEditPinPlaceholder: "Nuovo PIN (opzionale)",
       peerConnecting: "Connessione...",
       btnDone: "Fine",
+      cfgTmdbEnabledLabel: "Attiva locandine e info TMDB",
+      cfgTmdbEnabledHint: "Scarica automaticamente locandine, trame e titoli degli episodi da TMDB.",
+      portableTipBadge: "Avviato da Download",
+      portableTipTitle: "Buono a sapersi: nessuna installazione necessaria",
+      portableTipBodyHtml: "Il file che hai appena scaricato <strong>è direttamente l'app Zakiev Bridge</strong> (non un programma di installazione): è questo il file da aprire ogni volta che vuoi usarlo.",
+      portableTipPathLabel: "Posizione attuale",
+      portableTipHintHtml: "<strong>Suggerimento:</strong> per un utilizzo più semplice (e se a volte svuoti la cartella Download), puoi spostarlo dove preferisci, ad esempio sul <strong>Desktop</strong> o in <strong>Documenti</strong>.",
+      portableTipOnce: "Mostrato una sola volta",
+      portableTipOpenFolder: "Apri la sua cartella",
+      portableTipDismiss: "Capito",
+      netSignalWifiTitle: "Segnale Wi-Fi del server: {detail}",
+      netSignalEthTitle: "Connessione cavo Ethernet ({detail})",
+      netSignalEthShort: "Cavo",
+      netSignalOfflineTitle: "Nessuna rete locale rilevata",
     },
   };
 
@@ -1503,13 +1587,16 @@
     port: 8765,
     lanOnline: true,
     lanUrls: [],
+    netSignal: null,
     connectedClients: 0,
     compactHeaderMode: null, // null = auto-collapse on first connected device, boolean = user pinned
     headerCompact: false,
     pin: "",
     pinRevealed: false,
+    pinUserToggled: false,
     hasBuiltInTmdb: false,
     hasCustomTmdb: false,
+    tmdbEnabled: true,
     uiLanguage: "auto",
     preferredAudioLang: "auto",
     preferredSubtitleLang: "default",
@@ -1787,9 +1874,66 @@
     return t("clientsMany", { count: n });
   }
 
+  function formatLinkSpeed(mbps) {
+    const n = Number(mbps || 0);
+    if (n >= 1000) {
+      const gbps = n / 1000;
+      return `${Number.isInteger(gbps) ? gbps : gbps.toFixed(1)} Gbps`;
+    }
+    return n > 0 ? `${n} Mbps` : "";
+  }
+
+  function renderNetSignalPill() {
+    const el = document.getElementById("netSignalPill");
+    if (!el) return;
+    const sig = state.netSignal;
+    if (!sig || !sig.kind) {
+      el.className = "net-signal-pill";
+      el.innerHTML = "";
+      el.title = "";
+      return;
+    }
+    const speedStr = formatLinkSpeed(sig.linkMbps);
+    if (sig.kind === "ethernet") {
+      const label = speedStr || t("netSignalEthShort");
+      el.className = "net-signal-pill visible good";
+      el.title = t("netSignalEthTitle", { detail: speedStr || t("netSignalEthShort") });
+      el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8v2M10 8v2M14 8v2M17 8v2M12 16v4M8 20h8"/></svg><span>${escapeHtml(label)}</span>`;
+      return;
+    }
+    if (sig.kind === "wifi") {
+      const hasPct = typeof sig.signalPct === "number" && Number.isFinite(sig.signalPct);
+      const pct = hasPct ? Math.max(0, Math.min(100, Math.round(sig.signalPct))) : null;
+      let levelClass = "good";
+      let bars = 3;
+      if (pct !== null) {
+        if (pct < 40) { levelClass = "bad"; bars = 1; }
+        else if (pct < 70) { levelClass = "warn"; bars = 2; }
+        else { levelClass = "good"; bars = 3; }
+      } else if (sig.linkMbps > 0 && sig.linkMbps < 72) {
+        levelClass = "warn";
+        bars = 2;
+      }
+      const op2 = bars >= 2 ? "1" : "0.28";
+      const op3 = bars >= 3 ? "1" : "0.28";
+      const text = pct !== null ? `${pct}%` : (speedStr || "Wi-Fi");
+      const detail = pct !== null
+        ? (speedStr ? `${pct}% (${speedStr})` : `${pct}%`)
+        : (speedStr || "Wi-Fi");
+      el.className = `net-signal-pill visible ${levelClass}`;
+      el.title = t("netSignalWifiTitle", { detail });
+      el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.82a15 15 0 0 1 20 0" opacity="${op3}"/><path d="M5 12.86a10 10 0 0 1 14 0" opacity="${op2}"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><circle cx="12" cy="20" r="1.2" fill="currentColor" stroke="none"/></svg><span>${escapeHtml(text)}</span>`;
+      return;
+    }
+    el.className = "net-signal-pill visible bad";
+    el.title = t("netSignalOfflineTitle");
+    el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l20 20"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><circle cx="12" cy="20" r="1.2" fill="currentColor" stroke="none"/></svg>`;
+  }
+
   function renderHeaderAndConnection() {
     document.getElementById("brandServerName").textContent = state.serverName || "Zakiev Bridge";
     document.getElementById("versionPill").textContent = `v${state.version}`;
+    renderNetSignalPill();
     document.getElementById("aboutVersion").textContent = state.patchRev > 0
       ? `Version ${state.version} (patch #${state.patchRev})`
       : `Version ${state.version}`;
@@ -2802,6 +2946,7 @@
   });
 
   function togglePinVisibility() {
+    state.pinUserToggled = true;
     state.pinRevealed = !state.pinRevealed;
     renderHeaderAndConnection();
   }
@@ -2836,6 +2981,7 @@
   });
 
   document.getElementById("btnRegenPin").addEventListener("click", () => {
+    state.pinUserToggled = true;
     state.pinRevealed = true;
     postIpc("regenerate_pin");
   });
@@ -3034,6 +3180,7 @@
     document.getElementById("cfgAutoScanFolders").checked = Boolean(state.autoScanFolders);
     document.getElementById("cfgMinimizeToTray").checked = Boolean(state.minimizeToTray);
     document.getElementById("cfgLaunchAtStartup").checked = Boolean(state.launchAtStartup);
+    document.getElementById("cfgTmdbEnabled").checked = state.tmdbEnabled !== false;
     document.getElementById("cfgTmdb").value = "";
     document.getElementById("cfgTmdbHint").textContent = state.hasCustomTmdb
       ? t("cfgTmdbHintCustom")
@@ -3062,10 +3209,12 @@
     const autoScanFolders = document.getElementById("cfgAutoScanFolders").checked;
     const minimizeToTray = document.getElementById("cfgMinimizeToTray").checked;
     const launchAtStartup = document.getElementById("cfgLaunchAtStartup").checked;
+    const tmdbEnabled = document.getElementById("cfgTmdbEnabled").checked;
     postIpc("save_settings", {
       serverName,
       newPin,
       newTmdb,
+      tmdbEnabled,
       uiLanguage,
       preferredAudioLang,
       preferredSubtitleLang,
@@ -3076,6 +3225,29 @@
     });
     settingsModal.classList.remove("open");
   });
+
+  // One-time portable Downloads tip modal
+  const portableTipModal = document.getElementById("portableTipModal");
+  function dismissPortableTipModal() {
+    if (!portableTipModal) return;
+    portableTipModal.classList.remove("open");
+    postIpc("dismiss_portable_tip");
+  }
+  const btnPortableDismiss = document.getElementById("btnPortableDismiss");
+  if (btnPortableDismiss) {
+    btnPortableDismiss.addEventListener("click", dismissPortableTipModal);
+  }
+  const btnPortableOpenFolder = document.getElementById("btnPortableOpenFolder");
+  if (btnPortableOpenFolder) {
+    btnPortableOpenFolder.addEventListener("click", () => {
+      postIpc("open_self_folder");
+    });
+  }
+  if (portableTipModal) {
+    portableTipModal.addEventListener("click", (e) => {
+      if (e.target === portableTipModal) dismissPortableTipModal();
+    });
+  }
 
   function triggerManualUpdateInstall() {
     state.updateAutoInstalling = true;
@@ -3561,8 +3733,14 @@
         state.port = evt.port ?? state.port;
         if (typeof evt.lanOnline === "boolean") state.lanOnline = evt.lanOnline;
         state.lanUrls = Array.isArray(evt.lanUrls) ? evt.lanUrls : [];
+        if (evt.netSignal && typeof evt.netSignal === "object") {
+          state.netSignal = evt.netSignal;
+        }
         if (typeof evt.connectedClients === "number") {
           state.connectedClients = evt.connectedClients;
+          if (!state.pinUserToggled) {
+            state.pinRevealed = state.connectedClients === 0;
+          }
         }
         if (typeof evt.compactHeaderMode === "boolean") {
           state.compactHeaderMode = evt.compactHeaderMode;
@@ -3576,6 +3754,7 @@
         state.pin = evt.pin ?? "";
         state.hasBuiltInTmdb = Boolean(evt.hasBuiltInTmdb);
         state.hasCustomTmdb = Boolean(evt.hasCustomTmdb);
+        state.tmdbEnabled = evt.tmdbEnabled !== false;
         state.uiLanguage = evt.uiLanguage || "auto";
         state.preferredAudioLang = evt.preferredAudioLang || "auto";
         state.preferredSubtitleLang = evt.preferredSubtitleLang || "default";
@@ -3654,6 +3833,9 @@
       case "clients_update":
         if (typeof evt.connectedClients === "number") {
           state.connectedClients = evt.connectedClients;
+          if (!state.pinUserToggled) {
+            state.pinRevealed = state.connectedClients === 0;
+          }
           if (state.updateInfo?.hasUpdate && !state.updateAutoInstalling) {
             state.updateConnectedWarn = evt.connectedClients;
             renderUpdateBanner();
@@ -3669,6 +3851,12 @@
           state.compactHeaderMode = evt.compactHeaderMode;
           state.headerCompact = evt.compactHeaderMode;
           renderHeaderAndConnection();
+        }
+        break;
+      case "net_signal":
+        if (evt.signal && typeof evt.signal === "object") {
+          state.netSignal = evt.signal;
+          renderNetSignalPill();
         }
         break;
       case "progress_update":
@@ -3716,6 +3904,13 @@
         break;
       case "engine_status":
         state.engineStatus = evt.status || null;
+        break;
+      case "portable_tip":
+        if (portableTipModal && evt.exePath) {
+          const pathEl = document.getElementById("portableTipPath");
+          if (pathEl) pathEl.textContent = String(evt.exePath);
+          portableTipModal.classList.add("open");
+        }
         break;
       case "engine_required":
         state.engineStatus = evt.status || null;

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const BRIDGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Internal micro-patch revision for same-version hotfixes (0 = base release, 1+ = hotfix).
-pub const BRIDGE_PATCH_REV: u32 = 4;
+pub const BRIDGE_PATCH_REV: u32 = 5;
 /// Additive LAN protocol contract version (kept backwards-compatible across app/Bridge versions).
 pub const BRIDGE_API_VERSION: u32 = 1;
 pub const MIN_CLIENT_API_VERSION: u32 = 1;
@@ -49,6 +49,12 @@ pub struct ServerConfig {
     /// DPAPI-encrypted user-supplied custom TMDB API key (empty -> uses compile-time default key)
     #[serde(default)]
     pub tmdb_api_key_dpapi: String,
+    /// Enable automatic TMDB metadata & poster enrichment (opt-out supported in Settings)
+    #[serde(default = "default_true")]
+    pub tmdb_enabled: bool,
+    /// Dismissed the one-time portable Downloads tip modal
+    #[serde(default)]
+    pub portable_tip_dismissed: bool,
     #[serde(default)]
     pub watched_folders: Vec<String>,
     /// File paths explicitly removed by the user so Rescan does not re-add them
@@ -195,6 +201,8 @@ impl Default for ServerConfig {
             pin_dpapi,
             hmac_secret_dpapi,
             tmdb_api_key_dpapi: String::new(),
+            tmdb_enabled: true,
+            portable_tip_dismissed: false,
             watched_folders: Vec::new(),
             excluded_paths: Vec::new(),
             preferred_audio_lang: default_preferred_audio_lang(),
@@ -374,6 +382,10 @@ pub struct MediaItem {
     pub extension: String,
     pub added_at: u64,
     pub drive_label: Option<String>,
+    /// Windows volume serial number (`GetVolumeInformationW`) used to ensure auto-pruning never
+    /// deletes catalog entries when another USB drive/key recycles the same drive letter (`r5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_serial: Option<u32>,
     pub tmdb: Option<TmdbMetadata>,
 }
 

@@ -1168,6 +1168,14 @@ pub fn is_safe_video_file_cached(
     true
 }
 
+/// Cached per-drive probe result used to distinguish an online matching volume from an unplugged
+/// drive or a different removable USB stick reusing the same drive letter (`r5`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DriveProbe {
+    pub online: bool,
+    pub volume_serial: Option<u32>,
+}
+
 /// Extracts the drive/volume root for a path (`C:\` on Windows, `/` on Unix).
 /// Returns `None` for relative, UNC, or device paths (fail-safe: never auto-prune unknown roots).
 #[cfg(windows)]
@@ -1192,72 +1200,111 @@ fn extract_drive_root_for_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Checks whether the underlying drive/volume for `path` is currently mounted and accessible.
-/// Uses an optional per-batch cache keyed by drive root (e.g. `D:\`) to avoid repeated drive probes.
-pub fn is_drive_root_online_cached(
+/// Probes whether the underlying drive/volume for `path` is mounted, whether it is fixed, and its
+/// Windows volume serial number (`GetVolumeInformationW`). Cached per drive root during batch scans.
+pub fn probe_drive_root_cached(
     path: &Path,
-    mut drive_cache: Option<&mut HashMap<PathBuf, bool>>,
-) -> bool {
+    mut drive_cache: Option<&mut HashMap<PathBuf, DriveProbe>>,
+) -> DriveProbe {
     let Some(root) = extract_drive_root_for_path(path) else {
-        return false;
+        return DriveProbe::default();
     };
     if let Some(cache) = drive_cache.as_deref() {
-        if let Some(&online) = cache.get(&root) {
-            return online;
+        if let Some(&probe) = cache.get(&root) {
+            return probe;
         }
     }
 
     #[cfg(windows)]
-    let online = {
+    let probe = {
         use std::path::Prefix;
-        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
         const DRIVE_UNKNOWN: u32 = 0;
         const DRIVE_NO_ROOT_DIR: u32 = 1;
 
-        let drive_type_ok = match root.components().next() {
+        let wide_opt = match root.components().next() {
             Some(Component::Prefix(p)) => match p.kind() {
                 Prefix::Disk(letter) => {
-                    let wide: [u16; 4] = [letter as u16, b':' as u16, b'\\' as u16, 0];
-                    let dt = unsafe { GetDriveTypeW(wide.as_ptr()) };
-                    dt != DRIVE_UNKNOWN && dt != DRIVE_NO_ROOT_DIR
+                    Some([letter as u16, b':' as u16, b'\\' as u16, 0])
                 }
-                _ => false,
+                _ => None,
             },
-            _ => false,
+            _ => None,
         };
-        if !drive_type_ok {
-            false
-        } else {
-            let root_is_dir = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
-            if !root_is_dir {
-                false
+        if let Some(wide) = wide_opt {
+            let dt = unsafe { GetDriveTypeW(wide.as_ptr()) };
+            let drive_type_ok = dt != DRIVE_UNKNOWN && dt != DRIVE_NO_ROOT_DIR;
+            if !drive_type_ok {
+                DriveProbe::default()
             } else {
-                // Verify the volume is genuinely ready/unlocked (catches BitLocker-locked drives,
-                // empty card readers, and disconnected mapped NAS shares).
-                fs::read_dir(&root).is_ok()
+                let root_is_dir = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+                if !root_is_dir {
+                    DriveProbe::default()
+                } else {
+                    // Verify the volume is genuinely ready/unlocked (catches BitLocker-locked drives,
+                    // empty card readers, and disconnected mapped NAS shares).
+                    let online = fs::read_dir(&root).is_ok();
+                    let mut serial: u32 = 0;
+                    let serial_ok = unsafe {
+                        GetVolumeInformationW(
+                            wide.as_ptr(),
+                            std::ptr::null_mut(),
+                            0,
+                            &mut serial,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            0,
+                        )
+                    };
+                    DriveProbe {
+                        online,
+                        volume_serial: if serial_ok != 0 && serial != 0 {
+                            Some(serial)
+                        } else {
+                            None
+                        },
+                    }
+                }
             }
+        } else {
+            DriveProbe::default()
         }
     };
 
     #[cfg(not(windows))]
-    let online = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+    let probe = {
+        let online = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+        DriveProbe {
+            online,
+            volume_serial: Some(1),
+        }
+    };
 
     if let Some(cache) = drive_cache.as_deref_mut() {
-        cache.insert(root, online);
+        cache.insert(root, probe);
     }
-    online
+    probe
 }
 
-/// Returns `true` ONLY when `path` is confirmed deleted on a currently mounted/online drive:
+/// Returns the current volume serial number for `path`'s drive (used in tests and single-path lookups).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn get_volume_serial_for_path(path: &Path) -> Option<u32> {
+    probe_drive_root_cached(path, None).volume_serial
+}
+
+/// Returns `true` ONLY when `path` is confirmed deleted on the **same** mounted/online volume:
 /// - `symlink_metadata(path)` returns `ErrorKind::NotFound` (never triggers on existing files,
 ///   symlinks, locked files, permission errors, or transient I/O / not-ready errors), AND
-/// - the underlying drive/volume root is online and readable (or the file's immediate parent dir
-///   exists on that mounted drive).
-/// When the drive itself is unplugged or unreachable (external USB, disconnected NAS), returns
-/// `false` so the catalog preserves the item as offline ("Hors ligne").
+/// - the underlying drive/volume root is online and matches `expected_volume_serial` (preventing
+///   catastrophic catalog loss if another USB key/drive recycles the same drive letter `E:\`, `r5`).
+/// - For legacy items imported before `r5` (`expected_volume_serial == None`), fail-safe: require
+///   the file's immediate parent folder to still exist on disk (so an unplugged external HDD whose
+///   letter was recycled by another USB stick never gets wiped before its serial is backfilled).
 pub fn is_deleted_on_online_drive_cached(
     path: &Path,
-    drive_cache: Option<&mut HashMap<PathBuf, bool>>,
+    expected_volume_serial: Option<u32>,
+    drive_cache: Option<&mut HashMap<PathBuf, DriveProbe>>,
 ) -> bool {
     if validate_local_path_syntax(path).is_err() {
         return false;
@@ -1267,27 +1314,56 @@ pub fn is_deleted_on_online_drive_cached(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return false,
     }
-    if is_drive_root_online_cached(path, drive_cache) {
-        return true;
-    }
-    // Fallback for restricted mapped shares where root listing is denied but the parent media folder is online
-    #[cfg(windows)]
-    {
-        if let Some(root) = extract_drive_root_for_path(path) {
-            if fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) {
-                if let Some(parent) = path.parent() {
-                    if parent != root && fs::metadata(parent).map(|m| m.is_dir()).unwrap_or(false) {
-                        return true;
+    let probe = probe_drive_root_cached(path, drive_cache);
+
+    // If we know the item's volume serial, strictly require the mounted drive's serial to match!
+    if let Some(expected) = expected_volume_serial {
+        if probe.volume_serial != Some(expected) {
+            return false;
+        }
+        if probe.online {
+            return true;
+        }
+        // Fallback for restricted mapped shares where root listing is denied but parent media folder exists
+        #[cfg(windows)]
+        {
+            if let Some(root) = extract_drive_root_for_path(path) {
+                if fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) {
+                    if let Some(parent) = path.parent() {
+                        if parent != root
+                            && fs::metadata(parent).map(|m| m.is_dir()).unwrap_or(false)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
         }
+        return false;
     }
-    false
+
+    // Legacy item without stored volume_serial (`None`): fail-safe guard against recycled USB drive letters.
+    // Only auto-prune if the volume is online AND the item's immediate parent folder still exists on disk
+    // (on Windows, never treat an empty recycled root `E:\` as proof of deletion for a legacy item).
+    if !probe.online {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        if let Some(root) = extract_drive_root_for_path(path) {
+            if parent == root {
+                return false;
+            }
+        }
+    }
+    fs::metadata(parent).map(|m| m.is_dir()).unwrap_or(false)
 }
 
-pub fn is_deleted_on_online_drive(path: &Path) -> bool {
-    is_deleted_on_online_drive_cached(path, None)
+pub fn is_deleted_on_online_drive(path: &Path, expected_volume_serial: Option<u32>) -> bool {
+    is_deleted_on_online_drive_cached(path, expected_volume_serial, None)
 }
 
 /// Writes bytes atomically using a unique temporary file and atomic rename (`MoveFileExW` on Windows).
@@ -1710,14 +1786,26 @@ mod tests {
             std::process::id()
         ));
         fs::write(&tmp, b"dummy video").unwrap();
-        assert!(!is_deleted_on_online_drive(&tmp));
+        let serial = get_volume_serial_for_path(&tmp);
+        assert!(!is_deleted_on_online_drive(&tmp, serial));
 
         fs::remove_file(&tmp).unwrap();
-        assert!(is_deleted_on_online_drive(&tmp));
+        // Matching volume serial -> confirmed deleted on same online drive
+        assert!(is_deleted_on_online_drive(&tmp, serial));
+        // Different volume serial (e.g. another USB key recycled the same drive letter!) -> MUST NOT prune
+        let wrong_serial = serial.map(|s| s ^ 0x5A5A_A5A5).or(Some(0xDEAD_BEEF));
+        assert!(!is_deleted_on_online_drive(&tmp, wrong_serial));
+        // Legacy item (serial = None) with missing parent folder (e.g. recycled USB stick without Films folder) -> MUST NOT prune
+        let missing_parent = std::env::temp_dir()
+            .join(format!("zakiev_nonexistent_dir_{}", std::process::id()))
+            .join("Movie.mkv");
+        assert!(!is_deleted_on_online_drive(&missing_parent, None));
+        // Known serial + deleted entire parent folder on the SAME drive -> DOES prune cleanly
+        assert!(is_deleted_on_online_drive(&missing_parent, serial));
 
         // UNC and relative paths must fail-safe to false
-        assert!(!is_deleted_on_online_drive(Path::new(r"\\server\share\gone.mkv")));
-        assert!(!is_deleted_on_online_drive(Path::new("relative/gone.mkv")));
+        assert!(!is_deleted_on_online_drive(Path::new(r"\\server\share\gone.mkv"), None));
+        assert!(!is_deleted_on_online_drive(Path::new("relative/gone.mkv"), None));
 
         // On Windows, a path on an unmounted drive letter must return false (keep as offline)
         #[cfg(windows)]
@@ -1728,7 +1816,8 @@ mod tests {
             });
             if let Some(letter) = unused {
                 let offline_path = PathBuf::from(format!("{}:\\Films\\OfflineMovie.mkv", letter as char));
-                assert!(!is_deleted_on_online_drive(&offline_path));
+                assert!(!is_deleted_on_online_drive(&offline_path, Some(12345)));
+                assert!(!is_deleted_on_online_drive(&offline_path, None));
             }
         }
     }

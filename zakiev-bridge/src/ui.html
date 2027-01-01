@@ -114,6 +114,41 @@
       border: 1px solid var(--border);
       color: var(--muted);
     }
+    .net-signal-pill {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 4px 8px 5px;
+      border-radius: 999px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      letter-spacing: 0;
+    }
+    .net-signal-pill.visible { display: inline-flex; }
+    .net-signal-pill.good {
+      background: rgba(34, 197, 94, 0.12);
+      border-color: rgba(34, 197, 94, 0.36);
+      color: #86efac;
+    }
+    .net-signal-pill.warn {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.4);
+      color: #fcd34d;
+    }
+    .net-signal-pill.bad {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.42);
+      color: #fca5a5;
+    }
+    .net-signal-pill svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
     .brand-sub {
       font-size: 12px;
       color: var(--muted);
@@ -1383,6 +1418,86 @@
       gap: 8px;
       margin-top: 16px;
     }
+    .portable-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #fcd34d;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 999px;
+      padding: 4px 10px;
+      margin-bottom: 12px;
+    }
+    .portable-badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .portable-lead {
+      font-size: 13.5px;
+      color: #d6dbe4;
+      line-height: 1.5;
+      margin-bottom: 14px;
+    }
+    .portable-lead strong { color: #ffffff; }
+    .portable-path-box {
+      background: #0d0f14;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .portable-path-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #8b93a3;
+      margin-bottom: 4px;
+    }
+    .portable-path-val {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 12px;
+      color: #e5e9f0;
+      word-break: break-all;
+      user-select: text;
+    }
+    .portable-tip-box {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      background: rgba(34, 197, 94, 0.08);
+      border: 1px solid rgba(34, 197, 94, 0.25);
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-size: 12.8px;
+      color: #cfe9d7;
+      line-height: 1.48;
+      margin-bottom: 18px;
+    }
+    .portable-tip-box strong { color: #ecfdf5; }
+    .portable-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+    .portable-once-note {
+      font-size: 11.5px;
+      color: #7c8494;
+    }
+    .tmdb-brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 6px 0 6px;
+    }
     .tmdb-results {
       display: flex;
       flex-direction: column;
@@ -1728,6 +1843,7 @@
           <div class="brand-title">
             <span id="brandServerName">Zakiev Bridge</span>
             <span class="version-pill" id="versionPill">v2.5.0</span>
+            <span class="net-signal-pill" id="netSignalPill" aria-label="Signal réseau"></span>
           </div>
           <div class="brand-sub" data-i18n="brandSub">Passerelle PC Windows pour Zakiev Player</div>
         </div>
@@ -1975,6 +2091,13 @@
         <div class="watched-folders-list" id="cfgWatchedFolders"></div>
         <div class="field-hint" data-i18n="cfgWatchedFoldersHint">Retirer un dossier arrête la détection automatique des nouveaux fichiers sans rien supprimer de ton disque.</div>
       </div>
+      <label class="switch-row" for="cfgTmdbEnabled">
+        <div class="switch-row-text">
+          <div class="switch-row-title" data-i18n="cfgTmdbEnabledLabel">Activer les affiches et infos TMDB</div>
+          <div class="switch-row-hint" data-i18n="cfgTmdbEnabledHint">Récupère automatiquement les affiches, résumés et titres d'épisodes depuis TMDB.</div>
+        </div>
+        <input class="switch-input" id="cfgTmdbEnabled" type="checkbox" checked />
+      </label>
       <div class="field">
         <label for="cfgTmdb" data-i18n="cfgTmdbLabel">Clé API TMDB personnelle (optionnelle)</label>
         <input id="cfgTmdb" type="password" data-i18n-placeholder="cfgTmdbPlaceholder" placeholder="Laisser vide pour utiliser la clé officielle intégrée" autocomplete="off" />
@@ -2062,14 +2185,27 @@
 
       <div class="legal-block">
         <h4 data-i18n="aboutTmdbTitle">Attribution TMDB</h4>
+        <div class="tmdb-brand-row">
+          <svg width="118" height="16" viewBox="0 0 185 24" role="img" aria-label="TMDB" style="flex-shrink:0;">
+            <defs>
+              <linearGradient id="tmdbBrandGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#90cea1" />
+                <stop offset="56%" stop-color="#3cbec9" />
+                <stop offset="100%" stop-color="#00b3e5" />
+              </linearGradient>
+            </defs>
+            <text x="0" y="19" fill="url(#tmdbBrandGrad)" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="21" letter-spacing="1.5">TMDB</text>
+            <rect x="78" y="4" width="102" height="16" rx="8" fill="url(#tmdbBrandGrad)" />
+          </svg>
+          <button class="link-btn muted" data-open-url="https://www.themoviedb.org/">themoviedb.org</button>
+        </div>
         <span data-i18n="aboutTmdbBody">Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.</span>
-        <button class="link-btn muted" data-open-url="https://www.themoviedb.org/">themoviedb.org</button>
       </div>
 
       <div class="legal-block">
         <h4 data-i18n="aboutLicensesTitle">Licences open-source</h4>
         <span data-i18n-html="aboutLicensesHtml">• Zakiev Bridge &amp; Zakiev Player — Licence MIT<br />
-        • libmpv (moteur vidéo PC téléchargé à la demande) — LGPL v2.1+ (<button class="link-btn muted" data-open-url="https://mpv.io/">mpv.io</button>)<br />
+        • libmpv (moteur vidéo PC téléchargé à la demande) — GNU LGPL v3 (<button class="link-btn muted" data-open-url="https://mpv.io/">mpv.io</button>)<br />
         • Axum, Tokio, Tower, Reqwest, Serde — MIT / Apache-2.0<br />
         • Rustls &amp; WebPKI Roots — Apache-2.0 / ISC / MIT / MPL-2.0<br />
         • Tao &amp; Wry (WebView2) — Apache-2.0 / MIT<br />
@@ -2113,7 +2249,7 @@
       <div class="peers-head">
         <div>
           <h3 data-i18n="peersModalTitle">Autres PC Zakiev Bridge</h3>
-          <div class="peers-sub" data-i18n="peersModalSub">Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe sans copie).</div>
+          <div class="peers-sub" data-i18n="peersModalSub">Fusionne les bibliothèques de tes autres PC Windows sur le réseau local (lecture directe LAN).</div>
         </div>
         <button class="btn btn-sm" id="btnClosePeersTop" type="button" aria-label="Close">✕</button>
       </div>
@@ -2147,6 +2283,37 @@
       <div class="modal-footer" style="justify-content:space-between;margin-top:6px;">
         <button class="btn" id="btnToggleManualPeer" type="button" data-i18n="peerBtnAddManual">+ Ajouter un PC manuellement</button>
         <button class="btn btn-primary" id="btnClosePeers" type="button" data-i18n="btnDone">Terminer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- One-time Portable Downloads Tip Modal -->
+  <div class="modal-backdrop" id="portableTipModal">
+    <div class="modal" style="max-width:500px;">
+      <div class="portable-badge">
+        <span class="portable-badge-dot"></span>
+        <span data-i18n="portableTipBadge">Lancé depuis Téléchargements</span>
+      </div>
+      <h3 data-i18n="portableTipTitle">Bon à savoir : aucune installation nécessaire</h3>
+      <p class="portable-lead" data-i18n-html="portableTipBodyHtml">
+        Le fichier que vous venez de télécharger <strong>est directement l'application Zakiev Bridge</strong> (et non un installeur) : c'est lui que vous lancerez à chaque utilisation.
+      </p>
+      <div class="portable-path-box">
+        <div class="portable-path-label" data-i18n="portableTipPathLabel">Emplacement actuel</div>
+        <div class="portable-path-val" id="portableTipPath"></div>
+      </div>
+      <div class="portable-tip-box">
+        <span style="flex-shrink:0;font-size:15px;line-height:1.3;" aria-hidden="true">💡</span>
+        <div data-i18n-html="portableTipHintHtml">
+          <strong>Astuce :</strong> pour une utilisation plus simple (et si vous videz parfois vos Téléchargements), vous pouvez le déplacer où vous voulez, par exemple sur votre <strong>Bureau</strong> ou dans <strong>Documents</strong>.
+        </div>
+      </div>
+      <div class="portable-footer">
+        <span class="portable-once-note" data-i18n="portableTipOnce">Affiché une seule fois</span>
+        <div style="display:flex;gap:8px;margin-left:auto;">
+          <button class="btn" id="btnPortableOpenFolder" type="button" data-i18n="portableTipOpenFolder">Ouvrir son dossier</button>
+          <button class="btn btn-primary" id="btnPortableDismiss" type="button" data-i18n="portableTipDismiss">C'est noté</button>
+        </div>
       </div>
     </div>
   </div>

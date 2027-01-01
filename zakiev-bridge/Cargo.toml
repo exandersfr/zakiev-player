@@ -30,7 +30,7 @@ futures-util = "0.3"
 bytes = "1"
 libloading = "0.8"
 sevenz-rust2 = "0.30"
-tao = "0.30"
+tao = "0.37"
 wry = "0.47"
 
 [target.'cfg(windows)'.dependencies]

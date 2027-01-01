@@ -1168,6 +1168,128 @@ pub fn is_safe_video_file_cached(
     true
 }
 
+/// Extracts the drive/volume root for a path (`C:\` on Windows, `/` on Unix).
+/// Returns `None` for relative, UNC, or device paths (fail-safe: never auto-prune unknown roots).
+#[cfg(windows)]
+fn extract_drive_root_for_path(path: &Path) -> Option<PathBuf> {
+    use std::path::Prefix;
+    let Component::Prefix(p) = path.components().next()? else {
+        return None;
+    };
+    let Prefix::Disk(letter) = p.kind() else {
+        return None;
+    };
+    let upper = (letter as char).to_ascii_uppercase();
+    Some(PathBuf::from(format!("{upper}:\\")))
+}
+
+#[cfg(not(windows))]
+fn extract_drive_root_for_path(path: &Path) -> Option<PathBuf> {
+    if path.is_absolute() {
+        Some(PathBuf::from("/"))
+    } else {
+        None
+    }
+}
+
+/// Checks whether the underlying drive/volume for `path` is currently mounted and accessible.
+/// Uses an optional per-batch cache keyed by drive root (e.g. `D:\`) to avoid repeated drive probes.
+pub fn is_drive_root_online_cached(
+    path: &Path,
+    mut drive_cache: Option<&mut HashMap<PathBuf, bool>>,
+) -> bool {
+    let Some(root) = extract_drive_root_for_path(path) else {
+        return false;
+    };
+    if let Some(cache) = drive_cache.as_deref() {
+        if let Some(&online) = cache.get(&root) {
+            return online;
+        }
+    }
+
+    #[cfg(windows)]
+    let online = {
+        use std::path::Prefix;
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        const DRIVE_UNKNOWN: u32 = 0;
+        const DRIVE_NO_ROOT_DIR: u32 = 1;
+
+        let drive_type_ok = match root.components().next() {
+            Some(Component::Prefix(p)) => match p.kind() {
+                Prefix::Disk(letter) => {
+                    let wide: [u16; 4] = [letter as u16, b':' as u16, b'\\' as u16, 0];
+                    let dt = unsafe { GetDriveTypeW(wide.as_ptr()) };
+                    dt != DRIVE_UNKNOWN && dt != DRIVE_NO_ROOT_DIR
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !drive_type_ok {
+            false
+        } else {
+            let root_is_dir = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+            if !root_is_dir {
+                false
+            } else {
+                // Verify the volume is genuinely ready/unlocked (catches BitLocker-locked drives,
+                // empty card readers, and disconnected mapped NAS shares).
+                fs::read_dir(&root).is_ok()
+            }
+        }
+    };
+
+    #[cfg(not(windows))]
+    let online = fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+
+    if let Some(cache) = drive_cache.as_deref_mut() {
+        cache.insert(root, online);
+    }
+    online
+}
+
+/// Returns `true` ONLY when `path` is confirmed deleted on a currently mounted/online drive:
+/// - `symlink_metadata(path)` returns `ErrorKind::NotFound` (never triggers on existing files,
+///   symlinks, locked files, permission errors, or transient I/O / not-ready errors), AND
+/// - the underlying drive/volume root is online and readable (or the file's immediate parent dir
+///   exists on that mounted drive).
+/// When the drive itself is unplugged or unreachable (external USB, disconnected NAS), returns
+/// `false` so the catalog preserves the item as offline ("Hors ligne").
+pub fn is_deleted_on_online_drive_cached(
+    path: &Path,
+    drive_cache: Option<&mut HashMap<PathBuf, bool>>,
+) -> bool {
+    if validate_local_path_syntax(path).is_err() {
+        return false;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => return false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    if is_drive_root_online_cached(path, drive_cache) {
+        return true;
+    }
+    // Fallback for restricted mapped shares where root listing is denied but the parent media folder is online
+    #[cfg(windows)]
+    {
+        if let Some(root) = extract_drive_root_for_path(path) {
+            if fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) {
+                if let Some(parent) = path.parent() {
+                    if parent != root && fs::metadata(parent).map(|m| m.is_dir()).unwrap_or(false) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn is_deleted_on_online_drive(path: &Path) -> bool {
+    is_deleted_on_online_drive_cached(path, None)
+}
+
 /// Writes bytes atomically using a unique temporary file and atomic rename (`MoveFileExW` on Windows).
 pub fn write_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     write_bytes_atomic_ex(path, data, true)
@@ -1579,5 +1701,35 @@ mod tests {
         assert!(!is_allowed_external_https_url("javascript:alert(1)"));
         assert!(!is_allowed_external_https_url("http://zakiev.fr"));
         assert!(!is_allowed_external_https_url("https://evil.example/zakiev.fr"));
+    }
+
+    #[test]
+    fn deleted_on_online_drive_distinguishes_deleted_existing_and_offline() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zakiev_prune_test_{}.mp4",
+            std::process::id()
+        ));
+        fs::write(&tmp, b"dummy video").unwrap();
+        assert!(!is_deleted_on_online_drive(&tmp));
+
+        fs::remove_file(&tmp).unwrap();
+        assert!(is_deleted_on_online_drive(&tmp));
+
+        // UNC and relative paths must fail-safe to false
+        assert!(!is_deleted_on_online_drive(Path::new(r"\\server\share\gone.mkv")));
+        assert!(!is_deleted_on_online_drive(Path::new("relative/gone.mkv")));
+
+        // On Windows, a path on an unmounted drive letter must return false (keep as offline)
+        #[cfg(windows)]
+        {
+            let unused = (b'D'..=b'Z').rev().find(|&b| {
+                let root = format!("{}:\\", b as char);
+                fs::metadata(&root).is_err()
+            });
+            if let Some(letter) = unused {
+                let offline_path = PathBuf::from(format!("{}:\\Films\\OfflineMovie.mkv", letter as char));
+                assert!(!is_deleted_on_online_drive(&offline_path));
+            }
+        }
     }
 }

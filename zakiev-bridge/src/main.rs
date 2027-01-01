@@ -29,8 +29,8 @@ use crate::peer_client::{
 };
 use crate::security::{
     dpapi_protect_base64, generate_random_pin_6, generate_random_secret_32, hash_pin_argon2,
-    is_dangerous_reparse_point, is_reparse_point_or_symlink, is_safe_video_file_cached,
-    open_external_https_url, unix_now_secs, validate_safe_local_path,
+    is_dangerous_reparse_point, is_deleted_on_online_drive, is_reparse_point_or_symlink,
+    is_safe_video_file_cached, open_external_https_url, unix_now_secs, validate_safe_local_path,
 };
 use crate::tmdb::{
     expand_common_abbreviations, extract_ancestor_folders, fetch_movie_by_id,
@@ -100,6 +100,7 @@ enum IpcCommand {
     PickFolder,
     Rescan,
     RemoveWatchedFolder { path: String },
+    CheckItem { id: String },
     OpenItemFolder { id: String },
     RemoveItem { id: String },
     MarkWatched { id: String },
@@ -1845,17 +1846,24 @@ async fn prepare_playback_request(
     let ts_cache = state.ts_magic_cache.clone();
     let target_id = item_id.to_string();
 
-    tokio::task::spawn_blocking(move || {
+    enum LocalPrepareError {
+        DeletedOnOnlineDrive,
+        Message(String),
+    }
+
+    let prepared = tokio::task::spawn_blocking(move || {
         let Some(target) = items.iter().find(|i| i.id == target_id).cloned() else {
-            return Err(i18n::pick6(
-                "Média introuvable dans le catalogue.",
-                "Media not found in library.",
-                "Archivo no encontrado en la biblioteca.",
-                "Mídia não encontrada na biblioteca.",
-                "Medium in der Bibliothek nicht gefunden.",
-                "File multimediale non trovato nella libreria.",
-            )
-            .to_string());
+            return Err(LocalPrepareError::Message(
+                i18n::pick6(
+                    "Média introuvable dans le catalogue.",
+                    "Media not found in library.",
+                    "Archivo no encontrado en la biblioteca.",
+                    "Mídia não encontrada na biblioteca.",
+                    "Medium in der Bibliothek nicht gefunden.",
+                    "File multimediale non trovato nella libreria.",
+                )
+                .to_string(),
+            ));
         };
         let target_path = Path::new(&target.file_path);
         let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
@@ -1865,20 +1873,25 @@ async fn prepare_playback_request(
             Some(&mut ancestor_cache),
             Some((&target.id, &ts_cache)),
         ) {
+            if is_deleted_on_online_drive(target_path) {
+                return Err(LocalPrepareError::DeletedOnOnlineDrive);
+            }
             let drive = target
                 .drive_label
                 .as_deref()
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default();
-            return Err(i18n::pick6(
-                "Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie.",
-                "This file is currently offline{drive}. Reconnect the drive and try again.",
-                "Este archivo está sin conexión{drive}. Vuelve a conectar el disco e inténtalo de nuevo.",
-                "Este arquivo está offline{drive}. Reconecte o disco e tente novamente.",
-                "Diese Datei ist derzeit offline{drive}. Schließe das Laufwerk wieder an und versuche es erneut.",
-                "Questo file è attualmente offline{drive}. Ricollega il disco e riprova.",
-            )
-            .replace("{drive}", &drive));
+            return Err(LocalPrepareError::Message(
+                i18n::pick6(
+                    "Ce fichier est actuellement hors ligne{drive}. Rebranche le disque puis réessaie.",
+                    "This file is currently offline{drive}. Reconnect the drive and try again.",
+                    "Este archivo está sin conexión{drive}. Vuelve a conectar el disco e inténtalo de nuevo.",
+                    "Este arquivo está offline{drive}. Reconecte o disco e tente novamente.",
+                    "Diese Datei ist derzeit offline{drive}. Schließe das Laufwerk wieder an und versuche es erneut.",
+                    "Questo file è attualmente offline{drive}. Ricollega il disco e riprova.",
+                )
+                .replace("{drive}", &drive),
+            ));
         }
 
         let ext_subs: Vec<String> = find_sibling_subtitles(target_path)
@@ -2042,15 +2055,17 @@ async fn prepare_playback_request(
             }
         });
         let payload_json = serde_json::to_string(&payload).map_err(|_| {
-            i18n::pick6(
-                "Erreur de sérialisation des métadonnées lecteur.",
-                "Failed to serialize player metadata.",
-                "Error al serializar metadatos del reproductor.",
-                "Falha ao serializar metadados do player.",
-                "Fehler beim Serialisieren der Player-Metadaten.",
-                "Errore nella serializzazione dei metadati del lettore.",
+            LocalPrepareError::Message(
+                i18n::pick6(
+                    "Erreur de sérialisation des métadonnées lecteur.",
+                    "Failed to serialize player metadata.",
+                    "Error al serializar metadatos del reproductor.",
+                    "Falha ao serializar metadados do player.",
+                    "Fehler beim Serialisieren der Player-Metadaten.",
+                    "Errore nella serializzazione dei metadati del lettore.",
+                )
+                .to_string(),
             )
-            .to_string()
         })?;
 
         Ok(PlaybackOpenRequest {
@@ -2076,7 +2091,24 @@ async fn prepare_playback_request(
             "Errore interno durante la preparazione della riproduzione.",
         )
         .to_string()
-    })?
+    })?;
+
+    match prepared {
+        Ok(req) => Ok(req),
+        Err(LocalPrepareError::DeletedOnOnlineDrive) => {
+            let _ = state.prune_item_if_deleted_on_online_drive(item_id, true).await;
+            Err(i18n::pick6(
+                "Ce fichier a été supprimé du disque et a été retiré de Zakiev Bridge.",
+                "This file was deleted from disk and has been removed from Zakiev Bridge.",
+                "Este archivo se eliminó del disco y se retiró de Zakiev Bridge.",
+                "Este arquivo foi excluído do disco e removido do Zakiev Bridge.",
+                "Diese Datei wurde vom Datenträger gelöscht und aus Zakiev Bridge entfernt.",
+                "Questo file è stato eliminato dal disco ed è stato rimosso da Zakiev Bridge.",
+            )
+            .to_string())
+        }
+        Err(LocalPrepareError::Message(msg)) => Err(msg),
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -2743,6 +2775,7 @@ async fn run_folder_rescan(
         .map(PathBuf::from)
         .collect();
     let prev_stats = *state.cached_stats.read().await;
+    let pruned_count = state.prune_deleted_items_on_online_drives(false).await;
 
     let already_pushed = if !folders.is_empty() {
         import_paths(state.clone(), proxy.clone(), folders, true, true).await
@@ -2774,30 +2807,34 @@ async fn run_folder_rescan(
             }),
         );
     } else if !already_pushed {
-        // Silent 5-min auto-scan: only refresh UI / invalidate LAN cache if drive availability changed
-        let items = state.catalog.read().await.clone();
-        let ts_cache = state.ts_magic_cache.clone();
-        let next_stats = tokio::task::spawn_blocking(move || {
-            let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
-            let total = items.len();
-            let mut online = 0usize;
-            for item in &items {
-                if is_safe_video_file_cached(
-                    Path::new(&item.file_path),
-                    &item.extension,
-                    Some(&mut ancestor_cache),
-                    Some((&item.id, &ts_cache)),
-                ) {
-                    online += 1;
-                }
-            }
-            (total, online)
-        })
-        .await
-        .unwrap_or(prev_stats);
-        if next_stats != prev_stats {
-            state.invalidate_library_cache();
+        // Silent 5-min auto-scan: refresh UI / invalidate LAN cache if files were pruned or drive availability changed
+        if pruned_count > 0 {
             push_event(&proxy, build_ui_state_payload(&state).await);
+        } else {
+            let items = state.catalog.read().await.clone();
+            let ts_cache = state.ts_magic_cache.clone();
+            let next_stats = tokio::task::spawn_blocking(move || {
+                let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
+                let total = items.len();
+                let mut online = 0usize;
+                for item in &items {
+                    if is_safe_video_file_cached(
+                        Path::new(&item.file_path),
+                        &item.extension,
+                        Some(&mut ancestor_cache),
+                        Some((&item.id, &ts_cache)),
+                    ) {
+                        online += 1;
+                    }
+                }
+                (total, online)
+            })
+            .await
+            .unwrap_or(prev_stats);
+            if next_stats != prev_stats {
+                state.invalidate_library_cache();
+                push_event(&proxy, build_ui_state_payload(&state).await);
+            }
         }
     }
 }
@@ -2888,6 +2925,7 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
     } = ctx;
     match cmd {
         IpcCommand::Init => {
+            let _ = state.prune_deleted_items_on_online_drives(false).await;
             push_event(&proxy, build_ui_state_payload(&state).await);
             push_event(
                 &proxy,
@@ -3029,6 +3067,27 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                 );
             }
         }
+        IpcCommand::CheckItem { id } => {
+            if parse_peer_item_id(&id).is_some() {
+                return;
+            }
+            if state.prune_item_if_deleted_on_online_drive(&id, true).await {
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": i18n::pick6(
+                            "Ce fichier a été supprimé du disque et a été retiré de Zakiev Bridge.",
+                            "This file was deleted from disk and has been removed from Zakiev Bridge.",
+                            "Este archivo se eliminó del disco y se retiró de Zakiev Bridge.",
+                            "Este arquivo foi excluído do disco e removido do Zakiev Bridge.",
+                            "Diese Datei wurde vom Datenträger gelöscht und aus Zakiev Bridge entfernt.",
+                            "Questo file è stato eliminato dal disco ed è stato rimosso da Zakiev Bridge."
+                        )
+                    }),
+                );
+            }
+        }
         IpcCommand::OpenItemFolder { id } => {
             let file_path = state
                 .catalog
@@ -3044,7 +3103,24 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
                 .await
                 .unwrap_or_else(|_| Err("Explorer error".to_string()));
             if let Err(msg) = res {
-                push_event(&proxy, serde_json::json!({ "type": "toast", "message": msg }));
+                if state.prune_item_if_deleted_on_online_drive(&id, true).await {
+                    push_event(
+                        &proxy,
+                        serde_json::json!({
+                            "type": "toast",
+                            "message": i18n::pick6(
+                                "Ce fichier a été supprimé du disque et a été retiré de Zakiev Bridge.",
+                                "This file was deleted from disk and has been removed from Zakiev Bridge.",
+                                "Este archivo se eliminó del disco y se retiró de Zakiev Bridge.",
+                                "Este arquivo foi excluído do disco e removido do Zakiev Bridge.",
+                                "Diese Datei wurde vom Datenträger gelöscht und aus Zakiev Bridge entfernt.",
+                                "Questo file è stato eliminato dal disco ed è stato rimosso da Zakiev Bridge."
+                            )
+                        }),
+                    );
+                } else {
+                    push_event(&proxy, serde_json::json!({ "type": "toast", "message": msg }));
+                }
             }
         }
         IpcCommand::RemoveItem { id } => {
@@ -4899,7 +4975,29 @@ fn main() {
         });
     }
 
-    // Periodic 5-minute incremental auto-scan of watched folders (skipped while local player is active)
+    // Refresh desktop UI whenever a deleted file is auto-pruned (e.g. triggered by phone/LAN or click)
+    {
+        let st_cat = state.clone();
+        let px_cat = proxy.clone();
+        rt.spawn(async move {
+            loop {
+                st_cat.catalog_ui_notify.notified().await;
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                push_event(&px_cat, build_ui_state_payload(&st_cat).await);
+            }
+        });
+    }
+
+    // One-shot startup prune (also covers --minimized tray boot before WebView Init runs)
+    {
+        let st_boot = state.clone();
+        rt.spawn(async move {
+            let _ = st_boot.prune_deleted_items_on_online_drives(true).await;
+        });
+    }
+
+    // Periodic 5-minute incremental auto-scan of watched folders & deleted-file cleanup
+    // (skipped while local player is active)
     {
         let st_scan = state.clone();
         let px_scan = proxy.clone();
@@ -4915,7 +5013,8 @@ fn main() {
                     let cfg = st_scan.config.read().await;
                     (cfg.auto_scan_folders, !cfg.watched_folders.is_empty())
                 };
-                if !enabled || !has_folders {
+                let has_catalog = !st_scan.catalog.read().await.is_empty();
+                if !enabled || (!has_folders && !has_catalog) {
                     continue;
                 }
                 run_folder_rescan(st_scan.clone(), px_scan.clone(), scan_flag.clone(), false, false)
@@ -6245,16 +6344,45 @@ mod e2e_tests {
         assert_eq!(&chunk[..], &vid_bytes[..128]);
 
         // 7. Unplugged external drive -> item remains visible as offline, stream returns 503
-        std::fs::remove_file(&vid_path).unwrap();
-        let req = with_lan_peer(
-            Request::builder()
-                .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
-                .header("host", "127.0.0.1:8765")
-                .body(Body::empty())
-                .unwrap(),
-        );
-        let resp = router.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        #[cfg(windows)]
+        {
+            let unused = (b'D'..=b'Z').rev().find(|&b| {
+                let root = format!("{}:\\", b as char);
+                std::fs::metadata(&root).is_err()
+            });
+            if let Some(letter) = unused {
+                let off_id = "offline999988887".to_string();
+                let off_path = format!("{}:\\Films\\DisconnectedDrive.mp4", letter as char);
+                state.catalog.write().await.push(MediaItem {
+                    id: off_id.clone(),
+                    file_path: off_path,
+                    file_name: "DisconnectedDrive.mp4".to_string(),
+                    title: "DisconnectedDrive".to_string(),
+                    folder_name: "Films".to_string(),
+                    folder_path: format!("{}:\\Films", letter as char),
+                    size_bytes: 1024,
+                    extension: "MP4".to_string(),
+                    added_at: unix_now_secs(),
+                    drive_label: Some(format!("Disque {}:", letter as char)),
+                    tmdb: None,
+                });
+                let off_token = state.tokens.issue_stream_token(&off_id);
+                let req = with_lan_peer(
+                    Request::builder()
+                        .uri(format!(
+                            "/api/stream/{off_id}?token={}",
+                            urlencoding::encode(&off_token)
+                        ))
+                        .header("host", "127.0.0.1:8765")
+                        .body(Body::empty())
+                        .unwrap(),
+                );
+                let resp = router.clone().oneshot(req).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert!(state.catalog.read().await.iter().any(|i| i.id == off_id));
+                state.catalog.write().await.retain(|i| i.id != off_id);
+            }
+        }
 
         // 8. Progress on unknown ID is rejected (404)
         let req = with_lan_peer(
@@ -6350,6 +6478,22 @@ mod e2e_tests {
         let authed_ping_json: serde_json::Value = serde_json::from_slice(&authed_ping_body).unwrap();
         assert_eq!(authed_ping_json.get("totalItems").and_then(|v| v.as_u64()), Some(1));
 
+        // 12. Deleted file on an ONLINE drive -> stream returns 404 and auto-prunes the item from catalog
+        std::fs::remove_file(&vid_path).unwrap();
+        let req = with_lan_peer(
+            Request::builder()
+                .uri(format!("/api/stream/{item_id}?token={}", urlencoding::encode(&stream_token)))
+                .header("host", "127.0.0.1:8765")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert!(
+            !state.catalog.read().await.iter().any(|i| i.id == item_id),
+            "Deleted file on online drive must be auto-pruned from catalog"
+        );
+
         let reloaded = AppState::load_or_init(tmp_dir.clone());
         assert_eq!(reloaded.server_id, state.server_id);
         assert!(
@@ -6370,12 +6514,14 @@ mod e2e_tests {
 
         let state = Arc::new(AppState::load_or_init(tmp_dir.clone()));
 
-        // Local catalog has 1 movie
+        // Local catalog has 1 existing movie on disk
+        let local_film_path = tmp_dir.join("LocalFilm.mp4");
+        std::fs::write(&local_film_path, b"dummy mp4").unwrap();
         {
             let mut cat = state.catalog.write().await;
             cat.push(MediaItem {
                 id: "local111122223333".to_string(),
-                file_path: tmp_dir.join("LocalFilm.mp4").to_string_lossy().to_string(),
+                file_path: local_film_path.to_string_lossy().to_string(),
                 file_name: "LocalFilm.mp4".to_string(),
                 title: "LocalFilm".to_string(),
                 folder_name: "Films".to_string(),

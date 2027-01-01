@@ -15,7 +15,7 @@
 
   const I18N = {
     fr: {
-      brandSub: "Passerelle PC Windows pour Zakiev Player (zéro copie)",
+      brandSub: "Passerelle PC Windows pour Zakiev Player",
       brandHomeTitle: "Retour à l'accueil de la bibliothèque",
       btnPickFiles: "+ Fichiers",
       btnPickFolder: "+ Dossier",
@@ -256,7 +256,7 @@
       btnDone: "Terminer",
     },
     en: {
-      brandSub: "Windows PC bridge for Zakiev Player (zero copy)",
+      brandSub: "Windows PC bridge for Zakiev Player",
       brandHomeTitle: "Back to library home",
       btnPickFiles: "+ Files",
       btnPickFolder: "+ Folder",
@@ -497,7 +497,7 @@
       btnDone: "Done",
     },
     es: {
-      brandSub: "Pasarela PC Windows para Zakiev Player (sin copias)",
+      brandSub: "Pasarela PC Windows para Zakiev Player",
       brandHomeTitle: "Volver al inicio de la biblioteca",
       btnPickFiles: "+ Archivos",
       btnPickFolder: "+ Carpeta",
@@ -738,7 +738,7 @@
       btnDone: "Listo",
     },
     pt: {
-      brandSub: "Ponte PC Windows para o Zakiev Player (zero cópia)",
+      brandSub: "Ponte PC Windows para o Zakiev Player",
       brandHomeTitle: "Voltar ao início da biblioteca",
       btnPickFiles: "+ Arquivos",
       btnPickFolder: "+ Pasta",
@@ -979,7 +979,7 @@
       btnDone: "Concluir",
     },
     de: {
-      brandSub: "Windows-PC-Bridge für Zakiev Player (ohne Kopieren)",
+      brandSub: "Windows-PC-Bridge für Zakiev Player",
       brandHomeTitle: "Zurück zur Bibliotheks-Startseite",
       btnPickFiles: "+ Dateien",
       btnPickFolder: "+ Ordner",
@@ -1220,7 +1220,7 @@
       btnDone: "Fertig",
     },
     it: {
-      brandSub: "Bridge PC Windows per Zakiev Player (zero copie)",
+      brandSub: "Bridge PC Windows per Zakiev Player",
       brandHomeTitle: "Torna alla home della libreria",
       btnPickFiles: "+ File",
       btnPickFolder: "+ Cartella",
@@ -2985,6 +2985,9 @@
       if (itemId) {
         state.nav = { mode: "detail", itemId };
         renderCatalog();
+        if (!itemId.startsWith("peer:")) {
+          postIpc("check_item", { id: itemId });
+        }
       }
       return;
     }
@@ -3002,6 +3005,9 @@
           backSeasonNumber: Number.isFinite(backSeasonNumber) ? backSeasonNumber : undefined,
         };
         renderCatalog();
+        if (!itemId.startsWith("peer:")) {
+          postIpc("check_item", { id: itemId });
+        }
       }
     }
   });

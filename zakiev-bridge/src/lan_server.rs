@@ -5,9 +5,10 @@ use crate::models::{
     MIN_CLIENT_API_VERSION,
 };
 use crate::security::{
-    is_dangerous_reparse_point, is_private_lan_ip, is_reparse_point_or_symlink,
-    is_safe_video_file_cached, is_valid_host_header, is_valid_item_id, open_safe_video_file,
-    unix_now_secs, validate_open_file_handle_for_path, validate_safe_local_path, verify_pin_argon2,
+    is_dangerous_reparse_point, is_deleted_on_online_drive, is_deleted_on_online_drive_cached,
+    is_private_lan_ip, is_reparse_point_or_symlink, is_safe_video_file_cached,
+    is_valid_host_header, is_valid_item_id, open_safe_video_file, unix_now_secs,
+    validate_open_file_handle_for_path, validate_safe_local_path, verify_pin_argon2,
     write_bytes_atomic, write_bytes_atomic_ex, AuthRateLimiter, TokenManager,
 };
 use axum::{
@@ -87,6 +88,7 @@ pub struct AppState {
     pub progress_ui_notify: Arc<Notify>,
     pub progress_dirty: AtomicBool,
     pub progress_flush_notify: Arc<Notify>,
+    pub catalog_ui_notify: Arc<Notify>,
     /// Dedicated non-proxy HTTP client & runtime cache for Bridge PC ↔ PC (strictly local desktop UI only — NEVER read by LAN API routes!)
     pub peer_http_client: Client,
     pub peer_runtime: RwLock<HashMap<String, crate::peer_client::PeerRuntimeState>>,
@@ -256,6 +258,7 @@ impl AppState {
             progress_ui_notify: Arc::new(Notify::new()),
             progress_dirty: AtomicBool::new(false),
             progress_flush_notify: Arc::new(Notify::new()),
+            catalog_ui_notify: Arc::new(Notify::new()),
             peer_http_client: crate::peer_client::build_peer_http_client(),
             peer_runtime: RwLock::new(HashMap::new()),
             peer_progress_last_sent: std::sync::Mutex::new(HashMap::new()),
@@ -397,6 +400,121 @@ impl AppState {
         })
         .await
         .map_err(|e| format!("Tâche sauvegarde progress.json interrompue: {e}"))?
+    }
+
+    /// Removes catalog items confirmed deleted on mounted/online drives without touching `excluded_paths`
+    /// (so re-adding a file at the same path later works seamlessly). Preserves items on disconnected drives.
+    pub async fn remove_pruned_item_ids(
+        &self,
+        removed_ids: &HashSet<String>,
+        notify_ui: bool,
+    ) -> usize {
+        if removed_ids.is_empty() || self.catalog_save_blocked.load(Ordering::Acquire) {
+            return 0;
+        }
+        let removed_count = {
+            let mut cat = self.catalog.write().await;
+            let before = cat.len();
+            cat.retain(|i| !removed_ids.contains(&i.id));
+            before.saturating_sub(cat.len())
+        };
+        if removed_count == 0 {
+            return 0;
+        }
+        {
+            let mut stats = self.cached_stats.write().await;
+            stats.0 = stats.0.saturating_sub(removed_count);
+            if stats.1 > stats.0 {
+                stats.1 = stats.0;
+            }
+        }
+        if let Ok(mut cache) = self.ts_magic_cache.lock() {
+            for id in removed_ids {
+                cache.remove(id);
+            }
+        }
+        let prog_removed = {
+            let mut prog = self.progress.write().await;
+            let before = prog.len();
+            for id in removed_ids {
+                prog.remove(id);
+            }
+            prog.len() != before
+        };
+        if prog_removed {
+            self.progress_dirty.store(true, Ordering::Release);
+            self.progress_flush_notify.notify_one();
+        }
+        let _ = self.save_catalog().await;
+        if notify_ui {
+            self.catalog_ui_notify.notify_one();
+        }
+        removed_count
+    }
+
+    /// Scans the whole catalog and prunes items whose files were deleted on an online drive.
+    /// Items on disconnected/offline drives are preserved as offline.
+    pub async fn prune_deleted_items_on_online_drives(&self, notify_ui: bool) -> usize {
+        if self.catalog_save_blocked.load(Ordering::Acquire) {
+            return 0;
+        }
+        let snapshot: Vec<(String, String)> = {
+            self.catalog
+                .read()
+                .await
+                .iter()
+                .map(|i| (i.id.clone(), i.file_path.clone()))
+                .collect()
+        };
+        if snapshot.is_empty() {
+            return 0;
+        }
+        let removed_ids = tokio::task::spawn_blocking(move || {
+            let mut drive_cache: HashMap<PathBuf, bool> = HashMap::new();
+            let mut ids = HashSet::new();
+            for (id, file_path) in snapshot {
+                if is_deleted_on_online_drive_cached(Path::new(&file_path), Some(&mut drive_cache)) {
+                    ids.insert(id);
+                }
+            }
+            ids
+        })
+        .await
+        .unwrap_or_default();
+
+        self.remove_pruned_item_ids(&removed_ids, notify_ui).await
+    }
+
+    /// Checks a single catalog item and prunes it immediately if its file was deleted on an online drive.
+    /// Returns `true` if the item was deleted and removed from the catalog.
+    pub async fn prune_item_if_deleted_on_online_drive(
+        &self,
+        item_id: &str,
+        notify_ui: bool,
+    ) -> bool {
+        if self.catalog_save_blocked.load(Ordering::Acquire) {
+            return false;
+        }
+        let file_path = {
+            self.catalog
+                .read()
+                .await
+                .iter()
+                .find(|i| i.id == item_id)
+                .map(|i| i.file_path.clone())
+        };
+        let Some(fp) = file_path else {
+            return false;
+        };
+        let deleted = tokio::task::spawn_blocking(move || is_deleted_on_online_drive(Path::new(&fp)))
+            .await
+            .unwrap_or(false);
+        if !deleted {
+            return false;
+        }
+        let mut ids = HashSet::with_capacity(1);
+        ids.insert(item_id.to_string());
+        self.remove_pruned_item_ids(&ids, notify_ui).await > 0
     }
 }
 
@@ -764,6 +882,8 @@ async fn auth_handler(
 
     state.rate_limiter.record_success(ip);
     state.touch_client(ip);
+    // Ensure a freshly connected client gets an immediate live library check (including deleted-file pruning)
+    state.invalidate_library_cache();
     if !state.first_client_authed.swap(true, Ordering::AcqRel) {
         state.first_client_notify.notify_one();
     }
@@ -821,79 +941,95 @@ async fn library_handler(
     let items = state.catalog.read().await.clone();
     let progress = state.progress.read().await.clone();
     let ts_cache = state.ts_magic_cache.clone();
+    let allow_prune = !state.catalog_save_blocked.load(Ordering::Acquire);
 
-    let (public_items, total_count, online_count) = tokio::task::spawn_blocking(move || {
+    let (public_items, total_count, online_count, pruned_ids) = tokio::task::spawn_blocking(move || {
         let mut sub_index = SubtitleDirIndex::default();
         let mut ancestor_cache: HashMap<PathBuf, bool> = HashMap::new();
-        let total_count = items.len();
+        let mut drive_cache: HashMap<PathBuf, bool> = HashMap::new();
+        let mut pruned_ids: HashSet<String> = HashSet::new();
+        let mut total_count = 0usize;
         let mut online_count = 0usize;
-        let out = items
-            .into_iter()
-            .map(|item| {
-                let p = Path::new(&item.file_path);
-                let is_available = is_safe_video_file_cached(
-                    p,
-                    &item.extension,
-                    Some(&mut ancestor_cache),
-                    Some((&item.id, &ts_cache)),
-                );
-                if is_available {
-                    online_count += 1;
-                }
-                let subtitles = if is_available {
-                    sub_index
-                        .find_for_video(p)
-                        .into_iter()
-                        .map(|s| PublicSubtitleEntry {
-                            index: s.index,
-                            name: s.name,
-                            extension: s.extension,
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let prog = progress.get(&item.id).cloned();
-                let display_folder = {
-                    let (parent, grandparent) = crate::tmdb::extract_ancestor_folders(p);
-                    if let (Some(par), Some(gp)) = (parent, grandparent) {
-                        if crate::tmdb::find_folder_season(&par).is_some()
-                            && !gp.eq_ignore_ascii_case("series")
-                            && !gp.eq_ignore_ascii_case("séries")
-                            && !gp.eq_ignore_ascii_case("films")
-                            && !gp.eq_ignore_ascii_case("movies")
-                            && !gp.eq_ignore_ascii_case("videos")
-                            && !gp.eq_ignore_ascii_case("vidéos")
-                        {
-                            format!("{gp} • {par}")
-                        } else {
-                            item.folder_name
-                        }
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let p = Path::new(&item.file_path);
+            let is_available = is_safe_video_file_cached(
+                p,
+                &item.extension,
+                Some(&mut ancestor_cache),
+                Some((&item.id, &ts_cache)),
+            );
+            if !is_available
+                && allow_prune
+                && is_deleted_on_online_drive_cached(p, Some(&mut drive_cache))
+            {
+                pruned_ids.insert(item.id);
+                continue;
+            }
+            total_count += 1;
+            if is_available {
+                online_count += 1;
+            }
+            let subtitles = if is_available {
+                sub_index
+                    .find_for_video(p)
+                    .into_iter()
+                    .map(|s| PublicSubtitleEntry {
+                        index: s.index,
+                        name: s.name,
+                        extension: s.extension,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let prog = progress.get(&item.id).cloned();
+            let display_folder = {
+                let (parent, grandparent) = crate::tmdb::extract_ancestor_folders(p);
+                if let (Some(par), Some(gp)) = (parent, grandparent) {
+                    if crate::tmdb::find_folder_season(&par).is_some()
+                        && !gp.eq_ignore_ascii_case("series")
+                        && !gp.eq_ignore_ascii_case("séries")
+                        && !gp.eq_ignore_ascii_case("films")
+                        && !gp.eq_ignore_ascii_case("movies")
+                        && !gp.eq_ignore_ascii_case("videos")
+                        && !gp.eq_ignore_ascii_case("vidéos")
+                    {
+                        format!("{gp} • {par}")
                     } else {
                         item.folder_name
                     }
-                };
-                PublicMediaItem {
-                    id: item.id,
-                    file_name: item.file_name,
-                    title: item.title,
-                    folder_name: display_folder,
-                    folder_id: opaque_folder_id(&item.folder_path),
-                    size_bytes: item.size_bytes,
-                    extension: item.extension,
-                    added_at: item.added_at,
-                    is_available,
-                    drive_label: item.drive_label,
-                    subtitles,
-                    tmdb: item.tmdb,
-                    progress: prog,
+                } else {
+                    item.folder_name
                 }
-            })
-            .collect::<Vec<_>>();
-        (out, total_count, online_count)
+            };
+            out.push(PublicMediaItem {
+                id: item.id,
+                file_name: item.file_name,
+                title: item.title,
+                folder_name: display_folder,
+                folder_id: opaque_folder_id(&item.folder_path),
+                size_bytes: item.size_bytes,
+                extension: item.extension,
+                added_at: item.added_at,
+                is_available,
+                drive_label: item.drive_label,
+                subtitles,
+                tmdb: item.tmdb,
+                progress: prog,
+            });
+        }
+        (out, total_count, online_count, pruned_ids)
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), 0, 0));
+    .unwrap_or_else(|_| (Vec::new(), 0, 0, HashSet::new()));
+
+    let cache_ver = if !pruned_ids.is_empty() {
+        let _ = state.remove_pruned_item_ids(&pruned_ids, true).await;
+        state.library_version.load(Ordering::Acquire)
+    } else {
+        ver
+    };
 
     *state.cached_stats.write().await = (total_count, online_count);
 
@@ -910,8 +1046,8 @@ async fn library_handler(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let payload = Bytes::from(serialized);
-    if state.library_version.load(Ordering::Acquire) == ver {
-        *state.library_cache.write().await = Some((Instant::now(), ver, payload.clone()));
+    if state.library_version.load(Ordering::Acquire) == cache_ver {
+        *state.library_cache.write().await = Some((Instant::now(), cache_ver, payload.clone()));
     }
     (
         StatusCode::OK,
@@ -965,6 +1101,20 @@ async fn stream_token_handler(
                 "Mídia não encontrada",
                 "Medium nicht gefunden",
                 "File multimediale non trovato",
+            ),
+        )
+            .into_response();
+    }
+    if state.prune_item_if_deleted_on_online_drive(&id, true).await {
+        return (
+            StatusCode::NOT_FOUND,
+            crate::i18n::pick6(
+                "Fichier supprimé du disque — retiré de Zakiev Bridge",
+                "File deleted from disk — removed from Zakiev Bridge",
+                "Archivo eliminado del disco — retirado de Zakiev Bridge",
+                "Arquivo excluído do disco — removido do Zakiev Bridge",
+                "Datei vom Datenträger gelöscht — aus Zakiev Bridge entfernt",
+                "File eliminato dal disco — rimosso da Zakiev Bridge",
             ),
         )
             .into_response();
@@ -1149,6 +1299,20 @@ async fn stream_handler(
     let (std_file, file_size) = match open_res {
         Ok(v) => v,
         Err(_) => {
+            if state.prune_item_if_deleted_on_online_drive(&item.id, true).await {
+                return (
+                    StatusCode::NOT_FOUND,
+                    crate::i18n::pick6(
+                        "Fichier supprimé du disque — retiré de Zakiev Bridge",
+                        "File deleted from disk — removed from Zakiev Bridge",
+                        "Archivo eliminado del disco — retirado de Zakiev Bridge",
+                        "Arquivo excluído do disco — removido do Zakiev Bridge",
+                        "Datei vom Datenträger gelöscht — aus Zakiev Bridge entfernt",
+                        "File eliminato dal disco — rimosso da Zakiev Bridge",
+                    ),
+                )
+                    .into_response();
+            }
             let drive = item.drive_label.unwrap_or_else(|| {
                 crate::i18n::pick6(
                     "Disque externe",
@@ -1555,5 +1719,109 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=-100", 1000), Some((900, 999)));
         assert_eq!(parse_byte_range("bytes=1000-", 1000), None);
         assert_eq!(parse_byte_range("bytes=500-400", 1000), None);
+    }
+
+    #[tokio::test]
+    async fn prune_removes_deleted_files_on_online_drive_and_preserves_offline_and_existing() {
+        let base = std::env::temp_dir().join(format!(
+            "zakiev_lan_prune_{}_{}",
+            std::process::id(),
+            unix_now_secs()
+        ));
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        let keep_file = media_dir.join("KeepMovie.mkv");
+        let gone_file = media_dir.join("GoneMovie.mkv");
+        let click_gone_file = media_dir.join("ClickGone.mkv");
+        std::fs::write(&keep_file, b"keep").unwrap();
+        std::fs::write(&gone_file, b"gone").unwrap();
+        std::fs::write(&click_gone_file, b"click").unwrap();
+
+        let mk_item = |id: &str, path: &Path| MediaItem {
+            id: id.to_string(),
+            file_path: path.to_string_lossy().to_string(),
+            file_name: path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            title: id.to_string(),
+            folder_path: path
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            folder_name: "media".to_string(),
+            size_bytes: 1024,
+            extension: "mkv".to_string(),
+            added_at: 1,
+            drive_label: Some("Disque C:".to_string()),
+            tmdb: None,
+        };
+
+        let state = AppState::load_or_init(data_dir);
+        let mut initial_items = vec![
+            mk_item("id_keep", &keep_file),
+            mk_item("id_gone", &gone_file),
+            mk_item("id_click", &click_gone_file),
+        ];
+
+        #[cfg(windows)]
+        let offline_added = {
+            let unused = (b'D'..=b'Z').rev().find(|&b| {
+                let root = format!("{}:\\", b as char);
+                std::fs::metadata(&root).is_err()
+            });
+            if let Some(letter) = unused {
+                let offline_path =
+                    PathBuf::from(format!("{}:\\Films\\ExternalDisk.mkv", letter as char));
+                initial_items.push(mk_item("id_offline", &offline_path));
+                true
+            } else {
+                false
+            }
+        };
+        #[cfg(not(windows))]
+        let offline_added = false;
+
+        *state.catalog.write().await = initial_items;
+        state.progress.write().await.insert(
+            "id_gone".to_string(),
+            ProgressRecord {
+                position_ms: 120_000,
+                duration_ms: 600_000,
+                updated_at: 100,
+            },
+        );
+
+        // Delete one file before batch prune
+        std::fs::remove_file(&gone_file).unwrap();
+        let pruned = state.prune_deleted_items_on_online_drives(false).await;
+        assert_eq!(pruned, 1);
+        {
+            let cat = state.catalog.read().await;
+            assert!(cat.iter().any(|i| i.id == "id_keep"));
+            assert!(!cat.iter().any(|i| i.id == "id_gone"));
+            assert!(cat.iter().any(|i| i.id == "id_click"));
+            if offline_added {
+                assert!(cat.iter().any(|i| i.id == "id_offline"));
+            }
+        }
+        assert!(!state.progress.read().await.contains_key("id_gone"));
+        // Auto-pruned paths must NOT be added to excluded_paths
+        assert!(state.config.read().await.excluded_paths.is_empty());
+
+        // Single-item click check: still present -> false; deleted -> true & removed
+        assert!(!state.prune_item_if_deleted_on_online_drive("id_click", false).await);
+        std::fs::remove_file(&click_gone_file).unwrap();
+        assert!(state.prune_item_if_deleted_on_online_drive("id_click", false).await);
+        assert!(!state.catalog.read().await.iter().any(|i| i.id == "id_click"));
+        if offline_added {
+            assert!(!state.prune_item_if_deleted_on_online_drive("id_offline", false).await);
+            assert!(state.catalog.read().await.iter().any(|i| i.id == "id_offline"));
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

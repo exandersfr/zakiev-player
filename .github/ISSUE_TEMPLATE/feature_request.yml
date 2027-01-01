@@ -1,0 +1,35 @@
+name: Feature Request / Suggestion
+description: Suggest a new feature or improvement for Zakiev Player or Zakiev Bridge.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for **Zakiev Player** or **Zakiev Bridge**? Feel free to write in **English** or **French**.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Composant
+      options:
+        - Zakiev Player (Android)
+        - Zakiev Bridge (Windows PC)
+        - Both (Android + Windows)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / Besoin
+      description: What problem or workflow would this improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Suggested solution / Idée proposée
+      description: How would you like it to work?
+    validations:
+      required: true

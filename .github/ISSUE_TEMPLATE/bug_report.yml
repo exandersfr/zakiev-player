@@ -1,0 +1,63 @@
+name: Bug Report / Signaler un bug
+description: Report a bug in Zakiev Player (Android) or Zakiev Bridge (Windows).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Zakiev Player & Bridge**! You can write in **English** or **French**.  
+        *For security issues, please use [SECURITY.md](../../security/policy) instead of opening a public issue.*
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Composant
+      options:
+        - Zakiev Player (Android)
+        - Zakiev Bridge (Windows PC)
+        - Both (LAN connection / sync)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Version shown in About (e.g. 2.5.0, Bridge 2.5.0 r5)
+      placeholder: "2.5.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Device & OS / Appareil & système
+      description: Phone/tablet model + Android version, or Windows 10/11 version
+      placeholder: "Pixel 8 (Android 15) / Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / Que s'est-il passé ?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Étapes pour reproduire
+      placeholder: |
+        1. Open...
+        2. Tap / click...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Media format, screenshots, or extra context / Contexte supplémentaire
+      description: Optional — file format (MKV/MP4/HEVC/ASS...), Wi-Fi/Ethernet setup, screenshots.

@@ -20,7 +20,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rfd = "0.15"
 directories = "5"
 urlencoding = "2"
-sha2 = "0.10"
+sha2 = "0.11"
 hmac = "0.12"
 argon2 = "0.5"
 rand = "0.8"

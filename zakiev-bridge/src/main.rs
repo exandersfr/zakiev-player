@@ -101,6 +101,7 @@ enum IpcCommand {
     PickFolder,
     Rescan,
     RemoveWatchedFolder { path: String },
+    ClearLibrary,
     CheckItem { id: String },
     OpenItemFolder { id: String },
     OpenSelfFolder,
@@ -3266,7 +3267,7 @@ fn normalize_path_for_prefix_ci(p: &Path) -> String {
     stripped
         .replace('/', "\\")
         .trim_end_matches('\\')
-        .to_ascii_lowercase()
+        .to_lowercase()
 }
 
 fn is_path_inside_dir_ci(file: &Path, dir: &Path) -> bool {
@@ -3276,6 +3277,30 @@ fn is_path_inside_dir_ci(file: &Path, dir: &Path) -> bool {
         return false;
     }
     f.starts_with(&d) && f.as_bytes().get(d.len()) == Some(&b'\\')
+}
+
+fn remove_watched_folder_from_catalog(
+    catalog: &mut Vec<MediaItem>,
+    removed_folder: &str,
+    remaining_watched: &[String],
+) -> Vec<String> {
+    let removed_dir = Path::new(removed_folder);
+    let mut removed_ids = Vec::new();
+    catalog.retain(|item| {
+        let fp = Path::new(&item.file_path);
+        let in_removed = is_path_inside_dir_ci(fp, removed_dir);
+        let still_covered = in_removed
+            && remaining_watched
+                .iter()
+                .any(|w| is_path_inside_dir_ci(fp, Path::new(w)));
+        if in_removed && !still_covered {
+            removed_ids.push(item.id.clone());
+            false
+        } else {
+            true
+        }
+    });
+    removed_ids
 }
 
 fn detect_portable_downloads_exe_path() -> Option<String> {
@@ -3490,28 +3515,127 @@ async fn handle_ipc_command(cmd: IpcCommand, ctx: IpcCtx) {
             if trimmed.is_empty() {
                 return;
             }
-            let removed = {
+            let target_norm = normalize_path_for_prefix_ci(Path::new(trimmed));
+            if target_norm.is_empty() {
+                return;
+            }
+            let removed_dir = Path::new(trimmed);
+            let (removed, remaining_watched) = {
                 let mut cfg = state.config.write().await;
                 let before = cfg.watched_folders.len();
                 cfg.watched_folders
-                    .retain(|w| !w.eq_ignore_ascii_case(trimmed));
-                cfg.watched_folders.len() != before
+                    .retain(|w| normalize_path_for_prefix_ci(Path::new(w)) != target_norm);
+                let remaining = cfg.watched_folders.clone();
+                if cfg.watched_folders.len() != before {
+                    cfg.excluded_paths.retain(|e| {
+                        let ep = Path::new(e);
+                        let in_removed = is_path_inside_dir_ci(ep, removed_dir);
+                        let still_covered = in_removed
+                            && remaining
+                                .iter()
+                                .any(|w| is_path_inside_dir_ci(ep, Path::new(w)));
+                        !(in_removed && !still_covered)
+                    });
+                }
+                (cfg.watched_folders.len() != before, remaining)
             };
+            let removed_ids = if removed {
+                let mut cat = state.catalog.write().await;
+                remove_watched_folder_from_catalog(&mut cat, trimmed, &remaining_watched)
+            } else {
+                Vec::new()
+            };
+            if !removed_ids.is_empty() {
+                if let Ok(mut cache) = state.ts_magic_cache.lock() {
+                    for id in &removed_ids {
+                        cache.remove(id);
+                    }
+                }
+            }
             if removed {
                 let _ = state.save_config().await;
+                if !removed_ids.is_empty() {
+                    let _ = state.save_catalog().await;
+                }
                 push_event(&proxy, build_ui_state_payload(&state).await);
+                let removed_count = removed_ids.len();
+                let msg = if removed_count > 0 {
+                    i18n::pick6(
+                        "Dossier retiré ({n} vidéo(s) enlevée(s) du catalogue, fichiers disque intacts).",
+                        "Folder removed ({n} video(s) removed from library, files on disk untouched).",
+                        "Carpeta eliminada ({n} vídeo(s) quitado(s) de la biblioteca, archivos en disco intactos).",
+                        "Pasta removida ({n} vídeo(s) retirado(s) da biblioteca, arquivos no disco intactos).",
+                        "Ordner entfernt ({n} Video(s) aus der Bibliothek entfernt, Dateien bleiben erhalten).",
+                        "Cartella rimossa ({n} video rimossi dalla libreria, file su disco intatti).",
+                    )
+                    .replace("{n}", &removed_count.to_string())
+                } else {
+                    i18n::pick6(
+                        "Dossier retiré de la bibliothèque (fichiers disque intacts).",
+                        "Folder removed from library (files on disk untouched).",
+                        "Carpeta eliminada de la biblioteca (archivos en disco intactos).",
+                        "Pasta removida da biblioteca (arquivos no disco intactos).",
+                        "Ordner aus der Bibliothek entfernt (Dateien bleiben erhalten).",
+                        "Cartella rimossa dalla libreria (file su disco intatti).",
+                    )
+                    .to_string()
+                };
                 push_event(
                     &proxy,
                     serde_json::json!({
                         "type": "toast",
-                        "message": i18n::pick6(
-                            "Dossier retiré de la détection automatique.",
-                            "Folder removed from automatic detection.",
-                            "Carpeta eliminada de la detección automática.",
-                            "Pasta removida da detecção automática.",
-                            "Ordner aus der automatischen Erkennung entfernt.",
-                            "Cartella rimossa dal rilevamento automatico."
-                        )
+                        "message": msg
+                    }),
+                );
+            }
+        }
+        IpcCommand::ClearLibrary => {
+            let removed_count = {
+                let mut cat = state.catalog.write().await;
+                let n = cat.len();
+                cat.clear();
+                n
+            };
+            let folders_cleared = {
+                let mut cfg = state.config.write().await;
+                let had_any = !cfg.watched_folders.is_empty() || !cfg.excluded_paths.is_empty();
+                cfg.watched_folders.clear();
+                cfg.excluded_paths.clear();
+                had_any
+            };
+            if let Ok(mut cache) = state.ts_magic_cache.lock() {
+                cache.clear();
+            }
+            if removed_count > 0 || folders_cleared {
+                let _ = state.save_config().await;
+                let _ = state.save_catalog().await;
+                push_event(&proxy, build_ui_state_payload(&state).await);
+                let msg = if removed_count > 0 {
+                    i18n::pick6(
+                        "Bibliothèque vidée ({n} vidéo(s) retirée(s), fichiers disque intacts).",
+                        "Library cleared ({n} video(s) removed, files on disk untouched).",
+                        "Biblioteca vaciada ({n} vídeo(s) eliminado(s), archivos en disco intactos).",
+                        "Biblioteca limpa ({n} vídeo(s) removido(s), arquivos no disco intactos).",
+                        "Bibliothek geleert ({n} Video(s) entfernt, Dateien auf Datenträger bleiben erhalten).",
+                        "Libreria svuotata ({n} video rimossi, file su disco intatti).",
+                    )
+                    .replace("{n}", &removed_count.to_string())
+                } else {
+                    i18n::pick6(
+                        "Bibliothèque vidée (fichiers disque intacts).",
+                        "Library cleared (files on disk untouched).",
+                        "Biblioteca vaciada (archivos en disco intactos).",
+                        "Biblioteca limpa (arquivos no disco intactos).",
+                        "Bibliothek geleert (Dateien auf Datenträger bleiben erhalten).",
+                        "Libreria svuotata (file su disco intatti).",
+                    )
+                    .to_string()
+                };
+                push_event(
+                    &proxy,
+                    serde_json::json!({
+                        "type": "toast",
+                        "message": msg
                     }),
                 );
             }
@@ -7241,5 +7365,45 @@ mod e2e_tests {
             Path::new(r"C:\Users\Alex\Desktop\Zakiev.Bridge.exe"),
             dl
         ));
+    }
+
+    #[test]
+    fn removing_watched_folder_removes_matching_catalog_items_safely() {
+        let mk = |id: &str, fp: &str| MediaItem {
+            id: id.to_string(),
+            file_path: fp.to_string(),
+            ..Default::default()
+        };
+        let mut catalog = vec![
+            mk("1", r"D:\Films\Inception.mkv"),
+            mk("2", r"D:\Films\Sci-Fi\Dune.mkv"),
+            mk("3", r"D:\Films 4K\Avatar.mkv"),
+            mk("4", r"D:\Vidéos\Épisode 1.mkv"),
+            mk("5", r"D:\Medias\Animes\Ep01.mkv"),
+            mk("6", r"D:\Medias\Solo.mkv"),
+            mk("7", r"E:\RootMovie.mkv"),
+        ];
+
+        // Removing D:\Films must remove 1 & 2, NEVER 3 (D:\Films 4K)!
+        let removed = remove_watched_folder_from_catalog(&mut catalog, r"D:\Films\", &[]);
+        assert_eq!(removed, vec!["1", "2"]);
+        assert!(catalog.iter().any(|i| i.id == "3"));
+
+        // Case + Unicode accent insensitive matching (D:\VIDÉOS vs D:\Vidéos)
+        let removed_unicode = remove_watched_folder_from_catalog(&mut catalog, r"d:/VIDÉOS", &[]);
+        assert_eq!(removed_unicode, vec!["4"]);
+
+        // Nested watched folder preserved when parent folder is removed
+        let remaining = vec![r"D:\Medias\Animes".to_string()];
+        let removed_parent =
+            remove_watched_folder_from_catalog(&mut catalog, r"D:\Medias", &remaining);
+        assert_eq!(removed_parent, vec!["6"]);
+        assert!(catalog.iter().any(|i| i.id == "5"));
+
+        // Drive root folder E:\ removes E:\RootMovie.mkv without touching D:\ items
+        let removed_root = remove_watched_folder_from_catalog(&mut catalog, r"E:\", &[]);
+        assert_eq!(removed_root, vec!["7"]);
+        let remaining_ids: Vec<&str> = catalog.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(remaining_ids, vec!["3", "5"]);
     }
 }

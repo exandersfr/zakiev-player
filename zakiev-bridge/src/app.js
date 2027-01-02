@@ -39,9 +39,11 @@
       cfgAutoScanLabel: "Détection auto des nouveaux fichiers (toutes les 5 min)",
       cfgAutoScanHint: "Ajoute automatiquement les nouveaux films et épisodes de tes dossiers de bibliothèque en arrière-plan.",
       cfgWatchedFoldersLabel: "Dossiers de la bibliothèque",
-      cfgWatchedFoldersHint: "Retirer un dossier arrête la détection automatique des nouveaux fichiers sans rien supprimer de ton disque.",
+      cfgWatchedFoldersHint: "Retirer un dossier enlève ses vidéos de Zakiev Bridge et arrête la détection automatique, sans rien supprimer de ton disque.",
       cfgWatchedFoldersEmpty: "Aucun dossier ajouté pour l'instant (ajoute-en via + Dossier).",
-      btnRemoveFolderTitle: "Retirer de la détection automatique",
+      btnRemoveFolderTitle: "Retirer ce dossier et ses vidéos du logiciel",
+      btnClearLibrary: "Vider toute la bibliothèque",
+      btnClearLibraryConfirm: "Cliquer à nouveau pour confirmer (fichiers disque intacts)",
       continueWatchingTitle: "Reprendre la lecture",
       continueRemaining: "Reste {time}",
       btnOpenFolder: "Ouvrir le dossier",
@@ -294,9 +296,11 @@
       cfgAutoScanLabel: "Auto-detect new files (every 5 min)",
       cfgAutoScanHint: "Automatically adds new movies and episodes from your library folders in the background.",
       cfgWatchedFoldersLabel: "Library folders",
-      cfgWatchedFoldersHint: "Removing a folder stops automatic detection of new files without deleting anything from your disk.",
+      cfgWatchedFoldersHint: "Removing a folder removes its videos from Zakiev Bridge and stops automatic detection, without deleting anything from your disk.",
       cfgWatchedFoldersEmpty: "No library folders added yet (add one via + Folder).",
-      btnRemoveFolderTitle: "Remove from automatic detection",
+      btnRemoveFolderTitle: "Remove this folder and its videos from the app",
+      btnClearLibrary: "Clear entire library",
+      btnClearLibraryConfirm: "Click again to confirm (files on disk untouched)",
       continueWatchingTitle: "Continue watching",
       continueRemaining: "{time} left",
       btnOpenFolder: "Open folder",
@@ -549,9 +553,11 @@
       cfgAutoScanLabel: "Detección automática de nuevos archivos (cada 5 min)",
       cfgAutoScanHint: "Añade automáticamente las nuevas películas y episodios de tus carpetas de biblioteca en segundo plano.",
       cfgWatchedFoldersLabel: "Carpetas de la biblioteca",
-      cfgWatchedFoldersHint: "Quitar una carpeta detiene la detección automática de nuevos archivos sin borrar nada de tu disco.",
+      cfgWatchedFoldersHint: "Quitar una carpeta elimina sus vídeos de Zakiev Bridge y detiene la detección automática, sin borrar nada de tu disco.",
       cfgWatchedFoldersEmpty: "Aún no hay carpetas añadidas (añade una con + Carpeta).",
-      btnRemoveFolderTitle: "Quitar de la detección automática",
+      btnRemoveFolderTitle: "Quitar esta carpeta y sus vídeos de la app",
+      btnClearLibrary: "Vaciar toda la biblioteca",
+      btnClearLibraryConfirm: "Haz clic de nuevo para confirmar (archivos intactos)",
       continueWatchingTitle: "Seguir viendo",
       continueRemaining: "{time} restantes",
       btnOpenFolder: "Abrir carpeta",
@@ -804,9 +810,11 @@
       cfgAutoScanLabel: "Detecção automática de novos arquivos (a cada 5 min)",
       cfgAutoScanHint: "Adiciona automaticamente novos filmes e episódios das suas pastas da biblioteca em segundo plano.",
       cfgWatchedFoldersLabel: "Pastas da biblioteca",
-      cfgWatchedFoldersHint: "Remover uma pasta interrompe a detecção automática de novos arquivos sem apagar nada do disco.",
+      cfgWatchedFoldersHint: "Remover uma pasta retira seus vídeos do Zakiev Bridge e interrompe a detecção automática, sem apagar nada do disco.",
       cfgWatchedFoldersEmpty: "Nenhuma pasta adicionada ainda (adicione via + Pasta).",
-      btnRemoveFolderTitle: "Remover da detecção automática",
+      btnRemoveFolderTitle: "Remover esta pasta e seus vídeos do app",
+      btnClearLibrary: "Limpar toda a biblioteca",
+      btnClearLibraryConfirm: "Clique novamente para confirmar (arquivos intactos)",
       continueWatchingTitle: "Continuar assistindo",
       continueRemaining: "{time} restantes",
       btnOpenFolder: "Abrir pasta",
@@ -1059,9 +1067,11 @@
       cfgAutoScanLabel: "Neue Dateien automatisch erkennen (alle 5 Min.)",
       cfgAutoScanHint: "Fügt neue Filme und Episoden aus deinen Bibliotheksordnern automatisch im Hintergrund hinzu.",
       cfgWatchedFoldersLabel: "Bibliotheksordner",
-      cfgWatchedFoldersHint: "Das Entfernen eines Ordners stoppt die automatische Erkennung neuer Dateien, ohne etwas von der Festplatte zu löschen.",
+      cfgWatchedFoldersHint: "Das Entfernen eines Ordners entfernt seine Videos aus Zakiev Bridge und stoppt die automatische Erkennung, ohne etwas von der Festplatte zu löschen.",
       cfgWatchedFoldersEmpty: "Noch keine Bibliotheksordner hinzugefügt (über + Ordner hinzufügen).",
-      btnRemoveFolderTitle: "Aus automatischer Erkennung entfernen",
+      btnRemoveFolderTitle: "Diesen Ordner und seine Videos aus der App entfernen",
+      btnClearLibrary: "Gesamte Bibliothek leeren",
+      btnClearLibraryConfirm: "Erneut klicken zum Bestätigen (Dateien bleiben erhalten)",
       continueWatchingTitle: "Weiterschauen",
       continueRemaining: "{time} verbleibend",
       btnOpenFolder: "Ordner öffnen",
@@ -1314,9 +1324,11 @@
       cfgAutoScanLabel: "Rilevamento automatico nuovi file (ogni 5 min)",
       cfgAutoScanHint: "Aggiunge automaticamente i nuovi film ed episodi dalle cartelle della libreria in background.",
       cfgWatchedFoldersLabel: "Cartelle della libreria",
-      cfgWatchedFoldersHint: "Rimuovere una cartella interrompe il rilevamento automatico di nuovi file senza eliminare nulla dal disco.",
+      cfgWatchedFoldersHint: "Rimuovere una cartella rimuove i suoi video da Zakiev Bridge e interrompe il rilevamento automatico, senza eliminare nulla dal disco.",
       cfgWatchedFoldersEmpty: "Nessuna cartella aggiunta al momento (aggiungine una con + Cartella).",
-      btnRemoveFolderTitle: "Rimuovi dal rilevamento automatico",
+      btnRemoveFolderTitle: "Rimuovi questa cartella e i suoi video dall'app",
+      btnClearLibrary: "Svuota tutta la libreria",
+      btnClearLibraryConfirm: "Clicca di nuovo per confermare (file su disco intatti)",
       continueWatchingTitle: "Continua a guardare",
       continueRemaining: "{time} rimanenti",
       btnOpenFolder: "Apri cartella",
@@ -2165,20 +2177,40 @@
     }
   }
 
+  let clearLibraryConfirmTimer = null;
+  let clearLibraryArmed = false;
+
+  function resetClearLibraryConfirm() {
+    clearLibraryArmed = false;
+    if (clearLibraryConfirmTimer) {
+      clearTimeout(clearLibraryConfirmTimer);
+      clearLibraryConfirmTimer = null;
+    }
+    const btn = document.getElementById("btnClearLibrary");
+    if (!btn) return;
+    btn.classList.remove("confirming");
+    btn.textContent = t("btnClearLibrary");
+    const hasLocalContent =
+      (Array.isArray(state.items) && state.items.length > 0) ||
+      (Array.isArray(state.watchedFolders) && state.watchedFolders.length > 0);
+    btn.disabled = !hasLocalContent;
+  }
+
   function renderWatchedFoldersList() {
     const el = document.getElementById("cfgWatchedFolders");
     if (!el) return;
     const list = Array.isArray(state.watchedFolders) ? state.watchedFolders : [];
     if (list.length === 0) {
       el.innerHTML = `<div class="field-hint" style="margin-top:0;">${escapeHtml(t("cfgWatchedFoldersEmpty"))}</div>`;
-      return;
-    }
-    el.innerHTML = list.map((folder) => `
+    } else {
+      el.innerHTML = list.map((folder) => `
       <div class="watched-folder-row">
         <span class="watched-folder-path" title="${escapeHtml(folder)}">${escapeHtml(folder)}</span>
         <button type="button" class="watched-folder-remove" data-remove-folder="${escapeHtml(folder)}" title="${escapeHtml(t("btnRemoveFolderTitle"))}">&times;</button>
       </div>
     `).join("");
+    }
+    resetClearLibraryConfirm();
   }
 
   function renderContinueWatchingRow() {
@@ -3197,7 +3229,23 @@
     const folderPath = rmBtn.dataset.removeFolder;
     if (folderPath) postIpc("remove_watched_folder", { path: folderPath });
   });
-  document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.remove("open"));
+  document.getElementById("btnClearLibrary").addEventListener("click", () => {
+    const btn = document.getElementById("btnClearLibrary");
+    if (!btn || btn.disabled) return;
+    if (!clearLibraryArmed) {
+      clearLibraryArmed = true;
+      btn.classList.add("confirming");
+      btn.textContent = t("btnClearLibraryConfirm");
+      clearLibraryConfirmTimer = setTimeout(resetClearLibraryConfirm, 6000);
+      return;
+    }
+    resetClearLibraryConfirm();
+    postIpc("clear_library");
+  });
+  document.getElementById("btnCloseSettings").addEventListener("click", () => {
+    resetClearLibraryConfirm();
+    settingsModal.classList.remove("open");
+  });
   document.getElementById("btnSaveSettings").addEventListener("click", () => {
     const serverName = document.getElementById("cfgServerName").value.trim();
     const newPin = document.getElementById("cfgPin").value.trim();
